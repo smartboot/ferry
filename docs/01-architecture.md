@@ -1,0 +1,172 @@
+# 01 · 总体架构
+
+> [Ferry 文档](README.md) › 总体架构
+>
+> 下一篇：[02 服务端：Feat Cloud](02-server.md)
+
+## 1.1 定位
+
+Ferry 是**面向 Java 技术栈的 AI 流量网关**。核心不是"转发 HTTP"，而是"治理 LLM 调用"：
+
+- **协议归一**：对外一个 OpenAI 兼容协议，对内适配多家模型；
+- **成本可控**：按 token 计量、配额前置、账单可对；
+- **质量可观测**：延迟、错误率、首字节时间、缓存命中率；
+- **安全可审计**：谁、在什么时候、调了哪个模型、花了多少 token。
+
+| 属于 Ferry | 不属于 Ferry |
+|---|---|
+| 模型调用的接入、路由、计量、审计 | 模型推理服务本身 |
+| OpenAI 协议兼容与上游适配 | K8s Ingress / 南北向流量网关 |
+| 租户 / Key / 配额管理 | 通用规则引擎、业务流程编排 |
+| MCP 工具的暴露与聚合 | 物联网设备接入（smart-mqtt 负责） |
+
+一句话：**Higress 管入口，Ferry 管模型调用。**
+
+## 1.2 与 Feat 既有 demo 的关系
+
+Feat 仓库里已经有可运行的参考实现 `demo/feat-ai-gateway`，它验证了数据面的关键约束（见其 `DESIGN.md`）。
+**Ferry 是这个 demo 的产品化**，不是另起炉灶：
+
+| | demo/feat-ai-gateway | Ferry |
+|---|---|---|
+| 定位 | 验证 Feat Cloud 能否扛住 AI 网关数据面 | 可交付的产品 |
+| 配置 | 单文件 + 手工改 | 快照 + 热更新 + 控制面 |
+| 限流 | 单机滑动窗口 | 单机 → Redis 分布式 |
+| 多协议 | OpenAI 为主 | OpenAI / Anthropic / Gemini / Ollama |
+| 治理 | 鉴权 + 配额 | + 缓存、内容安全、审计、MCP |
+| 交付 | demo | jar / Docker / 信创 |
+
+demo 踩过的坑（数据面不能用 `@Controller`、流式必须异步响应、上游共享 I/O 线程组、`include_usage` 要主动注入），Ferry 一律继承，不重复试错。
+
+## 1.3 目标与非目标
+
+### 目标
+
+| 编号 | 目标 | 验收口径 |
+|---|---|---|
+| G1 | 业务零改造接入 | 只改 `base_url` + `api_key`，SDK 不用动 |
+| G2 | 流式不劣化 | 单连接附加 TTFT < 15ms（同机 mock 口径） |
+| G3 | 成本可算 | 计量误差 < 2%（与厂商账单对齐） |
+| G4 | 单机可跑 | 一个 jar，无强制外部依赖 |
+| G5 | 多模型可调度 | 权重 / 成本 / 延迟 / 灰度 / 降级 |
+| G6 | 私有化友好 | 全离线部署，适配信创软硬件 |
+
+### 非目标
+
+- 不做多租户 SaaS 计费平台（只做到"可对接"）；
+- 不做 Prompt 管理与应用编排；
+- 不做模型微调、推理加速；
+- 1.0 之前不做 K8s CRD / xDS 控制面；
+- 不在网关里做 TLS 终止（交给部署层）。
+
+## 1.4 分层
+
+| 层 | 技术 | 职责 | 详见 |
+|---|---|---|---|
+| 接入层 | **Feat Cloud**（`FeatCloud.cloudServer` + `Router`） | 进程、路由、Bean、异步响应 | [02](02-server.md) |
+| 治理层 | Ferry 自研（`policy` / `metric`） | 鉴权、配额、缓存、内容安全、审计 | [06](06-plugins-quota.md) |
+| 适配层 | **Feat AI**（`ChatOptions` + `Provider`） | 协议差异、请求构造、响应解析 | [03](03-provider.md) |
+| 控制面 | Feat Cloud 注解路由 | 配置、密钥、报表 API | [08](08-runtime.md) |
+| 旁路 | feat-core `HttpClient` | 上游连接、SSE 透传 | [04](04-streaming.md) |
+
+## 1.5 数据流
+
+```
+客户端
+  │  POST /v1/chat/completions
+  ▼
+Router（Feat Cloud 装配）
+  │  onHeaderComplete 命中路由 → AsyncBodyReadUpgrade（body 异步攒入缓冲）
+  ▼
+ChatRoute（RouterHandler，数据面入口）
+  │  鉴权 → 限流 → 缓存 → 内容安全
+  ▼
+ChatProxy
+  │  选模型 → 构造 ChatOptions → 选 Provider
+  ▼
+Feat AI Provider（OpenAI / Anthropic / ...）
+  │  createRequest → feat-core HttpClient → SSE
+  ▼
+逐帧写下游 + flush
+  ├─ 正常结束：解析 usage → 计量 → future.complete(null)
+  └─ 连接断开：RouterHandler#onClose → 取消上游
+```
+
+## 1.6 技术底座
+
+| 能力 | 用什么 |
+|---|---|
+| HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
+| 数据面长连接入口 | `Router.route(...)` + `RouterHandler`（必须保留 `onClose`） |
+| 上游调用 | feat-core `HttpClient` / `HttpRest` / `Stream` |
+| 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
+| 模型调用（非流式） | feat-ai `ChatModel#chat` |
+| 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
+| MCP | feat-ai `McpServer` / `McpClient` |
+| 序列化 | fastjson2（与 Feat 一致） |
+
+## 1.7 模块划分
+
+```
+ferry/
+├── pom.xml
+├── ferry-core/                  # 快照模型、Filter 链、SPI、错误码
+├── ferry-server/                # Feat Cloud 装配、控制器、RouterHandler
+├── ferry-provider/              # Feat AI 对接、流式发布
+├── ferry-plugins/               # auth / quota / cache / guard / mcp
+├── ferry-admin/                 # 管理面（注解路由 + 静态资源）
+├── ferry-bench/                 # 压测
+├── ferry-dist/                  # 打包与镜像
+└── docs/
+```
+
+**依赖方向**：
+
+```
+ferry-core  ←  ferry-server   ←  ferry-plugins/*
+    ↑
+ferry-provider
+```
+
+- `ferry-core` 不依赖 Feat Cloud / Feat AI，可脱离框架单测；
+- `ferry-provider` 依赖 `feat-ai`，不依赖 `feat-cloud`；
+- `ferry-server` 依赖 `feat-cloud`；
+- 插件只依赖 `ferry-core` 与 SPI。
+
+> 这条约束 demo 已经验证过：`proxy` / `policy` / `metric` 三个包能脱离 Feat Cloud 独立演进，将来加控制面时一行不用改。
+
+## 1.8 请求链路
+
+### 非流式
+
+```
+Client → Router → ChatRoute → 鉴权 → 配额预扣 → 缓存 → 内容安全
+       → ChatProxy → Provider.createRequest → HttpClient
+       → Provider.parseResponse → ChatResponse → 编码 → Client
+       → 结算配额 → 审计
+```
+
+### 流式
+
+```
+Client → Router → ChatRoute → ... → Provider.createRequest(stream=true)
+       → HttpClient.onResponseBody(Stream)
+       → 逐帧写下游 + flush
+       → [DONE] → usage → 结算 → complete(null)
+```
+
+流式的四条铁律见 [04 流式代理](04-streaming.md)。
+
+## 1.9 关键决策索引
+
+| 决策 | 结论 | 记录 |
+|---|---|---|
+| 服务端框架 | Feat Cloud，不裸写 feat-core | 本文 §1.4 |
+| 数据面入口 | `Router.route` + `RouterHandler`，不用 `@Controller` | [ADR-0002](adr/0002-data-plane-router.md) |
+| 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
+| 流式解析 | 自建 `StreamPublisher`，同时推动上游加 `onChunk` | [ADR-0003](adr/0003-streaming-fidelity.md) |
+| 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
+
+---
+
+**相关文档**：[02 服务端](02-server.md) ｜ [03 Provider](03-provider.md) ｜ [09 路线图](09-roadmap.md)

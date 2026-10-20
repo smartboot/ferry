@@ -1,0 +1,225 @@
+# Ferry · 智渡
+
+**把请求，渡到对的模型。**
+
+Ferry 是一个基于 [Feat](https://gitee.com/smartboot/feat) 构建的 **Java AI 网关**。
+它把散落在各个业务系统里的模型调用收口到一个进程：统一协议、统一鉴权、统一配额、统一观测，
+再按成本、延迟或权重，把每一个请求渡到最合适的模型。
+
+不依赖 Envoy，不依赖 Istio，不依赖 Kubernetes —— `java -jar` 就能跑起来，一个 JVM 就是一道渡口。
+
+[![Gitee star](https://gitee.com/smartboot/ferry/badge/star.svg?theme=dark)](https://gitee.com/smartboot/ferry/stargazers)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Java](https://img.shields.io/badge/Java-8%2B-orange.svg)]()
+[![Status](https://img.shields.io/badge/status-early--stage-red.svg)]()
+
+> **项目状态：早期开发（M1）。** 接口与配置格式仍在演进，生产使用请等待 1.0。
+> 本文档中的能力均标注了所属里程碑，不做超前宣传。
+
+## 为什么是 Ferry
+
+| | Ferry | 基于 Envoy 的 AI 网关 |
+|---|---|---|
+| 技术栈 | Java，与 Spring Cloud / Dubbo 同栈 | Go / C++，插件多为 Wasm |
+| 部署形态 | 单进程，`java -jar` 即可 | 通常依赖 K8s / Sidecar |
+| 插件开发 | 用 Java 写，团队现有能力直接复用 | 需要另学 Wasm / Go |
+| 私有化交付 | 一个 jar，适配信创环境 | 镜像与依赖较重 |
+| 适合谁 | Java 中台团队、政企私有云、集成商 | 云原生平台团队 |
+
+Ferry 不试图替代 Ingress 网关。它只做一件事：**让 LLM 调用变得可管、可算、可查**。
+K8s 入口交给 Higress / NGINX / F5，模型调用这一层交给 Ferry。
+
+Ferry 不是从零写的：
+
+- **服务端用 [Feat Cloud](https://gitee.com/smartboot/feat)** —— 控制器、Bean 注入、AOT、异步响应都是现成的；
+- **Provider 对接用 Feat AI** —— `ChatOptions` + `Provider` 抽象掉了 OpenAI / Anthropic 的协议差异。
+
+数据面入口走 `Router.route` 而不是 `@Controller`，因为只有前者能拿到 `onClose`——
+客户端断开时才能取消上游请求、停掉 token 计费。
+
+## 设计目标
+
+- **零改造接入**：对外提供 OpenAI 兼容 API，业务代码换一个 `base_url` 就能接进来；
+- **成本可见可控**：按租户 / Key / 模型计量 token，配额前置、账单可对；
+- **多模型可调度**：成本优先、延迟优先、权重、灰度、自动降级；
+- **流式不劣化**：SSE 全程透传，首字节附加延迟控制在毫秒级；
+- **单机可跑**：不强制依赖 K8s、不强制依赖外部组件，最小形态一个 JVM；
+- **私有化友好**：配置、密钥、审计全部本地化，适配信创软硬件。
+
+## 非目标
+
+- 不做模型推理服务本身；
+- 不做 K8s Ingress / 南北向流量网关（与 Higress 是互补关系）；
+- 不做物联网协议接入（那是 [smart-mqtt](https://gitee.com/smartboot/smart-mqtt) 的领域）；
+- 不做通用规则引擎，业务逻辑请留在业务系统里。
+
+## 架构
+
+```
+    业务应用             AI Agent             外部调用
+        └────────────────────┼────────────────────┘
+                             │  HTTP / SSE
+                             ▼
+                   ┌─────────────────┐
+                   │  ferry-server   │   接入层：OpenAI 兼容 API
+                   └────────┬────────┘
+                            ▼
+                   ┌─────────────────┐
+                   │   ferry-core    │   治理：auth → quota → cache
+                   └────────┬────────┘        → guard → route → audit
+                            ▼
+                   ┌─────────────────┐
+                   │ ferry-provider  │   适配：openai / anthropic
+                   └────────┬────────┘        / gemini / ollama
+                            ▼
+        通义千问 · DeepSeek · 私有模型 · 自建推理
+
+        旁路：Redis（配额/缓存） · Milvus（向量） · OTel（链路）
+```
+
+接入层由 **Feat Cloud** 装配（控制器 + `Router`），适配层由 **Feat AI** 的 `Provider` 提供协议差异，
+治理层是 Ferry 自己的 `Filter` 链。三层之间只通过接口依赖，可以分别单测。
+
+## 能力与里程碑
+
+| 能力 | 说明 | 里程碑 |
+|---|---|---|
+| OpenAI 兼容入口 | `/v1/chat/completions`、`/v1/embeddings`、`/v1/models` | M1 |
+| 流式透传 | SSE 逐事件转发，不整包缓冲，断连即取消上游 | M1 |
+| 多上游适配 | OpenAI 协议优先，再扩 Anthropic / Gemini / Ollama | M1 / M2 |
+| 路由与降级 | 权重、成本优先、延迟优先、灰度、fallback、熔断 | M2 |
+| 鉴权 | API Key、租户隔离、IP 白名单、Key 级作用域 | M2 |
+| 配额与计量 | RPM / TPM / 并发 / 日预算，预扣 + 结算 | M3 |
+| 可观测 | 指标、追踪（OTel）、结构化审计日志 | M3 |
+| 语义缓存 | 精确缓存 + 向量相似缓存，按租户隔离 | M4 |
+| 内容安全 | 输入输出双向扫描，支持流式分段检测 | M4 |
+| 控制台 | 路由 / Key / 配额 / 监控的可视化管理 | M4 |
+| MCP 托管 | 基于 Feat 的 MCP Server，统一工具鉴权与审计 | M5 |
+| 集群化 | 无状态多节点 + 配置中心 + Redis 共享状态 | M5 |
+
+## 快速开始
+
+> 以下为目标形态，M1 交付后可用；当前仓库处于骨架阶段。
+
+环境要求：JDK 8+、Maven 3.6+。
+
+从源码构建：
+
+```bash
+git clone https://gitee.com/smartboot/ferry.git
+cd ferry
+mvn clean package -DskipTests
+java -jar ferry-dist/target/ferry.jar --config conf/ferry.yaml
+```
+
+或者使用 Docker：
+
+```bash
+docker run -p 8080:8080 -p 18083:18083 \
+  -v ./conf/ferry.yaml:/app/conf/ferry.yaml \
+  smartboot/ferry:latest
+```
+
+发一个请求：
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-ferry-xxxx" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto",
+    "messages": [{"role": "user", "content": "你好"}],
+    "stream": true
+  }'
+```
+
+`model: auto` 表示由 Ferry 按当前路由策略选模型；也可以写具体模型名或别名。
+
+## 配置示例
+
+```yaml
+server:
+  port: 8080
+
+admin:
+  port: 18083
+  username: admin
+  password: ${FERRY_ADMIN_PASSWORD}
+
+providers:
+  - name: qwen
+    type: openai
+    base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api-key: ${QWEN_API_KEY}
+    models: [qwen-plus, qwen-max, qwen-turbo]
+    weight: 100
+    timeout: 60s
+
+  - name: deepseek
+    type: openai
+    base-url: https://api.deepseek.com/v1
+    api-key: ${DEEPSEEK_API_KEY}
+    models: [deepseek-chat, deepseek-reasoner]
+    weight: 100
+
+routes:
+  - name: default
+    match:
+      path: /v1/chat/completions
+    model: auto
+    strategy: cost-first        # cost-first | latency-first | weight | canary
+    fallback: [qwen, deepseek]
+
+plugins:
+  auth:
+    type: api-key
+  quota:
+    rpm: 6000
+    tpm: 1000000
+  cache:
+    enabled: false              # 语义缓存 M4 提供
+  guard:
+    input: [prompt-injection, pii]
+```
+
+完整字段说明见 [运行时 · 配置](docs/08-runtime.md#81-配置与热更新)。
+
+## 模块
+
+```
+ferry/
+├── ferry-core          # 内核：快照模型、Filter 链、SPI、错误码
+├── ferry-server        # 接入层：Feat Cloud 装配、控制器、RouterHandler
+├── ferry-provider      # 适配层：Feat AI 的 ChatOptions / Provider 封装
+├── ferry-plugin-api    # 插件 SPI 定义
+├── ferry-plugins/      # 官方插件：auth / quota / cache / guard / mcp
+├── ferry-admin         # 控制面 API 与控制台
+├── ferry-bench         # 压测工具
+├── ferry-dist          # 打包与镜像
+└── docs/               # 设计文档
+```
+
+## 文档
+
+- [文档地图](docs/README.md)
+- [01 总体架构](docs/01-architecture.md)
+- [02 服务端：Feat Cloud](docs/02-server.md)
+- [03 Provider：Feat AI](docs/03-provider.md)
+- [04 流式代理](docs/04-streaming.md)
+- [09 路线图与风险](docs/09-roadmap.md)
+- [ADR 决策记录](docs/adr/README.md)
+
+## 参与贡献
+
+- 提交 Issue：<https://gitee.com/smartboot/ferry/issues>
+- 提交 PR 前请先开 Issue 对齐设计，避免大改返工；
+- 代码风格遵循仓库根目录的 `checkstyle.xml`（M2 引入）。
+
+## License
+
+Ferry 遵循 **Apache-2.0** 协议开源，与 [Feat](https://gitee.com/smartboot/feat) 保持一致。
+可以自由商用、修改、再分发；如需商业支持或私有化交付，可联系 smartboot。
+
+---
+
+**Ferry · 智渡** —— 把请求，渡到对的模型。
