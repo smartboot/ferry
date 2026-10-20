@@ -133,11 +133,81 @@ public interface InterceptorFunction {
 - `feat.yaml` 必须在编译期就能读到，放在 `src/main/resources`。
 - 注解处理器还会重写 `META-INF/services/tech.smartboot.feat.cloud.CloudService`，别手工维护这个文件。
 
-## 2.7 线程模型
+## 2.7 两端异步：直接用 Feat 的 server / client 能力
 
-feat-core 的 `HttpClient` 默认会为每个客户端自建 `AsynchronousChannelGroup`——**等于每条上游连接一组线程**，1000 并发直接 `unable to create new native thread`。
+Feat 的异步能力在两端都有，Ferry 不需要另造一套，只要**把两端的 Future 串起来**。
 
-Ferry 的做法：所有 provider 共享一个 group，线程数 = `max(4, cores * 2)`，在 `UpstreamPool` 初始化时创建并注入 `HttpOptions`。
+### 服务端（收请求）
+
+| 场景 | Feat API | 说明 |
+|---|---|---|
+| 普通请求 | `RouterHandler#handle(Context, CompletableFuture<Void>)` | 方法立即返回，处理完成再 `complete` |
+| Feat Cloud 控制器 | `AsyncResponse` | 包装 `CompletableFuture`，完成后自动写回 |
+| 流式响应 | `request.upgrade(new SSEUpgrade(){...})` → `SseEmitter#send` | 切到 SSE 模式，逐条发事件 |
+| 请求体 | `AsyncBodyReadUpgrade` | body 异步攒入缓冲，不占 I/O 线程 |
+
+### 客户端（转上游）
+
+| 场景 | Feat API | 说明 |
+|---|---|---|
+| 非流式 | `HttpRest#submit()` → `CompletableFuture<HttpResponse>` | 拿完整响应 |
+| 流式（字节） | `HttpRest#onResponseBody(Stream)` | `stream(resp, bytes, end)` 逐帧回调 |
+| 流式（事件） | `HttpRest#onSSE(pred, consumer)` → `SseClient#onData` | 按 SSE 事件回调，不用自己解帧 |
+| 失败 | `onFailure`，或 `onResponseHeader` 里判非 2xx | 走统一的 OpenAI 错误体 |
+
+### 把两端接起来
+
+非流式，一个 `thenAccept` 就接上了：
+
+```java
+httpRest.submit()
+    .thenAccept(resp -> writeTo(request.getResponse(), resp))
+    .whenComplete((v, err) -> {
+        if (err != null) { writeError(request.getResponse(), err); }
+        future.complete(null);          // 服务端的 CompletableFuture 在这里收尾
+    });
+```
+
+流式，服务端先 upgrade 成 SSE，再把上游事件逐条 `send`：
+
+```java
+request.upgrade(new SSEUpgrade() {
+    @Override
+    public void onOpen(SseEmitter emitter) {
+        httpRest.onSSE(resp -> true, sse ->
+            sse.onData(event -> emitter.send(event.getData())));
+    }
+});
+```
+
+**整条链路只有一个 Future 链**：没有自建线程池、没有 Reactor、没有额外队列。
+这就是"用 Feat 的异步"和"自己造一套异步框架"的区别。
+
+### 三条边界
+
+1. **不要在 Future 链上 `.get()`**：AIO 事件线程被阻塞，卡住的是这条线程上所有连接，不是一个请求；
+2. **不要用 `submit()` 处理流式**：它要等整包，首字延迟直接爆炸，流式只能走 `onSSE` / `onResponseBody`；
+3. **每个 Future 都要 `whenComplete` / `exceptionally` 兜底**：异步链上抛出的异常不会自己冒出来，漏了就是请求永远挂起。
+
+需要阻塞的插件（数据库配额、第三方审核 SDK）走 `FerryExecutors.blocking()` 专用池，再把结果接回 Future 链；
+这类耗时计入 `ferry_blocking_offload_seconds`，持续偏高说明有人在偷偷阻塞。
+
+### 上游 I/O 线程组
+
+feat-core 的 `HttpClient` 默认会为每个客户端自建 `AsynchronousChannelGroup`——**等于每条上游连接一组线程**，
+1000 并发直接 `unable to create new native thread`。
+
+Ferry 的做法：所有 provider 共享一个 group，线程数 = `max(4, cores * 2)`，
+在 `UpstreamPool` 初始化时创建并注入 `HttpOptions`。
+
+### 怎么验证
+
+| 手段 | 判据 |
+|---|---|
+| 线程数监控 | 1000 并发流式下，事件线程数不随连接数增长 |
+| JFR / 线程栈采样 | 事件线程上不出现 `WAITING` 于 socket read / DB 调用 |
+| `ferry_blocking_offload_seconds` | 持续偏高 = 有插件在偷偷阻塞 |
+| 在途计数 | `future` 未完成数 ≈ 在途请求数，压测结束归零 |
 
 ---
 

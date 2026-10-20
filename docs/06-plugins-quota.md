@@ -31,6 +31,11 @@ public interface Filter {
 
 规则：**插件之间不直接依赖**，只通过 `attrs` 通信；插件不得持有全局静态状态。
 
+**Filter 必须非阻塞**：返回 `CompletionStage`，实现里不允许 `.get()`、同步 JDBC、同步 HTTP 客户端。
+需要阻塞的能力（数据库配额、第三方审核 SDK）走 `FerryExecutors.blocking()` 专用池，
+结果通过 `CompletableFuture` 回传；这类插件的耗时计入 `ferry_blocking_offload_seconds`，
+持续偏高说明有插件在偷偷阻塞 I/O 线程（[ADR-0005](adr/0005-async-end-to-end.md)）。
+
 ## 6.3 执行顺序与失败策略
 
 ```

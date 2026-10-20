@@ -76,29 +76,32 @@ demo 踩过的坑（数据面要返回 `RouterHandler` 才拿得到 `onClose`、
   │  POST /v1/chat/completions
   ▼
 Router（Feat Cloud 装配）
-  │  `/*` 命中 → 返回 RouterHandler → AsyncBodyReadUpgrade（body 异步攒入缓冲）
+  │  /* 命中 → 返回 RouterHandler → AsyncBodyReadUpgrade（body 异步攒入缓冲）
   ▼
-ChatRoute（RouterHandler，数据面入口）
-  │  鉴权 → 限流 → 缓存 → 内容安全
+ChatRoute（RouterHandler，数据面入口）        ← 事件线程，不阻塞
+  │  鉴权 → 限流 → 缓存 → 内容安全（Filter 链，CompletionStage）
   ▼
 ChatProxy
   │  选模型 → 构造 ChatOptions → 选 Provider
   ▼
 Feat AI Provider（OpenAI / Anthropic / ...）
-  │  createRequest → feat-core HttpClient → SSE
+  │  submit() → CompletableFuture<HttpResponse>，或 onResponseBody(Stream) 回调
   ▼
-逐帧写下游 + flush
+逐帧写下游 + flush（写缓冲，不阻塞）
   ├─ 正常结束：解析 usage → 计量 → future.complete(null)
-  └─ 连接断开：RouterHandler#onClose → 取消上游
+  └─ 连接断开：RouterHandler#onClose → HttpRest.close() → 取消上游
 ```
+
+全链路只有 `CompletableFuture` 与回调，**不出现 `.get()` / `.join()`**，见 [ADR-0005](adr/0005-async-end-to-end.md)。
 
 ## 1.6 技术底座
 
 | 能力 | 用什么 |
 |---|---|
 | HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
+| 并发模型 | Feat 原生异步：服务端 `CompletableFuture` / `AsyncResponse` / `SSEUpgrade`，客户端 `submit()` / `onSSE`，两端用 `thenAccept` / `whenComplete` 串联（[ADR-0005](adr/0005-async-end-to-end.md)） |
 | 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler`（保留 `onClose`；Feat 支持前用 `router.route` 兜底） |
-| 上游调用 | feat-core `HttpClient` / `HttpRest` / `Stream` |
+| 上游调用 | feat-core `HttpRest#submit()` → `CompletableFuture<HttpResponse>`；流式走 `onSSE` / `onResponseBody(Stream)` |
 | 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
 | 模型调用（非流式） | feat-ai `ChatModel#chat` |
 | 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
@@ -192,6 +195,7 @@ Client → Router → ChatRoute → ... → Provider.createRequest(stream=true)
 | 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
 | 流式解析 | 自建 `StreamPublisher`，同时推动上游加 `onChunk` | [ADR-0003](adr/0003-streaming-fidelity.md) |
 | 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
+| 并发模型 | 全链路异步，禁止阻塞 I/O 线程 | [ADR-0005](adr/0005-async-end-to-end.md) |
 
 ---
 

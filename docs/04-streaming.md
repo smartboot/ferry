@@ -15,11 +15,32 @@
 
 ## 4.2 零缓冲
 
-任何"先收完再发"都会把首字延迟从 300ms 变成 8s。实现上：
+任何"先收完再发"都会把首字延迟从 300ms 变成 8s。Feat 两端都提供了现成的流式接口：
 
-- 上游：`HttpRest.onResponseBody(Stream)`，`Stream` 是函数式接口 `void stream(HttpResponse, byte[] bytes, boolean end)`；
-- 下游：拿到字节即写 `HttpResponse` 输出流并 flush；
-- 禁止在中间做 gzip、禁止攒批、禁止等 `[DONE]` 再回。
+| 位置 | API | 用法 |
+|---|---|---|
+| 上游（事件级，首选） | `HttpRest#onSSE(pred, consumer)` → `SseClient#onData` | Feat 负责切帧，我们拿到 `SseEvent` 后原样转发 + 解析 usage |
+| 上游（字节级，兜底） | `HttpRest#onResponseBody(Stream)` | 上游不是标准 SSE 时，逐字节透传 |
+| 下游 | `request.upgrade(new SSEUpgrade(){...})` → `SseEmitter#send` | 切到 SSE 模式，逐条发事件 |
+
+```java
+request.upgrade(new SSEUpgrade() {
+    @Override
+    public void onOpen(SseEmitter emitter) {
+        httpRest.onSSE(resp -> true, sse ->
+            sse.onData(event -> {
+                emitter.send(event.getData());   // 先转发，再解析
+                inspect(event);                  // usage / finish_reason / tool_calls
+            }));
+    }
+});
+```
+
+禁止在中间做 gzip、禁止攒批、禁止等 `[DONE]` 再回。
+
+**写入必须是非阻塞的**：回调里只往写缓冲里放字节，不放完就 sleep，也不在回调里等任何 IO。
+缓冲涨到水位就按 §4.3 处理——暂停读上游或断开，而不是让写线程卡住。
+每个回调链都要有 `exceptionally` 兜底，否则一次上游异常就会让这条流永远挂起（[ADR-0005](adr/0005-async-end-to-end.md)）。
 
 ## 4.3 背压
 
