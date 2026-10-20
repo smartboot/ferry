@@ -9,7 +9,7 @@
 | # | 决策 | 状态 | 影响面 |
 |---|---|---|---|
 | [0001](0001-config-snapshot.md) | 配置用不可变快照，整份替换 | 已接受 | 配置、控制面、热更新 |
-| [0002](0002-data-plane-router.md) | 数据面入口用 `RouterHandler`，不用 `@Controller` | 已接受 | 服务端路由、断连取消 |
+| [0002](0002-data-plane-router.md) | 数据面入口由 `/*` 返回 `RouterHandler` 承接 | 已接受（`/*` 待 Feat 支持） | 服务端路由、断连取消 |
 | [0003](0003-streaming-fidelity.md) | 流式主链路自建 `StreamPublisher`，同时推动上游加 `onChunk` | 已接受 | 流式、Provider |
 | [0004](0004-quota-single-node.md) | 限流先做单机，分布式后置 | 已接受 | 配额、多副本 |
 

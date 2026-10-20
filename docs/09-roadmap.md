@@ -50,7 +50,7 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 
 1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 网关保真透传的前提，也是 Feat AI 做"流式客户端"的通用需求；
 2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点；
-3. **`@RequestMapping` 支持 `onClose` 回调** —— 让数据面也能完全注解化。
+3. **控制器方法支持返回 `RouterHandler`** —— Ferry 才能把数据面入口收敛成一条 `@RequestMapping("/*")`，目前只能逐条 `router.route` 兜底。
 
 前两条是 M1 的阻塞项，第三条是长期优化。
 

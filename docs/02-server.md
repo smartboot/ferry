@@ -18,7 +18,7 @@ public final class FerryServer {
             opt.setPackages("tech.smartboot.ferry");      // 扫描 @Controller
             opt.registerBean("configStore", store);        // 按参数名注入
             opt.registerBean("chatProxy", proxy);
-            opt.registerBean("router", opt.getRouter());   // 供 @Bean 注册数据面路由
+            opt.registerBean("router", opt.getRouter());   // 兜底注册用，Feat 支持 /* 后移除
         }).start();
     }
 }
@@ -30,35 +30,65 @@ public final class FerryServer {
 2. `@Autowired` 按**字段名**注入；
 3. `FeatCloud.cloudServer()` 内部已经调用过 `server.httpHandler(router)`，**不能再包一层 handler**，否则抛 `IllegalStateException`。
 
-## 2.2 两类路由
+## 2.2 数据面入口：`/*` 返回 RouterHandler
 
-| 类型 | 写法 | 适用 | 原因 |
-|---|---|---|---|
-| 注解路由 | `@Controller` + `@RequestMapping` | `/v1/models`、`/admin/*`、`/metrics`、`/healthz` | 纯请求-响应，不需要感知连接关闭 |
-| 手工路由 | `router.route(path, method, handler)` | `/v1/chat/completions`、`/v1/embeddings` | 需要 `onClose` 取消上游 |
-
-**判断标准只有一条：这个接口需不需要知道连接什么时候断。**
+服务端只保留一种数据面写法：Controller 里一条通配路由，**方法返回 `RouterHandler`**。
+框架把这个实例设为 `serverHandler`，由它在 `handle()` 里根据请求体的 `model` 动态决定走哪个上游。
 
 ```java
 @Controller
-public class FerryController {
+public class GatewayController {
 
+    /** 元数据端点：纯请求-响应，注解直接返回即可 */
     @RequestMapping(value = "/v1/models", method = RequestMethod.GET)
     public String models() {
         return configStore.modelsJson();
     }
 
-    @Bean
-    public ChatRoute chatRoute(Router router, ConfigStore store, ChatProxy proxy) {
-        ChatRoute route = new ChatRoute(store, proxy);
-        router.route("/v1/chat/completions", "POST", route);
-        router.route("/v1/embeddings", "POST", route);
-        return route;
+    /** 数据面入口：返回 RouterHandler，连接后续交给它 */
+    @RequestMapping("/*")
+    public RouterHandler dataPlane() {
+        return new ChatRoute(configStore, chatProxy);
     }
 }
 ```
 
-为什么转发端点不能用注解？`Router.onHeaderComplete` 命中路由后会把 `serverHandler` 换成注解生成的匿名 `RouterHandler`，它只实现 `handle()`，`onClose` 走接口默认空实现——于是"客户端断开就取消上游"的能力直接消失。完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
+为什么必须返回 `RouterHandler`：`Router.onHeaderComplete` 命中路由后会把 `serverHandler` 换成
+**控制器方法的返回值**。返回 `RouterHandler`，`onClose` 就能回到我们自己的实现；
+返回 `void` / `String`，框架生成只实现 `handle()` 的匿名处理器，`onClose` 走默认空实现，
+"客户端断开 → 取消上游"直接失效。完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
+
+### 当前限制与兜底
+
+Feat Cloud 目前**不支持**控制器方法返回 `RouterHandler`（后续版本支持）。在那之前，M1 用兜底写法：
+在 `@Bean` 方法里拿 `Router` 显式注册已知的数据面路径。
+
+```java
+// M1 兜底：Feat 支持返回 RouterHandler 后删除
+@Bean
+public ChatRoute dataPlaneFallback(Router router, ConfigStore store, ChatProxy proxy) {
+    ChatRoute route = new ChatRoute(store, proxy);
+    router.route("/v1/chat/completions", "POST", route);
+    router.route("/v1/completions", "POST", route);
+    router.route("/v1/embeddings", "POST", route);
+    return route;
+}
+```
+
+| | `/*` 返回 RouterHandler（目标） | 显式 `router.route`（M1 兜底） |
+|---|---|---|
+| 新增端点 | 不用改代码 | 每个路径注册一次 |
+| 404 处理 | 由 `ChatRoute` 兜底 | 未注册路径由框架返回 |
+| 依赖 | 需 Feat 支持 | 当前版本可用 |
+
+### 三条待验证
+
+1. **通配符支持**：`feat-cloud-aot` 是编译期生成路由，是否支持 `/*` 这种通配路径需要确认；
+   若不支持，目标形态要退一步（例如固定前缀 `/v1/*`，或等 Feat 补齐）。
+2. **匹配优先级**：`/*` 不能吞掉 `/v1/models`、`/admin/*`、`/metrics`。需确认 Feat 的匹配顺序；
+   若不保证"精确优先"，就把 `/*` 的注册排在最后，或在 `ChatRoute` 里显式排除这些前缀。
+3. **实例生命周期**：`ChatRoute` 必须无状态，建议在 Controller 里持有一个单例、方法直接返回它
+   （避免每请求 `new`）；模型路由的决策放在 `handle()` 内按请求体计算，不要做成"构造时绑定某个上游"。
 
 ## 2.3 异步响应生命周期
 

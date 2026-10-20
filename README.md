@@ -34,7 +34,7 @@ Ferry 不是从零写的：
 - **服务端用 [Feat Cloud](https://gitee.com/smartboot/feat)** —— 控制器、Bean 注入、AOT、异步响应都是现成的；
 - **Provider 对接用 Feat AI** —— `ChatOptions` + `Provider` 抽象掉了 OpenAI / Anthropic 的协议差异。
 
-数据面入口走 `Router.route` 而不是 `@Controller`，因为只有前者能拿到 `onClose`——
+数据面入口由 Controller 的 `/*` 路由返回 `RouterHandler` 承接——只有它能让框架把连接交给我们的处理器，
 客户端断开时才能取消上游请求、停掉 token 计费。
 
 ## 设计目标

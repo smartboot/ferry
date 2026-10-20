@@ -36,7 +36,7 @@ Feat 仓库里已经有可运行的参考实现 `demo/feat-ai-gateway`，它验�
 | 治理 | 鉴权 + 配额 | + 缓存、内容安全、审计、MCP |
 | 交付 | demo | jar / Docker / 信创 |
 
-demo 踩过的坑（数据面不能用 `@Controller`、流式必须异步响应、上游共享 I/O 线程组、`include_usage` 要主动注入），Ferry 一律继承，不重复试错。
+demo 踩过的坑（数据面要返回 `RouterHandler` 才拿得到 `onClose`、流式必须异步响应、上游共享 I/O 线程组、`include_usage` 要主动注入），Ferry 一律继承，不重复试错。
 
 ## 1.3 目标与非目标
 
@@ -76,7 +76,7 @@ demo 踩过的坑（数据面不能用 `@Controller`、流式必须异步响应�
   │  POST /v1/chat/completions
   ▼
 Router（Feat Cloud 装配）
-  │  onHeaderComplete 命中路由 → AsyncBodyReadUpgrade（body 异步攒入缓冲）
+  │  `/*` 命中 → 返回 RouterHandler → AsyncBodyReadUpgrade（body 异步攒入缓冲）
   ▼
 ChatRoute（RouterHandler，数据面入口）
   │  鉴权 → 限流 → 缓存 → 内容安全
@@ -97,7 +97,7 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 | 能力 | 用什么 |
 |---|---|
 | HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
-| 数据面长连接入口 | `Router.route(...)` + `RouterHandler`（必须保留 `onClose`） |
+| 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler`（保留 `onClose`；Feat 支持前用 `router.route` 兜底） |
 | 上游调用 | feat-core `HttpClient` / `HttpRest` / `Stream` |
 | 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
 | 模型调用（非流式） | feat-ai `ChatModel#chat` |
@@ -188,7 +188,7 @@ Client → Router → ChatRoute → ... → Provider.createRequest(stream=true)
 | 决策 | 结论 | 记录 |
 |---|---|---|
 | 服务端框架 | Feat Cloud，不裸写 feat-core | 本文 §1.4 |
-| 数据面入口 | `Router.route` + `RouterHandler`，不用 `@Controller` | [ADR-0002](adr/0002-data-plane-router.md) |
+| 数据面入口 | `/*` 返回 `RouterHandler`，不在控制器里直接处理 | [ADR-0002](adr/0002-data-plane-router.md) |
 | 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
 | 流式解析 | 自建 `StreamPublisher`，同时推动上游加 `onChunk` | [ADR-0003](adr/0003-streaming-fidelity.md) |
 | 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
