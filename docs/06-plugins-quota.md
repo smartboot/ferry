@@ -51,7 +51,7 @@ auth(10) → quota(20) → cache(30) → guard(40) → route(50) → audit(90)
 
 - 内置插件：`ServiceLoader` 自动发现；
 - 外置插件：`plugins/` 目录 jar 热加载（M5），类加载器隔离，插件之间不可见；
-- 插件只允许依赖 `ferry-core` + `ferry-plugin-api`，禁止依赖 `ferry-server`（避免插件反过来绑死框架）。
+- 插件只允许依赖 `core` 包与插件 SPI，禁止依赖 `server` 包（避免插件反过来绑死框架）。
 
 ## 6.5 配额：维度与指标
 

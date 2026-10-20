@@ -68,7 +68,7 @@ public class GeminiProvider extends Provider {
 }
 ```
 
-**不需要改**路由、鉴权、计量、缓存、审计——这就是用 Feat AI 而不是自研适配层的价值。新增厂商的 PR 只碰 `ferry-provider/provider/` 一个目录。
+**不需要改**路由、鉴权、计量、缓存、审计——这就是用 Feat AI 而不是自研适配层的价值。新增厂商的 PR 只碰 `provider/` 包下的一个目录。
 
 ## 3.4 流式保真的缺口
 

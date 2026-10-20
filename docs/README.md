@@ -59,10 +59,10 @@ docs/
 
 ## 文档与代码的对应
 
-| 文档 | 主要落地模块 |
+| 文档 | 主要落地位置（单模块内的包） |
 |---|---|
-| 02 | `ferry-server` |
-| 03 | `ferry-provider` |
-| 04 | `ferry-provider` + `ferry-server` |
-| 05 / 06 / 07 | `ferry-core`、`ferry-plugins/*` |
-| 08 | `ferry-admin`、`ferry-dist` |
+| 02 | `server` |
+| 03 | `provider` |
+| 04 | `provider` + `server` |
+| 05 / 06 / 07 | `core`、`plugin` |
+| 08 | `core`（配置与快照）+ 根 `pom.xml` |

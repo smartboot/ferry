@@ -105,35 +105,61 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 | MCP | feat-ai `McpServer` / `McpClient` |
 | 序列化 | fastjson2（与 Feat 一致） |
 
-## 1.7 模块划分
+## 1.7 工程结构：一个模块，按包分层
+
+只有一个 Maven 模块。分层不靠 Maven 模块，靠包路径 + 架构测试。
 
 ```
 ferry/
 ├── pom.xml
-├── ferry-core/                  # 快照模型、Filter 链、SPI、错误码
-├── ferry-server/                # Feat Cloud 装配、控制器、RouterHandler
-├── ferry-provider/              # Feat AI 对接、流式发布
-├── ferry-plugins/               # auth / quota / cache / guard / mcp
-├── ferry-admin/                 # 管理面（注解路由 + 静态资源）
-├── ferry-bench/                 # 压测
-├── ferry-dist/                  # 打包与镜像
+├── src/main/java/tech/smartboot/ferry/
+│   ├── Ferry.java                # 启动入口
+│   ├── core/                     # 快照、Exchange、Filter 链、SPI、错误码
+│   ├── provider/                 # Feat AI 对接、StreamPublisher
+│   ├── server/                   # Feat Cloud 装配、controller、route
+│   ├── plugin/                   # 内置插件：auth / quota / cache / guard / mcp
+│   └── bench/                    # 压测
+├── src/main/resources/feat.yaml  # Feat Cloud 编译期读取
+├── src/test/java/                # 含 ArchUnit 包依赖测试
+├── conf/ferry.yaml               # 业务配置示例
 └── docs/
 ```
 
-**依赖方向**：
+包级依赖规则：
 
+| 包 | 可以依赖 | 禁止依赖 |
+|---|---|---|
+| `core` | JDK、fastjson2 | feat-cloud、feat-ai、`server`、`plugin` |
+| `provider` | `core`、feat-ai | feat-cloud、`server` |
+| `server` | `core`、`provider`、feat-cloud | `plugin` 的内部实现（只通过 SPI 调用） |
+| `plugin` | `core`、插件 SPI | `server`、feat-cloud |
+
+### 为什么合并成一个模块
+
+- **交付形态一致**：产品承诺"一个 jar 就能跑"，那就只该有一个 jar；
+- **版本只有一个**：不用维护 4 个模块的版本对齐；
+- **早期边界在变**：M1 阶段 `proxy` / `policy` / `metric` 的归属几乎每周都动，Maven 模块会逼你频繁挪目录、改 POM；
+- **构建更快**：单模块编译、打包、IDE 索引都更简单。
+
+### 代价与补偿
+
+| 代价 | 补偿 |
+|---|---|
+| 失去编译期的模块隔离 | 用 ArchUnit 守住包依赖，CI 里跑 |
+| 插件不能独立发版 | 内置插件本来就跟随主版本；第三方插件仍走 `plugins/` 目录 jar 热加载，不受影响 |
+| 单测无法只依赖某一个模块 | 测试里按包引入，`core` 依然不碰框架，照样能裸测 |
+
+ArchUnit 规则示例（M1 落地）：
+
+```java
+noClasses().that().resideInAPackage("..core..")
+    .should().dependOnClassesThat().resideInAnyPackage("..server..", "..plugin..");
+
+noClasses().that().resideInAPackage("..server..")
+    .should().dependOnClassesThat().resideInAPackage("..plugin..");
 ```
-ferry-core  ←  ferry-server   ←  ferry-plugins/*
-    ↑
-ferry-provider
-```
 
-- `ferry-core` 不依赖 Feat Cloud / Feat AI，可脱离框架单测；
-- `ferry-provider` 依赖 `feat-ai`，不依赖 `feat-cloud`；
-- `ferry-server` 依赖 `feat-cloud`；
-- 插件只依赖 `ferry-core` 与 SPI。
-
-> 这条约束 demo 已经验证过：`proxy` / `policy` / `metric` 三个包能脱离 Feat Cloud 独立演进，将来加控制面时一行不用改。
+> 模块合并只改变"约束放在哪"，不改变"约束本身"。原来靠 Maven 编译失败来保证的事，现在靠测试失败来保证。
 
 ## 1.8 请求链路
 

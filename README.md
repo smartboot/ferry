@@ -61,15 +61,15 @@ Ferry 不是从零写的：
                              │  HTTP / SSE
                              ▼
                    ┌─────────────────┐
-                   │  ferry-server   │   接入层：OpenAI 兼容 API
+                   │     server      │   接入层：OpenAI 兼容 API
                    └────────┬────────┘
                             ▼
                    ┌─────────────────┐
-                   │   ferry-core    │   治理：auth → quota → cache
+                   │      core       │   治理：auth → quota → cache
                    └────────┬────────┘        → guard → route → audit
                             ▼
                    ┌─────────────────┐
-                   │ ferry-provider  │   适配：openai / anthropic
+                   │    provider     │   适配：openai / anthropic
                    └────────┬────────┘        / gemini / ollama
                             ▼
         通义千问 · DeepSeek · 私有模型 · 自建推理
@@ -109,7 +109,7 @@ Ferry 不是从零写的：
 git clone https://gitee.com/smartboot/ferry.git
 cd ferry
 mvn clean package -DskipTests
-java -jar ferry-dist/target/ferry.jar --config conf/ferry.yaml
+java -jar target/ferry.jar --config conf/ferry.yaml
 ```
 
 或者使用 Docker：
@@ -188,16 +188,19 @@ plugins:
 
 ```
 ferry/
-├── ferry-core          # 内核：快照模型、Filter 链、SPI、错误码
-├── ferry-server        # 接入层：Feat Cloud 装配、控制器、RouterHandler
-├── ferry-provider      # 适配层：Feat AI 的 ChatOptions / Provider 封装
-├── ferry-plugin-api    # 插件 SPI 定义
-├── ferry-plugins/      # 官方插件：auth / quota / cache / guard / mcp
-├── ferry-admin         # 控制面 API 与控制台
-├── ferry-bench         # 压测工具
-├── ferry-dist          # 打包与镜像
+├── pom.xml
+├── src/main/java/tech/smartboot/ferry/
+│   ├── Ferry.java      # 启动入口
+│   ├── core/           # 快照、Exchange、Filter 链、SPI、错误码
+│   ├── provider/       # Feat AI 对接、StreamPublisher
+│   ├── server/         # Feat Cloud 装配、控制器、RouterHandler
+│   ├── plugin/         # 内置插件：auth / quota / cache / guard / mcp
+│   └── bench/          # 压测
+├── conf/ferry.yaml     # 业务配置示例
 └── docs/               # 设计文档
 ```
+
+只有一个模块。分层靠包路径，边界靠 ArchUnit 测试守住——详见[工程结构](docs/01-architecture.md#17-工程结构一个模块按包分层)。
 
 ## 文档
 
