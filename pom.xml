@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>tech.smartboot.ferry</groupId>
+    <artifactId>ferry</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>ferry</name>
+    <description>Ferry · 智渡 —— 面向 Java 技术栈的 AI 网关</description>
+    <url>https://gitee.com/smartboot/ferry</url>
+
+    <licenses>
+        <license>
+            <name>Apache License 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+        </license>
+    </licenses>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <!-- 与 docs/10-open-questions.md Q1 一致：以 Feat 2.4.2 为基线 -->
+        <feat.version>2.4.2</feat.version>
+        <fastjson2.version>2.0.64</fastjson2.version>
+        <junit.version>4.13.2</junit.version>
+        <maven.compiler.source>1.8</maven.compiler.source>
+        <maven.compiler.target>1.8</maven.compiler.target>
+    </properties>
+
+    <dependencies>
+        <!-- 服务端：FeatCloud / CloudOptions / AsyncResponse / AsyncBodyReadUpgrade -->
+        <dependency>
+            <groupId>tech.smartboot.feat</groupId>
+            <artifactId>feat-cloud</artifactId>
+            <version>${feat.version}</version>
+        </dependency>
+
+        <!-- 适配层：ChatOptions / Provider / ChatModel / McpServer -->
+        <dependency>
+            <groupId>tech.smartboot.feat</groupId>
+            <artifactId>feat-ai</artifactId>
+            <version>${feat.version}</version>
+        </dependency>
+
+        <!-- 与 Feat 保持一致，不引入第二套 JSON 栈 -->
+        <dependency>
+            <groupId>com.alibaba.fastjson2</groupId>
+            <artifactId>fastjson2</artifactId>
+            <version>${fastjson2.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>junit</groupId>
+            <artifactId>junit</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- 产物为 target/ferry.jar -->
+        <finalName>ferry</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.8.1</version>
+                <configuration>
+                    <source>${maven.compiler.source}</source>
+                    <target>${maven.compiler.target}</target>
+                    <encoding>UTF-8</encoding>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
