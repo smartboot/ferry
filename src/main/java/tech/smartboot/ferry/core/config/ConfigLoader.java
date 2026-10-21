@@ -18,6 +18,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,7 @@ public final class ConfigLoader {
         List<String> errors = new ArrayList<String>();
 
         Map<String, Object> server = asMap(root.get("server"));
+        checkKeys(server, "server", errors, "port", "host", "max-body-size");
         int port = intVal(server.get("port"), 8080);
         if (port <= 0 || port > 65535) {
             errors.add("server.port 非法: " + port);
@@ -81,6 +83,8 @@ public final class ConfigLoader {
             if (node == null) {
                 continue;
             }
+            checkKeys(node, at, errors, "name", "spec", "base-url", "api-key", "models",
+                    "weight", "price", "timeout", "max-concurrency");
             String name = str(node.get("name"), "");
             String baseUrl = str(node.get("base-url"), "");
             if (name.isEmpty()) {
@@ -107,6 +111,7 @@ public final class ConfigLoader {
                 continue;
             }
             Map<String, Object> price = asMap(node.get("price"));
+            checkKeys(price, at + ".price", errors, "input", "output");
             int weight = intVal(node.get("weight"), 100);
             if (weight < 0) {
                 errors.add(at + ".weight 不能为负数");
@@ -132,8 +137,10 @@ public final class ConfigLoader {
             if (node == null) {
                 continue;
             }
+            checkKeys(node, at, errors, "name", "match", "model", "strategy", "fallback");
             String name = str(node.get("name"), "route-" + i);
             Map<String, Object> match = asMap(node.get("match"));
+            checkKeys(match, at + ".match", errors, "path", "model", "header");
             String path = str(match.get("path"), "/*");
             String matchModel = str(match.get("model"), "");
             Map<String, Object> headerNode = asMap(match.get("header"));
@@ -246,6 +253,19 @@ public final class ConfigLoader {
             throw new ConfigException("期望 map 结构，实际是: " + o.getClass().getSimpleName());
         }
         return (Map<String, Object>) o;
+    }
+
+    /**
+     * 字段名拼错会静默落到默认值（{@code time-out} 写成不认识的名字，超时就悄悄变成 60s），
+     * 而这类错误在运行期只表现为"偶发超时"，几乎查不出来。所以宁可启动失败。
+     */
+    private static void checkKeys(Map<String, Object> node, String at, List<String> errors, String... allowed) {
+        List<String> allowedList = Arrays.asList(allowed);
+        for (String key : node.keySet()) {
+            if (!allowedList.contains(key)) {
+                errors.add(at + " 存在未知字段: " + key + "（可用: " + allowedList + "）");
+            }
+        }
     }
 
     private static Map<String, Object> tryMap(Object o, List<String> errors, String at) {

@@ -38,7 +38,7 @@ void reload(ConfigSnapshot next) {
 
 | 段 | 内容 |
 |---|---|
-| `server` | 端口、超时、停机 |
+| `server` | 端口、监听地址、请求体上限 |
 | `admin` | 管理面地址、账号 |
 | `providers[]` | 上游地址、密钥、spec、单价 |
 | `routes[]` | 匹配规则、策略、fallback |
@@ -46,6 +46,22 @@ void reload(ConfigSnapshot next) {
 | `observability` | tracing、logging |
 
 完整示例见仓库根目录 [conf/ferry.yaml](../conf/ferry.yaml)。
+
+### 当前版本真正生效的字段（M1）
+
+文档写在前面，实现只覆盖一部分；这里列出**实际会被读取**的字段，避免"配了以为生效"：
+
+| 段 | 生效字段 |
+|---|---|
+| `server` | `port`、`host`、`max-body-size` |
+| `providers[]` | `name`、`spec`、`base-url`、`api-key`、`models`、`weight`、`price.input`、`price.output`、`timeout`、`max-concurrency` |
+| `routes[]` | `name`、`match.path`、`match.model`、`match.header`、`model`、`strategy`、`fallback` |
+
+这三段内的**未知字段直接导致启动失败**：`time-out` 这类拼写不会退化成默认值，而是报出
+`providers[0] 存在未知字段: time-out（可用: [...]）` 后 `exit 2`。配置错一项就是事故，
+宁可起不来也不要带着可疑参数跑。
+
+`admin` / `plugins` / `observability` 是 M2+ 的规划段，当前版本不读取、也不校验。
 
 ## 8.2 可观测
 

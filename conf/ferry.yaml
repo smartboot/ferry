@@ -2,6 +2,9 @@
 # Ferry 示例配置
 # 完整字段说明见 docs/08-runtime.md
 # 所有 ${ENV_VAR} 形式的值在启动时从环境变量解析，缺失则启动失败
+#
+# server / providers / routes 三段是当前版本真正读取的配置，字段名写错会导致启动失败。
+# admin / plugins / observability 是 M2+ 的规划段，当前版本不读取，填了也不会生效。
 # ============================================================
 
 server:
@@ -11,8 +14,6 @@ server:
   host: 0.0.0.0
   # 单请求体大小上限
   max-body-size: 8MB
-  # 优雅停机等待时长（需 >= 最长流式请求）
-  shutdown-timeout: 120s
 
 admin:
   # 管理面：默认只监听内网，生产环境请勿直接暴露公网

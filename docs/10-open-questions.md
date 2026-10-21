@@ -119,7 +119,7 @@ A 方案本身不变。
 
 | # | 问题 | 备注 |
 |---|---|---|
-| Q15 | 优雅停机：`shutdown-timeout: 120s` 但 `total` 超时是 600s，配置自相矛盾；draining 状态机未定义 | 需要 `/healthz` 区分 ready / draining |
+| Q15 | 优雅停机：`shutdown-timeout` 与上游 `total` 超时的关系没定义；draining 状态机未定义。**该配置项已从示例配置移除**，M1 不做停机排空 | 需要 `/healthz` 区分 ready / draining |
 | Q16 | 管理端口默认 `127.0.0.1`，Docker 又映射 `-p 18083` —— 容器内不可达 | 部署文档要明确覆盖方式 |
 | Q17 | 审计与隐私：默认不记 prompt，但排障与内容安全需要原文；开关粒度按租户还是按 Key？ | 建议按租户 + 脱敏 |
 | Q18 | 上游密钥的 KEK 轮换流程 | 支持双 KEK 并存解密 |

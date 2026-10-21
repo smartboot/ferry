@@ -104,7 +104,8 @@ public final class Ferry {
             }
         });
 
-        server.listen(config.port());
+        // host 不能省：listen(port) 会用 ServerOptions 的默认值，配置里写了 127.0.0.1 也不生效
+        server.listen(config.host(), config.port());
         return new Ferry(config, store, server);
     }
 

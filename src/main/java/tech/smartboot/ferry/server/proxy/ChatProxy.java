@@ -172,7 +172,8 @@ public final class ChatProxy {
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
-        LOGGER.info("route {} -> {}", model, decision.describe());
+        // 每请求打一条 INFO 会在高并发下变成 stdout 串行点，排障信息用 DEBUG 就够
+        LOGGER.debug("route {} -> {}", model, decision.describe());
         attempt(ctx);
     }
 
