@@ -48,6 +48,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link tech.smartboot.feat.ai.chat.ChatOptions}，{@code Provider#createRequest} 负责 URL、鉴权与协议形态。
  * Ferry 不自己拼上游 HTTP。
  * <p>
+ * 这里刻意停在 feat-ai 的<b>适配层</b>（{@code Provider}），没有上到 {@code FeatAI.chatModel}：
+ * 后者是给"要读懂响应"的应用用的，它把字节流封成了 {@code ChatStreamListener} 的文本增量，
+ * 且 {@code ChatModel.options} 无 getter、{@code ChatOptions#getProvider()} 包级私有，
+ * 选了它就拿不回 {@code HttpRest}。网关要的是搬运而非理解，见 docs/03 §3.7，
+ * 断言在 {@code FeatAiBoundaryTest}。
+ * <p>
  * 两条与 feat-ai 的分工，写在这里免得后来人改错：
  * <ul>
  *   <li><b>请求体整包透传</b>：消息体与厂商扩展参数（tools / temperature / response_format ...）通过

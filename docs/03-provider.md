@@ -94,11 +94,34 @@ public class GeminiProvider extends Provider {
 | 向量检索 | `VectorStore`（Chroma / Milvus） | — | 语义缓存的 L2，见 [07](07-cache-guard.md) |
 | 工具调用 | `McpServer` / `McpClient` | `/mcp` | 见 [07](07-cache-guard.md) |
 
-## 3.7 什么时候用 ChatModel
+## 3.7 用 feat-ai 的哪一层
 
-`ChatModel` 是面向"应用开发者"的高层封装：`chat(messages, tools)` 返回聚合后的 `ChatResponse`，`chatStream(...)` 通过监听器给文本增量。
+feat-ai 提供三层入口，能力递减、控制力递增：
 
-Ferry 用它做**非流式**调用和**内部调用**（比如内容审核、意图识别），但不用它做流式转发——原因见 §3.4。
+| 层 | 入口 | 产物 | Ferry 用在哪 |
+|---|---|---|---|
+| 应用层 | `FeatAI.chatModel(...)` → `ChatModel` | 聚合后的 `ChatResponse` / 文本增量回调 | **内部调用**（审核、意图识别、语义缓存判定） |
+| 适配层 | `ChatOptions` + `Provider#createRequest` | 可逐字节消费的 `HttpRest` | **数据面转发**（M1 已实现，§3.8） |
+| 传输层 | `Feat.postJson` / `HttpRest` | 裸 HTTP | 不使用，直接用会绕过鉴权与协议适配 |
+
+判断规则：**要"读懂"响应用应用层，要"搬运"响应用适配层。**
+
+数据面属于搬运，不能上到应用层，原因有三个，都可以在代码里核对：
+
+1. **回调只给文本**：`ChatStreamListener` 只有 `onStreamResponse(String)` / `onReasoning(String)` / `onCompletion(ChatResponse)`，
+   没有原始 chunk 回调。`OpenAiProvider#parseStreamResponse` 在 `choices` 为空时直接 return，
+   而 usage 帧恰恰是 `choices: []` —— 这一帧在解析时被丢掉，`ChatResponse.usage` 因此永远是 `null`。
+2. **响应对象装不下元数据**：`ChatResponse` 只有 content / reasoning_content / tool_calls / usage，
+   没有 `id` / `object` / `created` / `model` / `finish_reason`，而直连的 OpenAI SDK 会读这些字段。
+3. **底层出口被封住**：`ChatModel.options` 是 private 字段且没有 getter，`ChatOptions#getProvider()` 是包级私有。
+   拿不到 `HttpRest`，就没法自己接管字节流——一旦选了 `chatModel`，就再也回不到字节透传。
+
+这三条由 `FeatAiBoundaryTest` 钉成断言（同一个 mock 上游、同一份请求，只换 API 层级）。
+如果 feat-ai 后续补齐了 `ChatStreamListener#onChunk` 或真正回填 `ChatResponse.usage`，
+测试会失败，那时就该重新评估数据面能否上移——见 [09 §9.4](09-roadmap.md)。
+
+反过来说，`spec: anthropic` 之类的协议差异**仍然交给 feat-ai**：Ferry 只在适配层换一个
+`Provider` 实现，路由、鉴权、计量、缓存都不用动。这就是选 feat-ai 而不是自研适配层的价值。
 
 ## 3.8 M1 的落地方式（已实现）
 

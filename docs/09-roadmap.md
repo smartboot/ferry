@@ -49,7 +49,10 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 
 按优先级：
 
-1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 网关保真透传的前提，也是 Feat AI 做"流式客户端"的通用需求；
+1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 网关保真透传的前提，也是 Feat AI 做"流式客户端"的通用需求。
+   在此之前，数据面只能停在 `Provider` 层（[03 §3.7](03-provider.md)）；`FeatAiBoundaryTest` 已把
+   "usage 帧被丢弃""`ChatResponse` 装不下 `id`/`finish_reason`"钉成断言，
+   Feat 补齐后该测试会失败，即提示可以把数据面上移到 `FeatAI.chatModel`；
 2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点。
 
 ~~3. 控制器方法支持返回 `RouterHandler`~~ —— **已于 Feat 2.4.3 提供**：`feat-cloud-aot` 直接把工厂方法返回值

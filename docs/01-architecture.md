@@ -103,7 +103,7 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 | 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例（保留 `onClose`，断连即取消上游；Feat 2.4.3 起原生支持） |
 | 上游调用 | feat-ai `Provider#createRequest()` 建请求（内部 `Feat.postJson`），返回的 `HttpRest` 由 Ferry 挂回调后 `submit()`；响应字节透传 |
 | 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
-| 模型调用（非流式） | feat-ai `ChatModel#chat` |
+| 模型调用（应用内，不走转发） | feat-ai `FeatAI.chatModel(...)`；数据面**不用**这一层，原因见 [03 §3.7](03-provider.md) |
 | 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
 | MCP | feat-ai `McpServer` / `McpClient` |
 | 序列化 | fastjson2（与 Feat 一致） |
