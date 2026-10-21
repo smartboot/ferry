@@ -23,8 +23,12 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <!-- 与 docs/10-open-questions.md Q1 一致：以 Feat 2.4.2 为基线 -->
-        <feat.version>2.4.2</feat.version>
+        <!--
+          基线：Controller 返回 RouterHandler（数据面入口 /*）需要 2.4.3+，
+          2.4.2 会把 RouterHandler 当普通对象序列化。
+          当前用 2.4.3-SNAPSHOT（本地 mvn install），2.4.3 正式版发布后改回正式号。
+        -->
+        <feat.version>2.4.3-SNAPSHOT</feat.version>
         <fastjson2.version>2.0.64</fastjson2.version>
         <junit.version>4.13.2</junit.version>
         <maven.compiler.source>1.8</maven.compiler.source>

@@ -18,7 +18,6 @@ public final class FerryServer {
             opt.setPackages("tech.smartboot.ferry");      // 扫描 @Controller
             opt.registerBean("configStore", store);        // 按参数名注入
             opt.registerBean("chatProxy", proxy);
-            opt.registerBean("router", opt.getRouter());   // 兜底注册用，Feat 支持 /* 后移除
         }).start();
     }
 }
@@ -58,37 +57,35 @@ public class GatewayController {
 返回 `void` / `String`，框架生成只实现 `handle()` 的匿名处理器，`onClose` 走默认空实现，
 "客户端断开 → 取消上游"直接失效。完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
 
-### 当前限制与兜底
+### Feat 侧怎么支持的（2.4.3+）
 
-Feat Cloud 目前**不支持**控制器方法返回 `RouterHandler`（后续版本支持）。在那之前，M1 用兜底写法：
-在 `@Bean` 方法里拿 `Router` 显式注册已知的数据面路径。
+`feat-cloud-aot` 在编译期识别返回类型，返回 `RouterHandler` 的方法会被生成为：
 
 ```java
-// M1 兜底：Feat 支持返回 RouterHandler 后删除
-@Bean
-public ChatRoute dataPlaneFallback(Router router, ConfigStore store, ChatProxy proxy) {
-    ChatRoute route = new ChatRoute(store, proxy);
-    router.route("/v1/chat/completions", "POST", route);
-    router.route("/v1/completions", "POST", route);
-    router.route("/v1/embeddings", "POST", route);
-    return route;
-}
+// ControllerSerializer 生成的路由注册代码（示例方法未限定 method）
+router.route("/*", bean.dataPlane());
 ```
 
-| | `/*` 返回 RouterHandler（目标） | 显式 `router.route`（M1 兜底） |
-|---|---|---|
-| 新增端点 | 不用改代码 | 每个路径注册一次 |
-| 404 处理 | 由 `ChatRoute` 兜底 | 未注册路径由框架返回 |
-| 依赖 | 需 Feat 支持 | 当前版本可用 |
+工厂方法的**返回值直接被注册成路由处理器**，不再套一层匿名类。所以 `serverHandler` 就是
+`ChatRoute` 这个实例，`onHeaderComplete` / `handle` / `onClose` 全派发到它。
 
-### 三条待验证
+由此产生两条硬约束：
 
-1. **通配符支持**：`feat-cloud-aot` 是编译期生成路由，是否支持 `/*` 这种通配路径需要确认；
-   若不支持，目标形态要退一步（例如固定前缀 `/v1/*`，或等 Feat 补齐）。
-2. **匹配优先级**：`/*` 不能吞掉 `/v1/models`、`/admin/*`、`/metrics`。需确认 Feat 的匹配顺序；
-   若不保证"精确优先"，就把 `/*` 的注册排在最后，或在 `ChatRoute` 里显式排除这些前缀。
-3. **实例生命周期**：`ChatRoute` 必须无状态，建议在 Controller 里持有一个单例、方法直接返回它
-   （避免每请求 `new`）；模型路由的决策放在 `handle()` 内按请求体计算，不要做成"构造时绑定某个上游"。
+1. **工厂方法不能有参数**——注册阶段只执行一次 `bean.dataPlane()`，此时没有 `Context` 可传；带参直接编译失败；
+2. **返回的必须是单例**——一次实例化、所有连接共享。`ChatRoute` 只持有 `ConfigStore` / `ChatProxy`
+   这类不可变依赖，模型、租户、流式开关一律在 `handle()` 里按请求算。
+
+### 原"三条待验证"的结论
+
+| 待验证项 | 结论 |
+|---|---|
+| `feat-cloud-aot` 是否支持 `/*` 通配 | 支持。`NodePath` 的通配叶子（`TYPE_PATTERN_LEAF`）由 `patternPaths` 承接 |
+| `/*` 会不会吞掉 `/v1/models`、`/admin/*` | 不会。`NodePath.match` 先查 `exactPaths`，未命中才遍历 `patternPaths` |
+| 实例生命周期 | 由"建议单例"升级为"必须单例"，见上 |
+
+兜底写法（`@Bean` 里拿 `Router` 逐条 `router.route`）**已删除**，只在
+[ADR-0002](adr/0002-data-plane-router.md) 里留一段历史记录。仍需保留一条集成测试：
+新增精确端点后回归 `/v1/models`、`/admin/*`、`/metrics` 未被 `/*` 接管。
 
 ## 2.3 异步响应生命周期
 

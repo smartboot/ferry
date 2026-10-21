@@ -49,10 +49,13 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 按优先级：
 
 1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 网关保真透传的前提，也是 Feat AI 做"流式客户端"的通用需求；
-2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点；
-3. **控制器方法支持返回 `RouterHandler`** —— Ferry 才能把数据面入口收敛成一条 `@RequestMapping("/*")`，目前只能逐条 `router.route` 兜底。
+2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点。
 
-前两条是 M1 的阻塞项，第三条是长期优化。
+~~3. 控制器方法支持返回 `RouterHandler`~~ —— **已于 Feat 2.4.3 提供**：`feat-cloud-aot` 直接把工厂方法返回值
+注册成路由处理器，Ferry 的数据面入口因此收敛成一条 `@RequestMapping("/*")`，不再需要逐条 `router.route`。
+继承的约束是"工厂方法无参 + 返回单例"（[02 §2.2](02-server.md)、[ADR-0002](adr/0002-data-plane-router.md)）。
+
+前两条是 M1 的阻塞项，第三条已闭环。
 
 ## 9.5 与同类产品的差异
 

@@ -104,7 +104,7 @@ Ferry 不是从零写的：
 
 环境要求：JDK 8+、Maven 3.6+。
 
-> Feat 尚未发布到 Maven 中央仓库。首次构建前，需要先在 [feat](https://gitee.com/smartboot/feat) 仓库（版本 `2.4.2`）执行一次 `mvn -DskipTests install`，把 `feat-core` / `feat-cloud` / `feat-ai` 装进本地仓库。
+> Feat 尚未发布到 Maven 中央仓库。首次构建前，需要先在 [feat](https://gitee.com/smartboot/feat) 仓库（`2.4.3-SNAPSHOT`，即当前 `origin/master`）执行一次 `mvn -DskipTests install`，把 `feat-core` / `feat-cloud` / `feat-ai` 装进本地仓库。2.4.3 正式版发布后，`pom.xml` 的 `feat.version` 改回正式号即可。
 
 从源码构建：
 

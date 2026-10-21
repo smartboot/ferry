@@ -22,8 +22,13 @@
 - B. Ferry 用 Maven 多模块聚合（把 feat 作为 submodule），开发期免安装，但发布时要拆；
 - C. 暂时依赖 SNAPSHOT，接受"每次拉代码都要先装 feat"。
 
-**决定**：**A**。`pom.xml` 用 `feat.version=2.4.2`，发布物不依赖 SNAPSHOT。
+**决定**：**A**。`pom.xml` 用 `feat.version` 统一管理（当前 `2.4.3-SNAPSHOT`），发布物不依赖 SNAPSHOT。
 落地方式：在 feat 仓库的 `origin/master` 上 `mvn install` 到本地 `.m2`，CI 与私服同样处理。
+
+**版本基线更新（2026-10）**：数据面入口依赖的"控制器方法返回 `RouterHandler`"（见下方 Q4）
+是 **2.4.3** 才有的能力，2.4.2 会把 `RouterHandler` 当普通对象做 JSON 序列化、静默错掉。
+因此 `feat.version` 现为 `2.4.3-SNAPSHOT`（本地 `mvn install` 后可编译）；**2.4.3 正式版发布后改回正式号**，
+A 方案本身不变。
 
 ---
 
@@ -58,19 +63,23 @@
 
 ---
 
-### Q4 · `/*` 返回 RouterHandler 是否可行（待决）
+### Q4 · `/*` 返回 RouterHandler 是否可行（已定：可行，Feat 2.4.3）
 
-**问题**：Feat 当前不支持控制器方法返回 `RouterHandler`；即使支持，`feat-cloud-aot` 是否支持 `/*` 通配、`/*` 与精确路由的优先级如何，都未验证。
+**问题**：Feat 是否支持控制器方法返回 `RouterHandler`；`feat-cloud-aot` 是否支持 `/*` 通配；
+`/*` 与精确路由的优先级如何。
 
-**为什么阻塞**：数据面入口的写法（[02 §2.2](02-server.md)、[ADR-0002](adr/0002-data-plane-router.md)）。
+**结论**：三项全部落地，三个验证点都有代码依据。
 
-**选项**
+| 验证点 | 依据 |
+|---|---|
+| 控制器方法返回 `RouterHandler` | `ControllerSerializer` 新增 `RETURN_TYPE_ROUTER_HANDLER`，生成 `router.route(url, methods, bean.xxx())`，工厂方法返回值直接成为处理器 |
+| `/*` 通配 | `NodePath` 的通配叶子节点（`TYPE_PATTERN_LEAF`）挂在 `patternPaths`，可匹配任意深度 |
+| 匹配优先级 | `NodePath.match` 先查 `exactPaths`，未命中才遍历 `patternPaths`，精确路由优先 |
 
-- A. M1 用 `router.route` 逐条注册（已写为兜底），`/*` 作为目标形态；
-- B. 直接推动 Feat 支持后再开工；
-- C. 自建一层 dispatcher，绕过注解路由（回到 ADR-0002 已否决的路线）。
+**对 Ferry 的约束**：工厂方法必须**无参**（带参编译期报错）；返回值必须是**无状态单例**（所有连接共享）。
+数据面入口因此定为 `@RequestMapping("/*")` + 单例 `ChatRoute`，逐条 `router.route` 的兜底写法作废。
 
-**建议**：A。同时用 demo 代码做一个最小验证：`/*` 能否注册、优先级如何。
+**遗留动作**：补一条集成测试，钉住"新增精确端点后 `/v1/models`、`/admin/*`、`/metrics` 不被 `/*` 接管"。
 
 ---
 

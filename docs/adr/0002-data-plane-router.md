@@ -1,6 +1,6 @@
 # ADR-0002：数据面入口返回 RouterHandler，而不是在控制器里直接处理
 
-- 状态：已接受（`/*` 写法待 Feat 支持）
+- 状态：已接受（Feat 2.4.3 起支持，`/*` 可直接落地）
 - 日期：2026-10
 - 相关：[02 服务端](../02-server.md) ｜ [04 流式代理](../04-streaming.md)
 
@@ -49,26 +49,41 @@ public class GatewayController {
 
 唯一还留着 `onClose` 覆写点的，是 **`RouterHandler` 接口的默认方法**。
 
-## 当前限制
+## Feat 侧支持（2.4.3+）
 
-**Feat Cloud 目前不支持控制器方法返回 `RouterHandler`**（后续版本支持）。
-
-在支持之前，M1 用等价兜底：`@Bean` 方法里拿 `Router`，显式注册已知数据面路径。
+Feat 2.4.3 已支持控制器方法返回 `RouterHandler`。`feat-cloud-aot` 的 `ControllerSerializer` 把它
+识别成一种独立的返回类型（`RETURN_TYPE_ROUTER_HANDLER`），生成的不再是匿名处理器，而是：
 
 ```java
+router.route("/*", bean.dataPlane());
+```
+
+（方法上声明了 `method = RequestMethod.POST` 时，第二个参数会多一个 `new String[]{"POST"}`。）
+
+也就是**把工厂方法的返回值直接注册成路由处理器**。于是 `serverHandler` 就是这个实例，
+`onHeaderComplete` / `handle` / `onClose` 全部派发到它，断连取消完整可用。
+
+带来两条编译期约束：
+
+| 约束 | 原因 |
+|---|---|
+| 工厂方法**不能有参数** | 注册阶段只执行一次 `bean.xxx()`，此时没有 `Context` 可传；带参直接编译失败 |
+| 返回值必须是**无状态单例** | 一次实例化、所有连接共享；按请求变化的状态只能放在 `handle()` 局部变量或 `Context` 里 |
+
+匹配优先级也已按代码确认：`NodePath.match` 先查 `exactPaths`，未命中才遍历 `patternPaths`，
+所以 `/v1/models`、`/admin/*`、`/metrics` 这类精确路由不会被 `/*` 吞掉。
+
+M1 之前准备的 `@Bean` + `router.route` 兜底（逐条注册 `/v1/chat/completions` 等）**不再需要**：
+
+```java
+// 已废弃：Feat 2.4.3 之前的历史写法，仅作记录
 @Bean
 public ChatRoute dataPlaneFallback(Router router, ConfigStore store, ChatProxy proxy) {
     ChatRoute route = new ChatRoute(store, proxy);
     router.route("/v1/chat/completions", "POST", route);
-    router.route("/v1/completions", "POST", route);
-    router.route("/v1/embeddings", "POST", route);
     return route;
 }
 ```
-
-两者**语义完全一致**（都是让 `ChatRoute` 成为 `serverHandler`），区别只在注册方式：兜底要逐条列路径，`/*` 一劳永逸。
-
-切换条件：Feat 发布支持后，删除 `@Bean`，改为 `/*`，跑一遍现有集成测试，行为不变才算完成。
 
 ## 后果
 
@@ -80,11 +95,11 @@ public ChatRoute dataPlaneFallback(Router router, ConfigStore store, ChatProxy p
 
 **代价**
 
-- `/*` 的匹配优先级需要验证，不能吞掉 `/v1/models`、`/admin/*`、`/metrics`（见 [02 §2.2](../02-server.md)）；
-- 在 Feat 支持之前，要维护一段临时的 `router.route` 兜底代码。
+- `/*` 的优先级虽已确认"精确优先"，仍要用一条集成测试钉住：新增精确端点后回归 `/v1/models`、`/admin/*`；
+- "工厂方法无参 + 返回单例"这两条约束写错了不会报错，只会串请求状态——编译期拦一条，评审拦另一条。
 
 ## 替代方案
 
 **控制器直接处理（返回 `void` / `String`）**：代码最统一，但失去 `onClose`，断连后上游继续跑、继续计费。**不可接受**。
 
-**长期手工 `router.route` 注册**：能拿到 `onClose`，但每加一个端点都要改注册代码，而且路由不是编译期声明的，路径写错只能在运行期发现。作为过渡可以，不作为终态。
+**手工 `router.route` 注册**：能拿到 `onClose`，但每加一个端点都要改注册代码，而且路由不是编译期声明的，路径写错只能在运行期发现。只在 Feat 2.4.3 之前作为过渡，现已不采用。
