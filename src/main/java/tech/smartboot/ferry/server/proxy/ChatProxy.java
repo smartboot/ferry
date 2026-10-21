@@ -7,12 +7,16 @@
 package tech.smartboot.ferry.server.proxy;
 
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
+import tech.smartboot.feat.ai.FeatAI;
+import tech.smartboot.feat.ai.chat.ChatModel;
+import tech.smartboot.feat.ai.chat.ChatStreamListener;
+import tech.smartboot.feat.ai.chat.entity.ChatResponse;
 import tech.smartboot.feat.ai.chat.entity.Message;
-import tech.smartboot.feat.ai.chat.provider.Provider;
-import tech.smartboot.feat.core.client.HttpRest;
-import tech.smartboot.feat.core.client.stream.Stream;
+import tech.smartboot.feat.ai.chat.entity.ToolCall;
+import tech.smartboot.feat.ai.chat.entity.Usage;
 import tech.smartboot.feat.core.common.io.BodyInputStream;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
@@ -20,56 +24,60 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.core.config.ConfigStore;
+import tech.smartboot.ferry.core.config.ProviderConfig;
 import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RouteDecision;
-import tech.smartboot.ferry.provider.ProviderFactory;
+import tech.smartboot.ferry.provider.UpstreamIo;
 import tech.smartboot.ferry.server.Responder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 数据面的转发核心：解析 -> 选路 -> feat-ai 建请求 -> 逐帧透传 -> 失败降级。
+ * 数据面的转发核心：解析 -> 选路 -> {@code FeatAI.chatModel} 调用 -> 写回客户端 -> 失败降级。
  * <p>
  * M1 只做这一条主链路。鉴权、配额、缓存、内容安全、审计全部留空
  * （它们在 docs/06 里，接进来只需要在 {@link #handle} 前面加一段 Filter 链，不影响这里）。
  * <p>
- * 上游调用**走 feat-ai**：{@code ProviderFactory} 把 provider 配置翻成
- * {@link tech.smartboot.feat.ai.chat.ChatOptions}，{@code Provider#createRequest} 负责 URL、鉴权与协议形态。
- * Ferry 不自己拼上游 HTTP。
+ * 上游调用统一走 {@link FeatAI#chatModel}：{@link ChatModel#chat} 拿完整响应，
+ * {@link ChatModel#chatStream} 拿文本增量，URL、鉴权、超时、协议形态都由 feat-ai 负责，
+ * Ferry 不拼上游 HTTP，也不解析上游 SSE。
  * <p>
- * 这里刻意停在 feat-ai 的<b>适配层</b>（{@code Provider}），没有上到 {@code FeatAI.chatModel}：
- * 后者是给"要读懂响应"的应用用的，它把字节流封成了 {@code ChatStreamListener} 的文本增量，
- * 且 {@code ChatModel.options} 无 getter、{@code ChatOptions#getProvider()} 包级私有，
- * 选了它就拿不回 {@code HttpRest}。网关要的是搬运而非理解，见 docs/03 §3.7，
- * 断言在 {@code FeatAiBoundaryTest}。
+ * M1 的消息范围刻意收窄为<b>文本内容</b>：客户端 {@code messages[].content} 是字符串，
+ * 或由多段 {@code {type:text}} 组成的数组，会经 {@link Message} 实体重建后交给 feat-ai。
+ * {@code tool_calls} / {@code tool_call_id} / 多模态图片 parts 暂不参与（见 docs/09 §9.4 的 Feat 需求），
+ * 其余参数（temperature / max_tokens / tools / response_format ...）经 {@code ChatOptions.extraBody} 原样透传。
  * <p>
- * 两条与 feat-ai 的分工，写在这里免得后来人改错：
+ * 两条已知边界，M1 明确接受，等 Feat 补齐后再抬升：
  * <ul>
- *   <li><b>请求体整包透传</b>：消息体与厂商扩展参数（tools / temperature / response_format ...）通过
- *       {@code ChatOptions.extraBody} 原样写回。feat-ai 的 {@code Message} 实体只覆盖文本与图片，
- *       拿它反序列化会丢掉 {@code tool_calls}、{@code tool_call_id}、多模态 content parts——
- *       网关"静默丢字段"比"透传错"难查得多（docs/03 §3.5）。</li>
- *   <li><b>响应按字节透传</b>：不走 {@code Provider#parseStreamResponse}，因为它只暴露文本增量，
- *       {@code finish_reason} / {@code usage} / {@code tool_calls} 增量在解析时被丢掉（docs/03 §3.4）。</li>
+ *   <li><b>流式拿不到 usage</b>：feat-ai 的 {@code parseStreamResponse} 在 {@code choices} 为空时直接返回，
+ *       usage 帧正是这种形状；而 {@code ChatResponse} 也只有 content/reasoning/tool_calls/usage 四个语义字段，
+ *       没有 {@code id}/{@code finish_reason}。网关因此自己生成 {@code id}/{@code created}，
+ *       {@code finish_reason} 按有无 tool_calls 推断。计量相关的 usage 回填放到 M3。</li>
+ *   <li><b>断连无法取消上游</b>：{@code ChatModel} 不暴露底层的 {@code HttpRest}，客户端断开后
+ *       网关只能停止写回，上游进程仍会把这次生成跑完。这是成本问题，不是正确性问题，
+ *       已作为 Feat 需求登记（要让网关能取消，需要 ChatModel 给出可取消句柄）。</li>
  * </ul>
  * <p>
  * 四条不能妥协的约束：
  * <ol>
- *   <li>上游每个 chunk 立刻写给客户端并 flush，绝不聚合成完整响应；</li>
- *   <li>调用方断开时立刻取消上游，否则一个没人接收的长回答会继续烧 token；</li>
+ *   <li>流式每收到一个增量立刻写给客户端并 flush，绝不聚合成完整响应；</li>
  *   <li>只有在"还没向客户端提交响应头"时才能降级换上游（docs/05 §5.4）；</li>
- *   <li>每条终止路径都必须 {@code complete} 掉 future，否则连接永远挂着。</li>
+ *   <li>每条终止路径都必须 {@code complete} 掉 future，否则连接永远挂着；</li>
+ *   <li>降级后旧请求的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
  * </ol>
  */
 public final class ChatProxy {
@@ -78,11 +86,8 @@ public final class ChatProxy {
     private static final String PATH_CHAT = "/v1/chat/completions";
     private static final String PATH_COMPLETIONS = "/v1/completions";
     private static final String PATH_EMBEDDINGS = "/v1/embeddings";
-
-    /**
-     * 上游错误体最多缓存这么多：够判断原因，又不至于把网关内存吃掉。
-     */
-    private static final int MAX_ERROR_BODY = 64 * 1024;
+    private static final String SSE_DATA = "data: ";
+    private static final String SSE_END = "\n\n";
 
     private final ConfigStore store;
     private final ModelRouter router;
@@ -90,7 +95,7 @@ public final class ChatProxy {
 
     /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}，
-     * 靠这张表把"客户端跑了"翻译成"取消上游"。
+     * 靠这张表把"客户端跑了"翻译成"停止写回"。
      */
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
@@ -154,21 +159,24 @@ public final class ChatProxy {
         }
 
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        // 透传给上游的整包参数：只摘掉 model 与 stream，这两个由 feat-ai 按候选负责改写
-        JSONObject forwardBody = (JSONObject) payload.clone();
-        forwardBody.remove("model");
-        forwardBody.remove("stream");
+        // 消息走 Message 实体；其余参数原样透传给上游，只摘掉由 feat-ai 负责改写的 model / stream。
+        List<Message> messages = toMessages(payload.getJSONArray("messages"));
+        JSONObject extra = (JSONObject) payload.clone();
+        extra.remove("model");
+        extra.remove("stream");
+        extra.remove("messages");
         if (stream) {
-            // 不带这个参数，OpenAI 流式响应不会回 usage，后面的计量只能靠估算
-            JSONObject options = forwardBody.getJSONObject("stream_options");
-            if (options == null) {
-                options = new JSONObject();
-                forwardBody.put("stream_options", options);
+            // 这一项现在拿不到（ChatModel 流式不解析 usage 帧），但先留着：
+            // Feat 补齐后网关无需改请求就能恢复计量，也方便用网关日志对照上游账单。
+            JSONObject streamOptions = extra.getJSONObject("stream_options");
+            if (streamOptions == null) {
+                streamOptions = new JSONObject();
+                extra.put("stream_options", streamOptions);
             }
-            options.put("include_usage", true);
+            streamOptions.put("include_usage", true);
         }
 
-        Ctx ctx = new Ctx(request, model, stream, forwardBody, decision, future);
+        Ctx ctx = new Ctx(request, model, stream, messages, extra, decision, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -178,7 +186,7 @@ public final class ChatProxy {
     }
 
     /**
-     * 由 {@code RouterHandler#onClose} 调用：连接已断，若还有在途请求就取消它。
+     * 由 {@code RouterHandler#onClose} 调用：连接已断，停止后续写回。
      */
     public void onConnectionClose(HttpEndpoint endpoint) {
         Ctx ctx = inflight.remove(endpoint);
@@ -191,26 +199,24 @@ public final class ChatProxy {
         return inflight.size();
     }
 
-    // ------------------------------------------------------------------ 转发
+    // ------------------------------------------------------------------ 调用
 
     private void attempt(final Ctx ctx) {
         if (ctx.index >= ctx.decision.candidates().size()) {
             String reason = ctx.lastError == null ? "所有上游均不可用" : ctx.lastError;
             Responder.error(ctx.request, 502, reason, "upstream_error", "no_available_provider");
-            finish(ctx, 502);
+            finish(ctx);
             return;
         }
 
         final Candidate candidate = ctx.decision.candidates().get(ctx.index);
+        final int attemptId = ++ctx.attemptId;
         ctx.candidate = candidate;
         ctx.provider = candidate.provider().name();
 
-        HttpRest rest;
+        final ChatModel model;
         try {
-            // 上游调用走 feat-ai：URL、鉴权、协议形态都由 Provider 负责
-            Provider provider = ProviderFactory.create(candidate.provider(), candidate.upstreamModel(),
-                    body -> body.putAll(ctx.forwardBody));
-            rest = provider.createRequest(Collections.<Message>emptyList(), ctx.stream, null);
+            model = createModel(candidate, ctx.extra);
         } catch (Throwable t) {
             ctx.lastError = "创建上游请求失败(" + ctx.provider + "): " + t.getMessage();
             ctx.index++;
@@ -218,151 +224,351 @@ public final class ChatProxy {
             return;
         }
 
-        rest.onResponseHeader(upstream -> onUpstreamHeader(ctx, upstream));
-        rest.onResponseBody(new Stream() {
-            @Override
-            public void stream(tech.smartboot.feat.core.client.HttpResponse response, byte[] bytes, boolean end) {
-                onUpstreamBody(ctx, bytes, end);
-            }
-        });
-        rest.onFailure(throwable -> onUpstreamFailure(ctx, throwable));
-        ctx.current = rest;
-        rest.submit();
-    }
-
-    private void onUpstreamHeader(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
-        if (ctx.finished.get()) {
-            return;
-        }
-        ctx.upstreamStatus = upstream.statusCode();
-        if (ctx.upstreamStatus < 200 || ctx.upstreamStatus >= 300) {
-            // 先不提交给客户端：还有机会换下一个上游
-            ctx.errBuf = new ByteArrayOutputStream(1024);
-            return;
-        }
-
-        HttpResponse out = ctx.request.getResponse();
-        try {
-            String contentType = upstream.getContentType();
-            out.setHttpStatus(ctx.upstreamStatus, "OK");
-            out.setHeader("Content-Type", contentType == null ? "application/json;charset=utf-8" : contentType);
-            out.setHeader("X-Ferry-Provider", ctx.provider);
-            out.setHeader("X-Ferry-Model", ctx.candidate.upstreamModel());
-            String trace = ctx.decision.describe();
-            if (isAscii(trace)) {
-                out.setHeader("X-Ferry-Route", trace);
-            }
-            if (ctx.stream) {
-                out.setHeader("Cache-Control", "no-cache");
-                out.setHeader("X-Accel-Buffering", "no");
-            }
-            // 立刻提交响应头，首字节才能第一时间到客户端
-            out.getOutputStream().flush();
-            ctx.committed = true;
-            ctx.firstByteNanos = System.nanoTime();
-        } catch (IOException e) {
-            onClientGone(ctx);
-        }
-    }
-
-    private void onUpstreamBody(Ctx ctx, byte[] bytes, boolean end) {
-        if (ctx.finished.get()) {
-            return;
-        }
-        if (end) {
-            if (ctx.committed) {
-                complete(ctx);
-            } else {
-                onUpstreamErrorBodyComplete(ctx);
-            }
-            return;
-        }
-        if (bytes.length == 0) {
-            return;
-        }
-        if (!ctx.committed) {
-            // 上游返回的是错误响应，先把 body 攒下来，降级失败时原样透给客户端
-            if (ctx.errBuf != null && ctx.errBuf.size() < MAX_ERROR_BODY) {
-                ctx.errBuf.write(bytes, 0, bytes.length);
-            }
-            return;
-        }
-        if (clientGone(ctx)) {
-            onClientGone(ctx);
-            return;
-        }
-        try {
-            HttpResponse out = ctx.request.getResponse();
-            out.write(bytes);
-            out.getOutputStream().flush();
-        } catch (IOException e) {
-            onClientGone(ctx);
-        }
-    }
-
-    private void onUpstreamErrorBodyComplete(Ctx ctx) {
-        int status = ctx.upstreamStatus;
-        if (shouldFallback(status) && ctx.index + 1 < ctx.decision.candidates().size()) {
-            ctx.index++;
-            ctx.errBuf = null;
-            ctx.lastError = "upstream " + ctx.provider + " returned " + status;
-            attempt(ctx);
-            return;
-        }
-        String body = ctx.errBuf == null ? "" : new String(ctx.errBuf.toByteArray(), UTF8);
-        if (body.isEmpty()) {
-            body = "{\"error\":{\"message\":\"upstream returned " + status + "\",\"type\":\"upstream_error\"}}";
-        }
-        Responder.json(ctx.request, status, body);
-        finish(ctx, status);
-    }
-
-    private void onUpstreamFailure(Ctx ctx, Throwable throwable) {
-        if (ctx.finished.get()) {
-            return;
-        }
-        ctx.lastError = throwable.getMessage() == null ? throwable.toString() : throwable.getMessage();
-        LOGGER.debug("上游失败 provider={} model={}: {}", ctx.provider, ctx.model, ctx.lastError);
-
-        if (!ctx.committed) {
-            if (ctx.index + 1 < ctx.decision.candidates().size()) {
-                ctx.index++;
-                attempt(ctx);
-                return;
-            }
-            Responder.error(ctx.request, 502, ctx.lastError, "upstream_error", "upstream_unavailable");
-            finish(ctx, 502);
-            return;
-        }
-
-        // 已经向客户端输出过内容：改不了状态码，只能断开，让客户端知道流被中断
-        try {
-            ctx.request.getResponse().close();
-        } catch (Throwable ignored) {
-            // 连接可能已经没了
-        }
-        finish(ctx, 502);
-    }
-
-    private void complete(Ctx ctx) {
-        if (!ctx.finished.compareAndSet(false, true)) {
-            return;
-        }
-        detach(ctx);
-        try {
-            ctx.request.getResponse().close();
-        } catch (Throwable ignored) {
-            // 正常结束时 close 失败不影响语义
-        }
-        finishFuture(ctx);
-        // 只有流式请求才有真正的"首字"概念，非流式的耗时属于端到端延迟，混在一起会把 EWMA 带偏
-        if (ctx.stream && ctx.firstByteNanos > 0) {
-            latency.observe(ctx.candidate.key(), ctx.firstByteNanos - ctx.startNanos);
+        if (ctx.stream) {
+            startStream(ctx, model, attemptId);
+        } else {
+            startChat(ctx, model, attemptId);
         }
     }
 
     /**
-     * 客户端断开：停止下游写入、取消上游。
+     * 一次候选 = 一个 {@link ChatModel}。模型名随候选变化，所以不能跨候选复用。
+     */
+    private static ChatModel createModel(Candidate candidate, JSONObject extra) {
+        final ProviderConfig provider = candidate.provider();
+        return FeatAI.chatModel(o -> o
+                .baseUrl(provider.baseUrl())
+                .apiKey(provider.apiKey())
+                .model(candidate.upstreamModel())
+                .httpOptions(UpstreamIo.tuning(provider))
+                .extraBody(body -> body.putAll(extra)));
+    }
+
+    /**
+     * 非流式：{@code ChatModel#chat} 返回聚合后的 {@link ChatResponse}，网关按 OpenAI 结构写回。
+     */
+    private void startChat(final Ctx ctx, ChatModel model, final int attemptId) {
+        model.chat(ctx.messages, null).whenComplete((response, throwable) -> {
+            if (ctx.attemptId != attemptId || ctx.finished.get()) {
+                return;
+            }
+            if (throwable != null) {
+                onAttemptFailure(ctx, attemptId, throwable);
+                return;
+            }
+            if (response == null) {
+                onAttemptFailure(ctx, attemptId, new IllegalStateException("上游返回空响应"));
+                return;
+            }
+            if (!response.isSuccess()) {
+                onAttemptFailure(ctx, attemptId, new IllegalStateException(
+                        response.getError() == null ? "上游返回失败响应" : response.getError()));
+                return;
+            }
+            // 非流式没有上游响应头可抄，路由信息由网关自己补
+            applyRouteHeaders(ctx);
+            Responder.json(ctx.request, 200, completionJson(ctx, response));
+            finish(ctx);
+        });
+    }
+
+    /**
+     * 流式：{@code ChatModel#chatStream} 只给文本增量，网关逐条包装成 OpenAI chunk。
+     */
+    private void startStream(final Ctx ctx, ChatModel model, final int attemptId) {
+        ChatStreamListener listener = new ChatStreamListener() {
+            @Override
+            public void onStreamResponse(String content) {
+                if (ctx.attemptId != attemptId) {
+                    return;
+                }
+                writeDelta(ctx, "content", content);
+            }
+
+            @Override
+            public void onReasoning(String content) {
+                if (ctx.attemptId != attemptId) {
+                    return;
+                }
+                writeDelta(ctx, "reasoning_content", content);
+            }
+
+            @Override
+            public void onCompletion(ChatResponse response) {
+                if (ctx.attemptId != attemptId) {
+                    return;
+                }
+                finishStream(ctx, response);
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                if (ctx.attemptId != attemptId) {
+                    return;
+                }
+                onAttemptFailure(ctx, attemptId, throwable);
+            }
+        };
+
+        model.chatStream(ctx.messages, null, listener).whenComplete((response, throwable) -> {
+            if (ctx.attemptId != attemptId || ctx.finished.get()) {
+                return;
+            }
+            if (throwable != null) {
+                onAttemptFailure(ctx, attemptId, throwable);
+                return;
+            }
+            // 正常路径下 onCompletion 已经收尾；这里兜住"没有终止标记但流已结束"的情况。
+            finishStream(ctx, response);
+        });
+    }
+
+    /**
+     * 一次候选失败：还没提交响应头就换下一个，否则按已提交处理。
+     */
+    private void onAttemptFailure(Ctx ctx, int attemptId, Throwable throwable) {
+        if (ctx.attemptId != attemptId || ctx.finished.get()) {
+            return;
+        }
+        String message = throwable.getMessage() == null ? throwable.toString() : throwable.getMessage();
+        ctx.lastError = "上游失败(" + ctx.provider + "): " + message;
+        LOGGER.debug("上游失败 provider={} model={}: {}", ctx.provider, ctx.model, message);
+
+        if (!ctx.committed && ctx.index + 1 < ctx.decision.candidates().size()) {
+            ctx.index++;
+            attempt(ctx);
+            return;
+        }
+
+        if (!ctx.committed) {
+            Responder.error(ctx.request, 502, ctx.lastError, "upstream_error", "upstream_unavailable");
+            finish(ctx);
+            return;
+        }
+
+        // 已经向客户端输出过内容：改不了状态码，发一个错误事件再收流，SDK 能识别这是中断而不是正常结束
+        if (ctx.finished.compareAndSet(false, true)) {
+            writeRaw(ctx, SSE_DATA + errorJson(message) + SSE_END);
+            writeRaw(ctx, SSE_DATA + "[DONE]" + SSE_END);
+            detach(ctx);
+            closeQuietly(ctx);
+            finishFuture(ctx);
+        }
+    }
+
+    // ------------------------------------------------------------------ 写回
+
+    /**
+     * 流式：每收到一个增量就提交响应头（首次）并写一条 chunk。
+     */
+    private void writeDelta(Ctx ctx, String field, String value) {
+        if (ctx.finished.get() || value == null || value.isEmpty()) {
+            return;
+        }
+        if (!ensureStreamCommitted(ctx)) {
+            return;
+        }
+        JSONObject delta = new JSONObject();
+        delta.put(field, value);
+        JSONObject choice = new JSONObject();
+        choice.put("index", 0);
+        choice.put("delta", delta);
+        choice.put("finish_reason", null);
+        JSONArray choices = new JSONArray();
+        choices.add(choice);
+
+        JSONObject chunk = baseChunk(ctx);
+        chunk.put("choices", choices);
+        writeRaw(ctx, SSE_DATA + chunk.toJSONString() + SSE_END);
+    }
+
+    /**
+     * 流式收尾：finish 帧 -> usage 帧（如果 feat-ai 给了）-> [DONE]。
+     */
+    private void finishStream(Ctx ctx, ChatResponse response) {
+        if (!ctx.finished.compareAndSet(false, true)) {
+            return;
+        }
+        if (!ensureStreamCommitted(ctx)) {
+            detach(ctx);
+            return;
+        }
+        if (response != null && !response.isSuccess()) {
+            // 上游以 error 事件结束了流：没有可用的 finish_reason，直接发错误事件
+            writeRaw(ctx, SSE_DATA + errorJson(response.getError()) + SSE_END);
+            writeRaw(ctx, SSE_DATA + "[DONE]" + SSE_END);
+            detach(ctx);
+            closeQuietly(ctx);
+            finishFuture(ctx);
+            return;
+        }
+
+        boolean hasTools = response != null && response.getToolCalls() != null
+                && !response.getToolCalls().isEmpty();
+        JSONObject choice = new JSONObject();
+        choice.put("index", 0);
+        choice.put("delta", new JSONObject());
+        choice.put("finish_reason", hasTools ? "tool_calls" : "stop");
+        JSONArray choices = new JSONArray();
+        choices.add(choice);
+        JSONObject chunk = baseChunk(ctx);
+        chunk.put("choices", choices);
+        writeRaw(ctx, SSE_DATA + chunk.toJSONString() + SSE_END);
+
+        if (response != null && response.getUsage() != null) {
+            JSONObject usageChunk = baseChunk(ctx);
+            usageChunk.put("choices", new JSONArray());
+            usageChunk.put("usage", usageJson(response.getUsage()));
+            writeRaw(ctx, SSE_DATA + usageChunk.toJSONString() + SSE_END);
+        }
+        writeRaw(ctx, SSE_DATA + "[DONE]" + SSE_END);
+
+        detach(ctx);
+        closeQuietly(ctx);
+        finishFuture(ctx);
+        if (ctx.firstByteNanos > 0) {
+            latency.observe(ctx.candidate.key(), ctx.firstByteNanos - ctx.startNanos);
+        }
+    }
+
+    private boolean ensureStreamCommitted(Ctx ctx) {
+        if (ctx.committed) {
+            return true;
+        }
+        if (clientGone(ctx)) {
+            onClientGone(ctx);
+            return false;
+        }
+        try {
+            HttpResponse out = ctx.request.getResponse();
+            out.setHttpStatus(200, "OK");
+            out.setHeader("Content-Type", "text/event-stream;charset=utf-8");
+            out.setHeader("Cache-Control", "no-cache");
+            out.setHeader("X-Accel-Buffering", "no");
+            applyRouteHeaders(ctx);
+            // 立刻提交响应头，首字节才能第一时间到客户端
+            out.getOutputStream().flush();
+            ctx.committed = true;
+            ctx.firstByteNanos = System.nanoTime();
+            return true;
+        } catch (Throwable t) {
+            onClientGone(ctx);
+            return false;
+        }
+    }
+
+    /**
+     * 路由结果写进响应头，客户端排障时能直接看到"这一跳打到哪、为什么"。
+     */
+    private static void applyRouteHeaders(Ctx ctx) {
+        HttpResponse out = ctx.request.getResponse();
+        out.setHeader("X-Ferry-Provider", ctx.provider);
+        out.setHeader("X-Ferry-Model", ctx.candidate.upstreamModel());
+        String trace = ctx.decision.describe();
+        if (isAscii(trace)) {
+            out.setHeader("X-Ferry-Route", trace);
+        }
+    }
+
+    private boolean writeRaw(Ctx ctx, String text) {
+        try {
+            HttpResponse out = ctx.request.getResponse();
+            out.write(text.getBytes(UTF8));
+            out.getOutputStream().flush();
+            return true;
+        } catch (Throwable t) {
+            onClientGone(ctx);
+            return false;
+        }
+    }
+
+    private static JSONObject baseChunk(Ctx ctx) {
+        JSONObject chunk = new JSONObject();
+        chunk.put("id", ctx.responseId);
+        chunk.put("object", "chat.completion.chunk");
+        chunk.put("created", ctx.created);
+        chunk.put("model", ctx.candidate.upstreamModel());
+        return chunk;
+    }
+
+    /**
+     * {@link ChatResponse} 只有 content / reasoning / tool_calls / usage，
+     * 缺 id / object / created / model / finish_reason，这里按 OpenAI 规范补齐。
+     */
+    private static String completionJson(Ctx ctx, ChatResponse response) {
+        JSONObject message = new JSONObject();
+        message.put("role", "assistant");
+        message.put("content", response.getContent());
+        if (response.getReasoningContent() != null) {
+            message.put("reasoning_content", response.getReasoningContent());
+        }
+        boolean hasTools = response.getToolCalls() != null && !response.getToolCalls().isEmpty();
+        if (hasTools) {
+            JSONArray tools = new JSONArray();
+            for (ToolCall call : response.getToolCalls()) {
+                JSONObject function = new JSONObject();
+                function.put("name", call.getName());
+                function.put("arguments", call.getArguments());
+                JSONObject tool = new JSONObject();
+                tool.put("id", call.getId());
+                tool.put("type", "function");
+                tool.put("function", function);
+                tools.add(tool);
+            }
+            message.put("tool_calls", tools);
+        }
+
+        JSONObject choice = new JSONObject();
+        choice.put("index", 0);
+        choice.put("message", message);
+        choice.put("finish_reason", hasTools ? "tool_calls" : "stop");
+        JSONArray choices = new JSONArray();
+        choices.add(choice);
+
+        JSONObject out = new JSONObject();
+        out.put("id", ctx.responseId);
+        out.put("object", "chat.completion");
+        out.put("created", ctx.created);
+        out.put("model", ctx.candidate.upstreamModel());
+        out.put("choices", choices);
+        if (response.getUsage() != null) {
+            out.put("usage", usageJson(response.getUsage()));
+        }
+        return out.toJSONString();
+    }
+
+    private static JSONObject usageJson(Usage usage) {
+        JSONObject json = new JSONObject();
+        json.put("prompt_tokens", usage.getPromptTokens());
+        json.put("completion_tokens", usage.getCompletionTokens());
+        json.put("total_tokens", usage.getTotalTokens());
+        return json;
+    }
+
+    private static String errorJson(String message) {
+        JSONObject error = new JSONObject();
+        error.put("message", message == null ? "upstream error" : message);
+        error.put("type", "upstream_error");
+        JSONObject root = new JSONObject();
+        root.put("error", error);
+        return root.toJSONString();
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    private void finish(Ctx ctx) {
+        if (!ctx.finished.compareAndSet(false, true)) {
+            return;
+        }
+        detach(ctx);
+        finishFuture(ctx);
+    }
+
+    /**
+     * 客户端断开：停止写回。
+     * <p>
+     * {@code ChatModel} 没有暴露取消入口，所以上游还会把这次生成跑完——只能止损，
+     * 不能省下上游的 token。要真正取消，需要 Feat 给 ChatModel 一个可取消句柄（docs/09 §9.4）。
      * <p>
      * 这里**故意不 finishFuture**：连接已经死了，feat 在 future 完成回调里还会走
      * keepConnection -> finishResponse -> 关闭已关闭的 writeBuffer，刷一屏 SEVERE。
@@ -373,40 +579,25 @@ public final class ChatProxy {
             return;
         }
         detach(ctx);
-        HttpRest current = ctx.current;
-        if (current != null) {
-            try {
-                current.close();
-            } catch (Throwable t) {
-                LOGGER.debug("取消上游请求失败: {}", t.getMessage());
-            }
-        }
+        LOGGER.debug("客户端断开，已停止写回 model={} provider={}", ctx.model, ctx.provider);
     }
 
-    private void finish(Ctx ctx, int status) {
-        if (!ctx.finished.compareAndSet(false, true)) {
-            return;
-        }
-        detach(ctx);
-        finishFuture(ctx);
-        LOGGER.debug("完成请求 model={} provider={} status={}", ctx.model, ctx.provider, status);
-    }
-
-    private static void finishFuture(Ctx ctx) {
-        ctx.future.complete(null);
-    }
-
-    /**
-     * 从在途表摘除。不摘的话，连接号复用时会拿旧 Ctx 去取消新请求。
-     */
     private void detach(Ctx ctx) {
         if (ctx.request instanceof HttpEndpoint) {
             inflight.remove((HttpEndpoint) ctx.request);
         }
     }
 
-    private static boolean shouldFallback(int status) {
-        return status == 429 || status >= 500;
+    private static void finishFuture(Ctx ctx) {
+        ctx.future.complete(null);
+    }
+
+    private static void closeQuietly(Ctx ctx) {
+        try {
+            ctx.request.getResponse().close();
+        } catch (Throwable ignored) {
+            // 正常结束或连接已断，close 失败不影响语义
+        }
     }
 
     private static boolean clientGone(Ctx ctx) {
@@ -424,6 +615,62 @@ public final class ChatProxy {
             }
         }
         return true;
+    }
+
+    // ------------------------------------------------------------------ 请求解析
+
+    /**
+     * 客户端 {@code messages} -> feat-ai {@link Message}。
+     * <p>
+     * M1 只搬文本：字符串直接收，多模态数组里取 {@code type:text} 的段拼接。
+     * {@code tool_calls} / {@code tool_call_id} / 图片段会被忽略——这是本期有意收窄的范围，
+     * 不是"看起来支持其实丢了"：docs/09 §9.4 已把 Message 实体的缺口登记为 Feat 需求。
+     */
+    private static List<Message> toMessages(JSONArray array) {
+        if (array == null || array.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Message> messages = new ArrayList<Message>(array.size());
+        for (int i = 0; i < array.size(); i++) {
+            JSONObject node = array.getJSONObject(i);
+            if (node == null) {
+                continue;
+            }
+            String content = textContent(node.get("content"));
+            if (content == null) {
+                continue;
+            }
+            String role = node.getString("role");
+            if (Message.ROLE_SYSTEM.equals(role)) {
+                messages.add(Message.ofSystem(content));
+            } else if (Message.ROLE_ASSISTANT.equals(role)) {
+                messages.add(Message.ofAssistant(content));
+            } else {
+                messages.add(Message.ofUser(content));
+            }
+        }
+        return messages;
+    }
+
+    private static String textContent(Object content) {
+        if (content instanceof String) {
+            return (String) content;
+        }
+        if (content instanceof JSONArray) {
+            JSONArray parts = (JSONArray) content;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < parts.size(); i++) {
+                JSONObject part = parts.getJSONObject(i);
+                if (part != null && "text".equals(part.getString("type"))) {
+                    String text = part.getString("text");
+                    if (text != null) {
+                        sb.append(text);
+                    }
+                }
+            }
+            return sb.length() == 0 ? null : sb.toString();
+        }
+        return null;
     }
 
     /**
@@ -487,30 +734,41 @@ public final class ChatProxy {
         private final String model;
         private final boolean stream;
         /**
-         * 透传给上游的整包参数（不含 model / stream）
+         * 客户端消息，已转成 feat-ai 的实体
          */
-        private final JSONObject forwardBody;
+        private final List<Message> messages;
+        /**
+         * 除 model / stream / messages 之外的上游参数
+         */
+        private final JSONObject extra;
         private final RouteDecision decision;
         private final CompletableFuture<Void> future;
         private final AtomicBoolean finished = new AtomicBoolean();
         private final long startNanos = System.nanoTime();
+        /**
+         * 响应 id 在整条流里必须一致，SDK 靠它把 chunk 归到同一个 completion
+         */
+        private final String responseId = "chatcmpl-" + UUID.randomUUID().toString().replace("-", "");
+        private final long created = System.currentTimeMillis() / 1000L;
 
         private int index;
+        /**
+         * 候选序号。降级后自增，旧候选的迟到回调据此丢弃。
+         */
+        private volatile int attemptId;
         private volatile Candidate candidate;
         private volatile String provider;
-        private volatile int upstreamStatus;
         private volatile boolean committed;
         private volatile long firstByteNanos;
         private volatile String lastError;
-        private volatile HttpRest current;
-        private ByteArrayOutputStream errBuf;
 
-        private Ctx(HttpRequest request, String model, boolean stream, JSONObject forwardBody,
-                    RouteDecision decision, CompletableFuture<Void> future) {
+        private Ctx(HttpRequest request, String model, boolean stream, List<Message> messages,
+                    JSONObject extra, RouteDecision decision, CompletableFuture<Void> future) {
             this.request = request;
             this.model = model;
             this.stream = stream;
-            this.forwardBody = forwardBody;
+            this.messages = messages;
+            this.extra = extra;
             this.decision = decision;
             this.future = future;
         }

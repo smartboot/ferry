@@ -1,6 +1,6 @@
 # ADR-0003：流式主链路自建 StreamPublisher，同时推动上游加 onChunk
 
-- 状态：已接受
+- 状态：被 [ADR-0006](0006-chatmodel-data-plane.md) 取代
 - 日期：2026-10
 - 相关：[03 Provider](../03-provider.md) ｜ [04 流式代理](../04-streaming.md)
 

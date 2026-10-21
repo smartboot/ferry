@@ -143,38 +143,48 @@ Feat 的异步能力在两端都有，Ferry 不需要另造一套，只要**把�
 | 流式响应 | `request.upgrade(new SSEUpgrade(){...})` → `SseEmitter#send` | 切到 SSE 模式，逐条发事件 |
 | 请求体 | `AsyncBodyReadUpgrade` | body 异步攒入缓冲，不占 I/O 线程 |
 
-### 客户端（转上游）
+### 客户端（调上游）
 
-上游请求由 feat-ai 构建，Ferry 只挂回调、不拼 URL 和 body（见 [03 §3.8](03-provider.md)）。
+上游调用统一走 feat-ai 的 `FeatAI.chatModel(...)`，Ferry 不拼 URL、不拼 body、不解析 SSE（见 [03 §3.8](03-provider.md)）。
 
 | 场景 | Feat API | 说明 |
 |---|---|---|
-| 建请求 | `Provider#createRequest(messages, stream, tools)` → `HttpRest` | base-url / api-key / model / 协议形态都由它负责 |
-| 非流式 | `HttpRest#onResponseBody(Stream)` + `submit()` | 透传字节，不做实体反序列化（保真） |
-| 流式 | 同上，逐帧 `write` + `flush` | 不用 `parseStreamResponse`，否则丢 `usage` / `finish_reason` |
-| 失败 | `onFailure`，或 `onResponseHeader` 里判非 2xx | 未提交响应头时可换下一个上游，走统一错误体 |
+| 调用 | `ChatModel#chat(messages, tools)` | 非流式，返回聚合后的 `ChatResponse` |
+| 流式 | `ChatModel#chatStream(messages, tools, listener)` | 文本增量回调，网关逐条包成 OpenAI chunk |
+| 连接参数 | `ChatOptions#baseUrl/apiKey/model/httpOptions` | base-url / api-key / model / 超时都由它负责 |
+| 其他参数 | `ChatOptions#extraBody` | `messages` 之外的字段原样写回请求体 |
+| 失败 | `CompletableFuture` 异常完成 / `ChatStreamListener#onError` | 未提交响应头时可换下一个上游，走统一错误体 |
 
 ### 把两端接起来
 
-非流式，一个 `thenAccept` 就接上了：
+非流式，一个 `whenComplete` 就接上了：
 
 ```java
-httpRest.submit()
-    .thenAccept(resp -> writeTo(request.getResponse(), resp))
-    .whenComplete((v, err) -> {
-        if (err != null) { writeError(request.getResponse(), err); }
-        future.complete(null);          // 服务端的 CompletableFuture 在这里收尾
-    });
+model.chat(messages, null).whenComplete((response, err) -> {
+    if (err != null) { fallbackOrFail(request, err); return; }
+    Responder.json(request, 200, completionJson(response));
+    future.complete(null);
+});
 ```
 
-流式，服务端先 upgrade 成 SSE，再把上游事件逐条 `send`：
+流式，`onStreamResponse` 里直接写回，`onCompletion` 收尾：
 
 ```java
-request.upgrade(new SSEUpgrade() {
+model.chatStream(messages, null, new ChatStreamListener() {
     @Override
-    public void onOpen(SseEmitter emitter) {
-        httpRest.onSSE(resp -> true, sse ->
-            sse.onData(event -> emitter.send(event.getData())));
+    public void onStreamResponse(String content) {
+        writeChunk(request, "content", content);   // 立刻 write + flush
+    }
+
+    @Override
+    public void onCompletion(ChatResponse response) {
+        writeFinish(request, response);            // finish 帧 + [DONE]
+        future.complete(null);
+    }
+
+    @Override
+    public void onError(Throwable t) {
+        fallbackOrFail(request, t);
     }
 });
 ```

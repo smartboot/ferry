@@ -100,10 +100,10 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 |---|---|
 | HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
 | 并发模型 | Feat 原生异步：服务端 `CompletableFuture` / `AsyncResponse` / `SSEUpgrade`，客户端 `submit()` / `onSSE`，两端用 `thenAccept` / `whenComplete` 串联（[ADR-0005](adr/0005-async-end-to-end.md)） |
-| 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例（保留 `onClose`，断连即取消上游；Feat 2.4.3 起原生支持） |
-| 上游调用 | feat-ai `Provider#createRequest()` 建请求（内部 `Feat.postJson`），返回的 `HttpRest` 由 Ferry 挂回调后 `submit()`；响应字节透传 |
-| 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
-| 模型调用（应用内，不走转发） | feat-ai `FeatAI.chatModel(...)`；数据面**不用**这一层，原因见 [03 §3.7](03-provider.md) |
+| 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例（保留 `onClose`，断连即停止写回；Feat 2.4.3 起原生支持） |
+| 上游调用 | feat-ai `FeatAI.chatModel(...)` → `ChatModel#chat` / `chatStream`；URL、鉴权、协议形态、SSE 切帧都由它负责，Ferry 只按 OpenAI 结构写回 |
+| 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`），通过 `ChatOptions` 选择 |
+| 消息结构 | feat-ai `Message` 实体（M1 只搬文本内容，`tool_calls` / 多模态待 Feat 补齐） |
 | 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
 | MCP | feat-ai `McpServer` / `McpClient` |
 | 序列化 | fastjson2（与 Feat 一致） |
@@ -118,7 +118,7 @@ ferry/
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java                # 启动入口
 │   ├── core/                     # 快照、Exchange、Filter 链、SPI、错误码
-│   ├── provider/                 # Feat AI 对接、StreamPublisher
+│   ├── provider/                 # 上游 I/O 共享线程组（ChatModel 的连接参数）
 │   ├── server/                   # Feat Cloud 装配、controller、route
 │   ├── plugin/                   # 内置插件：auth / quota / cache / guard / mcp
 │   └── bench/                    # 压测
@@ -170,18 +170,18 @@ noClasses().that().resideInAPackage("..server..")
 
 ```
 Client → Router → ChatRoute → 鉴权 → 配额预扣 → 缓存 → 内容安全
-       → ChatProxy → Provider.createRequest → HttpClient
-       → Provider.parseResponse → ChatResponse → 编码 → Client
+       → ChatProxy → ChatModel#chat → ChatResponse
+       → 按 OpenAI 结构编码 → Client
        → 结算配额 → 审计
 ```
 
 ### 流式
 
 ```
-Client → Router → ChatRoute → ... → Provider.createRequest(stream=true)
-       → HttpClient.onResponseBody(Stream)
-       → 逐帧写下游 + flush
-       → [DONE] → usage → 结算 → complete(null)
+Client → Router → ChatRoute → ... → ChatModel#chatStream
+       → ChatStreamListener.onStreamResponse
+       → 包成 OpenAI chunk → 逐条写下游 + flush
+       → onCompletion → finish 帧 → [DONE] → 结算 → complete(null)
 ```
 
 流式的四条铁律见 [04 流式代理](04-streaming.md)。
@@ -193,7 +193,7 @@ Client → Router → ChatRoute → ... → Provider.createRequest(stream=true)
 | 服务端框架 | Feat Cloud，不裸写 feat-core | 本文 §1.4 |
 | 数据面入口 | `/*` 返回 `RouterHandler`，不在控制器里直接处理 | [ADR-0002](adr/0002-data-plane-router.md) |
 | 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
-| 流式解析 | 自建 `StreamPublisher`，同时推动上游加 `onChunk` | [ADR-0003](adr/0003-streaming-fidelity.md) |
+| 流式解析 | 统一走 `ChatModel#chatStream`，chunk 元数据由网关补齐 | [ADR-0006](adr/0006-chatmodel-data-plane.md) |
 | 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
 | 并发模型 | 全链路异步，禁止阻塞 I/O 线程 | [ADR-0005](adr/0005-async-end-to-end.md) |
 

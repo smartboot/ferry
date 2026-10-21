@@ -49,10 +49,10 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 
 按优先级。这些不是 Ferry 绕过去就算完的事——每一条都是 Feat 作为"AI 网关底座"的真实缺口。
 
-1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 网关保真透传的前提，也是 Feat AI 做"流式客户端"的通用需求。
-   现在只暴露 `onStreamResponse(String)`，`finish_reason`、`tool_calls` 增量、`id` 在解析完就没有出口了
-   （usage 属计量范畴，见第 5 条，不在此列）。Ferry 因此停在 `Provider` 层（[03 §3.7](03-provider.md)），
-   `FeatAiBoundaryTest` 把这一点钉成了断言：Feat 补齐后测试会失败，即提示可以把数据面上移。
+1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 现在只暴露 `onStreamResponse(String)`，
+   `finish_reason`、`tool_calls` 增量、`id` 在解析完就没有出口了。Ferry 的数据面已经统一走
+   `ChatModel#chatStream`，但 chunk 的元数据只能由网关自己补（[03 §3.4](03-provider.md)）。
+   Feat 补齐后，`ChatProxy` 里的补字段逻辑可以整段删掉；`FeatAiBoundaryTest` 会先失败，作为提醒。
 2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点。
 
 ~~3. 控制器方法支持返回 `RouterHandler`~~ —— **已于 Feat 2.4.3 提供**：`feat-cloud-aot` 直接把工厂方法返回值
@@ -63,24 +63,17 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 `Feat.postJson` 每次都新建客户端，网关只能换掉线程组、换不掉连接复用。要高并发下的 TLS 握手成本可控，
 需要 feat-ai 开放客户端注入点（对应 R9）。
 
-5. **`ChatModel` 暴露底层请求构造** —— `ChatModel.options` 是 private 且无 getter、
-   `ChatOptions#getProvider()` 是包级私有，外部拿不到 `HttpRest`，所以"用 `FeatAI.chatModel` 又保留字节透传"
-   目前做不到。一个透传方法就够：
-
-   ```java
-   public HttpRest createRequest(List<Message> messages, boolean stream, List<Tool> tools) {
-       return options.getProvider().apply(options).createRequest(messages, stream, tools);
-   }
-   ```
-
-   `ChatResponse.usage` 的重新填充跟着这条一起做收益最大，但它属于 M3 计量，不阻塞 M1。
-
+5. **`ChatModel` 提供可取消句柄** —— 网关的断连取消现在只能做到"停止写回"：客户端断开后，
+   上游仍会把这次回答生成完、费用照付。`chatStream` 返回的是 `CompletableFuture<ChatResponse>`，
+   `cancel()` 止不住 HTTP 请求。最小改动是让 `chatStream` 额外返回一个可 `close()` 的句柄
+   （或在 listener 之外暴露请求对象），`ChatProxy#onConnectionClose` 就能真正取消（[04 §4.4](04-streaming.md)）。
 6. **`Message` 补齐 OpenAI 的 tool 消息** —— 现在只有 `role` + `content`（`TextMessage` / `MediaMessage`），
-   没有 `tool_calls`、`tool_call_id`、`name`，也没有 `ROLE_TOOL` 常量。带 function calling 历史的对话
-   一旦用 `Message` 反序列化就会静默丢字段，所以 Ferry 只能靠 `extraBody` 整包透传绕过。
-   Feat 要支持 agent 场景，这条迟早要补。
+   没有 `tool_calls`、`tool_call_id`、`name`，也没有 `ROLE_TOOL` 常量。M1 因此只搬文本消息
+   （[03 §3.8](03-provider.md)）；Feat 要支持 agent 场景，这条迟早要补。
+7. **`ChatResponse` 回填 `usage` 与响应元数据** —— 流式 usage 帧是 `choices: []`，现在被
+   `parseStreamResponse` 直接 return；非流式也没有解析 `usage`。属于 M3 计量，不阻塞 M1。
 
-1、2 是 M1 的阻塞项；3 已闭环；4 是 M2 的性能前置；5、6 是让上位 API 也能覆盖网关场景的能力补齐。
+1、2 是 M1 的阻塞项；3 已闭环；4 是 M2 的性能前置；5 决定成本可控；6、7 是能力补齐。
 
 ## 9.5 与同类产品的差异
 

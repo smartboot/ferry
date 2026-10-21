@@ -32,10 +32,10 @@ K8s 入口交给 Higress / NGINX / F5，模型调用这一层交给 Ferry。
 Ferry 不是从零写的：
 
 - **服务端用 [Feat Cloud](https://gitee.com/smartboot/feat)** —— 控制器、Bean 注入、AOT、异步响应都是现成的；
-- **Provider 对接用 Feat AI** —— `ChatOptions` + `Provider` 抽象掉了 OpenAI / Anthropic 的协议差异。
+- **上游调用用 Feat AI** —— `FeatAI.chatModel(...)` 统一发起调用，`ChatOptions` 抽象掉 OpenAI / Anthropic 的连接与协议差异。
 
 数据面入口由 Controller 的 `/*` 路由返回 `RouterHandler` 承接——只有它能让框架把连接交给我们的处理器，
-客户端断开时才能取消上游请求、停掉 token 计费。
+客户端断开时才能第一时间停止写回（上游取消需要 Feat 给 `ChatModel` 一个可取消句柄，见 [09 §9.4](docs/09-roadmap.md)）。
 
 ## 设计目标
 
@@ -78,7 +78,7 @@ Ferry 不是从零写的：
         旁路：Redis（配额/缓存） · Milvus（向量） · OTel（链路）
 ```
 
-接入层由 **Feat Cloud** 装配（控制器 + `Router`），适配层由 **Feat AI** 的 `Provider` 提供协议差异，
+接入层由 **Feat Cloud** 装配（控制器 + `Router`），上游调用由 **Feat AI** 的 `ChatModel` 承担，
 治理层是 Ferry 自己的 `Filter` 链。三层之间只通过接口依赖，可以分别单测。
 
 ## 能力与里程碑
@@ -198,7 +198,7 @@ ferry/
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java      # 启动入口
 │   ├── core/           # 快照、Exchange、Filter 链、SPI、错误码
-│   ├── provider/       # Feat AI 对接、StreamPublisher
+│   ├── provider/       # 上游 I/O 共享线程组（ChatModel 的连接参数）
 │   ├── server/         # Feat Cloud 装配、控制器、RouterHandler
 │   ├── plugin/         # 内置插件：auth / quota / cache / guard / mcp
 │   └── bench/          # 压测
