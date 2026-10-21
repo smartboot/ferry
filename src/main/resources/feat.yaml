@@ -1,0 +1,5 @@
+# Feat 框架自身的配置：编译期由 feat-cloud-aot 的注解处理器读取，运行时由 CloudOptions 应用。
+# 业务配置在 conf/ferry.yaml —— 两者不合并，业务配置只走 ConfigLoader 一个入口。
+server:
+  # 数据面自己接管输出与 flush，不需要框架再做压缩
+  gzip: false

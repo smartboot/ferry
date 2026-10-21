@@ -65,26 +65,37 @@ providers:
 
 # ------------------------------------------------------------
 # 路由：把客户端请求匹配到上游
-# model: auto 表示由网关按策略选择
+#
+# 匹配维度三个，全部满足才命中：path + model + header。
+#   model: 请求体里的 model 必须等于它；不写表示不限模型
+#   header: 指定的请求头必须逐一相等
+# 规则**按顺序**匹配，第一条命中的生效 —— 所以带 header 的窄规则要放在前面，
+# 否则会被上面那条宽规则吃掉。
+#
+# routes 里的 model 是"目标"：既可以是具体模型名，也可以是语义别名（auto / fast / cheap / strong）。
+# 别名没有对应上游模型，候选池是"全部 provider × 全部模型"，由 strategy 决定谁先上。
 # ------------------------------------------------------------
 routes:
-  - name: default
-    match:
-      path: /v1/chat/completions
-    model: auto
-    # cost-first | latency-first | weight | canary | least-busy
-    strategy: cost-first
-    # 失败时的降级顺序，最多 3 跳
-    fallback: [qwen, deepseek, private]
-
-  # 模型别名：业务侧只认语义，不认厂商
+  # 模型别名：业务侧只认语义，不认厂商（窄规则，放前面）
   - name: alias-fast
     match:
       path: /v1/chat/completions
+      model: auto
       header:
         x-ferry-alias: fast
     model: qwen-turbo
     strategy: latency-first
+
+  - name: default
+    match:
+      path: /v1/chat/completions
+      # 只接管 model=auto 的请求；客户端写具体模型名时走直连，不被这里改写
+      model: auto
+    model: auto
+    # cost-first | latency-first | weight | canary | priority
+    strategy: cost-first
+    # 失败时的降级顺序，最多 3 跳
+    fallback: [qwen, deepseek, private]
 
 # ------------------------------------------------------------
 # 插件

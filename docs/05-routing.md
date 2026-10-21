@@ -64,23 +64,44 @@ CLOSED ──(错误率 > 50%，样本 > 20)──▶ OPEN
 
 ## 5.6 配置示例
 
+匹配维度三个，全部满足才命中；规则**按顺序**匹配，第一条命中的生效——所以带 header 的窄规则必须排在前面。
+
+| 维度 | 含义 |
+|---|---|
+| `match.path` | 路径，支持末尾 `*` |
+| `match.model` | 请求体里的 `model` 必须等于它；不写表示不限 |
+| `match.header` | 指定的请求头逐一相等 |
+
+`match.model` 不是可选项而是必需品：一条只写了 `path: /v1/chat/completions` 的默认路由，
+会把"具体模型名直连"一起吞掉——客户端明明写了 `deepseek-chat`，却被静默改写成 `auto`。
+
 ```yaml
 routes:
-  - name: default
-    match:
-      path: /v1/chat/completions
-    model: auto
-    strategy: cost-first
-    fallback: [qwen, deepseek, private]
-
+  # 窄规则在前：model=auto 且带 x-ferry-alias: fast 的请求走低延迟通道
   - name: fast-lane
     match:
       path: /v1/chat/completions
+      model: auto
       header:
         x-ferry-alias: fast
     model: qwen-turbo
     strategy: latency-first
+
+  # 默认：只接管 model=auto，具体模型名仍然直连
+  - name: default
+    match:
+      path: /v1/chat/completions
+      model: auto
+    model: auto
+    strategy: cost-first
+    fallback: [qwen, deepseek, private]
 ```
+
+`routes[].model` 是**目标**：写具体模型名就是把别名指到它；写 `auto` 这类别名则由策略在全部
+`provider × model` 里挑。命中后网关会把请求体里的 `model` 改写成上游真实模型名，客户端无感。
+
+排障时看响应头 `X-Ferry-Route`（`route=default strategy=cost-first target=auto chain=qwen/qwen-plus>deepseek/deepseek-chat`），
+一眼能定位"走了哪条路由、为什么是这家"。
 
 ---
 

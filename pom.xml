@@ -30,6 +30,7 @@
         -->
         <feat.version>2.4.3-SNAPSHOT</feat.version>
         <fastjson2.version>2.0.64</fastjson2.version>
+        <snakeyaml.version>2.3</snakeyaml.version>
         <junit.version>4.13.2</junit.version>
         <maven.compiler.source>1.8</maven.compiler.source>
         <maven.compiler.target>1.8</maven.compiler.target>
@@ -43,7 +44,18 @@
             <version>${feat.version}</version>
         </dependency>
 
-        <!-- 适配层：ChatOptions / Provider / ChatModel / McpServer -->
+        <!--
+          注解处理器：@Controller / @RequestMapping 是 SOURCE 级注解，路由在编译期生成，
+          运行时没有任何扫描余地。标 provided 只为编译期使用，不打进产物。
+        -->
+        <dependency>
+            <groupId>tech.smartboot.feat</groupId>
+            <artifactId>feat-cloud-aot</artifactId>
+            <version>${feat.version}</version>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- 适配层：ChatOptions / Provider / ChatModel / McpServer（M1 转发暂未使用，保留依赖） -->
         <dependency>
             <groupId>tech.smartboot.feat</groupId>
             <artifactId>feat-ai</artifactId>
@@ -55,6 +67,13 @@
             <groupId>com.alibaba.fastjson2</groupId>
             <artifactId>fastjson2</artifactId>
             <version>${fastjson2.version}</version>
+        </dependency>
+
+        <!-- 业务配置 conf/ferry.yaml 的解析（与 feat-cloud-aot 同版本） -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+            <version>${snakeyaml.version}</version>
         </dependency>
 
         <dependency>
@@ -72,12 +91,56 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.8.1</version>
+                <version>3.13.0</version>
                 <configuration>
                     <source>${maven.compiler.source}</source>
                     <target>${maven.compiler.target}</target>
                     <encoding>UTF-8</encoding>
+                    <!--
+                      feat-cloud-aot 的 jar 里没有 META-INF/services 注册文件，
+                      只靠 classpath 自动发现不会触发。这里点名处理器，才能生成 *CloudService。
+                    -->
+                    <annotationProcessors>
+                        <annotationProcessor>tech.smartboot.feat.cloud.aot.FeatAnnotationProcessor</annotationProcessor>
+                    </annotationProcessors>
                 </configuration>
+            </plugin>
+
+            <!-- 交付形态：一个可 java -jar 的胖包 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.1</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer
+                                        implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>tech.smartboot.ferry.Ferry</mainClass>
+                                </transformer>
+                                <!-- 生成的 META-INF/services/...CloudService 必须合并，否则 ServiceLoader 只认最后一份 -->
+                                <transformer
+                                        implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
+                            <filters>
+                                <filter>
+                                    <artifact>*:*</artifact>
+                                    <excludes>
+                                        <exclude>META-INF/*.SF</exclude>
+                                        <exclude>META-INF/*.DSA</exclude>
+                                        <exclude>META-INF/*.RSA</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
