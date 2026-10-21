@@ -1,10 +1,9 @@
 # ============================================================
 # Ferry 示例配置
 # 完整字段说明见 docs/08-runtime.md
-# 所有 ${ENV_VAR} 形式的值在启动时从环境变量解析，缺失则启动失败
+# 所有 ${ENV_VAR} 在启动时从环境变量解析，缺失则启动失败
 #
-# server / providers / routes 三段是当前版本真正读取的配置，字段名写错会导致启动失败。
-# admin / plugins / observability 是 M2+ 的规划段，当前版本不读取，填了也不会生效。
+# 只读取 server / providers / routes 三段；段内写错字段名会直接启动失败。
 # ============================================================
 
 server:
@@ -15,16 +14,9 @@ server:
   # 单请求体大小上限
   max-body-size: 8MB
 
-admin:
-  # 管理面：默认只监听内网，生产环境请勿直接暴露公网
-  port: 18083
-  host: 127.0.0.1
-  username: admin
-  password: ${FERRY_ADMIN_PASSWORD}
-
 # ------------------------------------------------------------
 # 上游模型供应商
-# spec 决定用哪个 Provider：openai / anthropic / gemini / ollama
+# spec 决定用哪个 Provider，当前只支持 openai
 # 国内厂商大多提供 OpenAI 兼容端点，直接填 spec: openai 即可
 # ------------------------------------------------------------
 providers:
@@ -39,7 +31,7 @@ providers:
       input: 0.8
       output: 2.0
     timeout: 60s
-    # 并发上限，防止打爆上游配额
+    # 连接上限，防止打爆上游配额
     max-concurrency: 500
 
   - name: deepseek
@@ -97,74 +89,3 @@ routes:
     strategy: cost-first
     # 失败时的降级顺序，最多 3 跳
     fallback: [qwen, deepseek, private]
-
-# ------------------------------------------------------------
-# 插件
-# 插件按 order 依次执行：auth(10) → quota(20) → cache(30)
-#                       → guard(40) → route(50) → audit(90)
-# ------------------------------------------------------------
-plugins:
-  auth:
-    enabled: true
-    type: api-key
-    header: Authorization
-    # memory：Key 存在内存，重启失效；redis：多节点共享
-    store: memory
-    # 首次启动时注入的 Key，仅用于打通链路；生产请在管理面创建
-    # Key 以 SHA-256 + 盐存储，管理面与日志均不落明文
-    bootstrap-keys:
-      - key: ${FERRY_BOOTSTRAP_KEY}
-        tenant: demo
-        models: ["*"]
-
-  quota:
-    enabled: true
-    # 每分钟请求数 / 每分钟 token 数 / 在途并发
-    rpm: 6000
-    tpm: 1000000
-    concurrency: 200
-    # 超限时的行为：reject(429) | queue
-    on-exceed: reject
-    store: memory          # memory | redis
-    # store: redis
-    # redis-url: redis://127.0.0.1:6379/0
-
-  cache:
-    enabled: false         # M4 提供
-    level: l1              # l1(精确) | l2(语义)
-    ttl: 1h
-    # 仅当 temperature <= 0.1 时缓存
-    max-temperature: 0.1
-    # semantic 模式的相似度阈值
-    threshold: 0.95
-
-  guard:
-    enabled: false         # M4 提供
-    input: [prompt-injection, pii]
-    output: [pii]
-    # 流式检测模式：sentence(按句) | chunk(按长度) | off
-    stream-mode: sentence
-
-  metrics:
-    enabled: true
-    prometheus: true
-    path: /metrics
-
-  audit:
-    enabled: true
-    # 是否记录 prompt 正文（默认关闭，开启需配合脱敏）
-    log-content: false
-    file: logs/audit.log
-
-# ------------------------------------------------------------
-# 可观测
-# ------------------------------------------------------------
-observability:
-  tracing:
-    enabled: false
-    # OpenTelemetry Collector 地址
-    endpoint: http://127.0.0.1:4318
-    sample-rate: 0.1
-  logging:
-    level: INFO
-    format: json

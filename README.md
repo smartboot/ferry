@@ -66,8 +66,8 @@ Ferry 不是从零写的：
                    └────────┬────────┘
                             ▼
                    ┌─────────────────┐
-                   │      core       │   治理：auth → quota → cache
-                   └────────┬────────┘        → guard → route → audit
+                   │      core       │   治理：route（其余 auth / quota /
+                   └────────┬────────┘   cache / guard / audit 为 M2+）
                             ▼
                    ┌─────────────────┐
                    │    provider     │   适配：openai / anthropic
@@ -79,16 +79,17 @@ Ferry 不是从零写的：
 ```
 
 接入层由 **Feat Cloud** 装配（控制器 + `Router`），上游调用由 **Feat AI** 的 `ChatModel` 承担，
-治理层是 Ferry 自己的 `Filter` 链。三层之间只通过接口依赖，可以分别单测。
+中间治理只有模型路由一层；鉴权、配额、缓存、内容安全按 Filter 链在 M2+ 依次接入。
 
 ## 能力与里程碑
 
 | 能力 | 说明 | 里程碑 |
 |---|---|---|
-| OpenAI 兼容入口 | `/v1/chat/completions`、`/v1/embeddings`、`/v1/models` | M1 |
-| 流式透传 | SSE 逐事件转发，不整包缓冲，断连即取消上游 | M1 |
-| 多上游适配 | OpenAI 协议优先，再扩 Anthropic / Gemini / Ollama | M1 / M2 |
-| 路由与降级 | 权重、成本优先、延迟优先、灰度、fallback、熔断 | M2 |
+| OpenAI 兼容入口 | `/v1/chat/completions`、`/v1/models`（其余端点返 501） | M1 |
+| 流式透传 | SSE 逐事件写回，不整包缓冲；断连即停止写回 | M1 |
+| 模型路由 | 别名、权重、成本优先、延迟优先、灰度、priority、fallback | M1 |
+| 多上游适配 | OpenAI 协议优先，再扩 Anthropic / Gemini / Ollama | M2 |
+| 熔断与健康检查 | 被动摘除 + 半开恢复 | M2 |
 | 鉴权 | API Key、租户隔离、IP 白名单、Key 级作用域 | M2 |
 | 配额与计量 | RPM / TPM / 并发 / 日预算，预扣 + 结算 | M3 |
 | 可观测 | 指标、追踪（OTel）、结构化审计日志 | M3 |
@@ -100,10 +101,10 @@ Ferry 不是从零写的：
 
 ## 快速开始
 
-> **当前进度（M1 骨架）**：数据面主链路已可运行——`POST /v1/chat/completions` + 模型路由
+> **当前进度（M1）**：数据面主链路已可运行——`POST /v1/chat/completions` + 模型路由
 > （别名 / 权重 / 成本 / 延迟 / 灰度 / 降级），路由结果可从响应头 `X-Ferry-Route` 直接读到。
 > 鉴权、配额、缓存、内容安全、审计、管理面尚未接入；上游只支持 `spec: openai`，转发端点只开 chat completions。
-> 边界与原因见 [03 §3.8](docs/03-provider.md)。
+> 边界与原因见 [03 §3.7](docs/03-provider.md)。
 
 环境要求：JDK 8+、Maven 3.6+。
 
@@ -118,19 +119,10 @@ mvn clean package -DskipTests
 java -jar target/ferry.jar --config conf/ferry.yaml
 ```
 
-或者使用 Docker：
-
-```bash
-docker run -p 8080:8080 -p 18083:18083 \
-  -v ./conf/ferry.yaml:/app/conf/ferry.yaml \
-  smartboot/ferry:latest
-```
-
 发一个请求：
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \
-  -H "Authorization: Bearer sk-ferry-xxxx" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "auto",
@@ -139,30 +131,29 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-`model: auto` 表示由 Ferry 按当前路由策略选模型；也可以写具体模型名或别名。
+`model: auto` 表示由 Ferry 按当前路由策略选模型；也可以写具体模型名。
+M1 还没有鉴权，`Authorization` 头传了也不会校验。
 
 ## 配置示例
 
 ```yaml
 server:
   port: 8080
-
-admin:
-  port: 18083
-  username: admin
-  password: ${FERRY_ADMIN_PASSWORD}
+  host: 0.0.0.0
+  max-body-size: 8MB
 
 providers:
   - name: qwen
-    type: openai
+    spec: openai                # 当前只支持 openai 兼容端点
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: ${QWEN_API_KEY}
     models: [qwen-plus, qwen-max, qwen-turbo]
     weight: 100
+    price: { input: 0.8, output: 2.0 }   # 元 / 百万 token
     timeout: 60s
 
   - name: deepseek
-    type: openai
+    spec: openai
     base-url: https://api.deepseek.com/v1
     api-key: ${DEEPSEEK_API_KEY}
     models: [deepseek-chat, deepseek-reasoner]
@@ -172,23 +163,13 @@ routes:
   - name: default
     match:
       path: /v1/chat/completions
+      model: auto               # 只接管 model=auto，具体模型名走直连
     model: auto
-    strategy: cost-first        # cost-first | latency-first | weight | canary
+    strategy: cost-first        # cost-first | latency-first | weight | canary | priority
     fallback: [qwen, deepseek]
-
-plugins:
-  auth:
-    type: api-key
-  quota:
-    rpm: 6000
-    tpm: 1000000
-  cache:
-    enabled: false              # 语义缓存 M4 提供
-  guard:
-    input: [prompt-injection, pii]
 ```
 
-完整字段说明见 [运行时 · 配置](docs/08-runtime.md#81-配置与热更新)。
+完整字段与校验规则见 [08 运行时](docs/08-runtime.md)，生产可用示例见 [conf/ferry.yaml](conf/ferry.yaml)。
 
 ## 模块
 
@@ -197,16 +178,16 @@ ferry/
 ├── pom.xml
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java      # 启动入口
-│   ├── core/           # 快照、Exchange、Filter 链、SPI、错误码
-│   ├── provider/       # 上游 I/O 共享线程组（ChatModel 的连接参数）
-│   ├── server/         # Feat Cloud 装配、控制器、RouterHandler
-│   ├── plugin/         # 内置插件：auth / quota / cache / guard / mcp
-│   └── bench/          # 压测
+│   ├── core/           # 配置快照、模型路由（纯内存，可裸测）
+│   ├── provider/       # 上游共享 I/O 线程组
+│   └── server/         # Feat Cloud 装配、控制器、RouterHandler、转发
+├── src/main/resources/feat.yaml
 ├── conf/ferry.yaml     # 业务配置示例
 └── docs/               # 设计文档
 ```
 
-只有一个模块。分层靠包路径，边界靠 ArchUnit 测试守住——详见[工程结构](docs/01-architecture.md#17-工程结构一个模块按包分层)。
+只有一个模块，分层靠包路径：`core` 不依赖 Feat，`server` 依赖 `core` + `provider`，
+所以选路逻辑可以脱网单测，转发逻辑只碰一个 `ChatProxy`。
 
 ## 文档
 
@@ -215,14 +196,15 @@ ferry/
 - [02 服务端：Feat Cloud](docs/02-server.md)
 - [03 Provider：Feat AI](docs/03-provider.md)
 - [04 流式代理](docs/04-streaming.md)
+- [05 路由与容灾](docs/05-routing.md)
+- [08 运行时](docs/08-runtime.md)
 - [09 路线图与风险](docs/09-roadmap.md)
 - [ADR 决策记录](docs/adr/README.md)
 
 ## 参与贡献
 
 - 提交 Issue：<https://gitee.com/smartboot/ferry/issues>
-- 提交 PR 前请先开 Issue 对齐设计，避免大改返工；
-- 代码风格遵循仓库根目录的 `checkstyle.xml`（M2 引入）。
+- 提交 PR 前请先开 Issue 对齐设计，避免大改返工。
 
 ## License
 

@@ -49,35 +49,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 数据面的转发核心：解析 -> 选路 -> {@code FeatAI.chatModel} 调用 -> 写回客户端 -> 失败降级。
  * <p>
- * M1 只做这一条主链路。鉴权、配额、缓存、内容安全、审计全部留空
- * （它们在 docs/06 里，接进来只需要在 {@link #handle} 前面加一段 Filter 链，不影响这里）。
- * <p>
- * 上游调用统一走 {@link FeatAI#chatModel}：{@link ChatModel#chat} 拿完整响应，
- * {@link ChatModel#chatStream} 拿文本增量，URL、鉴权、超时、协议形态都由 feat-ai 负责，
- * Ferry 不拼上游 HTTP，也不解析上游 SSE。
- * <p>
- * M1 的消息范围刻意收窄为<b>文本内容</b>：客户端 {@code messages[].content} 是字符串，
- * 或由多段 {@code {type:text}} 组成的数组，会经 {@link Message} 实体重建后交给 feat-ai。
- * {@code tool_calls} / {@code tool_call_id} / 多模态图片 parts 暂不参与（见 docs/09 §9.4 的 Feat 需求），
- * 其余参数（temperature / max_tokens / tools / response_format ...）经 {@code ChatOptions.extraBody} 原样透传。
- * <p>
- * 两条已知边界，M1 明确接受，等 Feat 补齐后再抬升：
- * <ul>
- *   <li><b>流式拿不到 usage</b>：feat-ai 的 {@code parseStreamResponse} 在 {@code choices} 为空时直接返回，
- *       usage 帧正是这种形状；而 {@code ChatResponse} 也只有 content/reasoning/tool_calls/usage 四个语义字段，
- *       没有 {@code id}/{@code finish_reason}。网关因此自己生成 {@code id}/{@code created}，
- *       {@code finish_reason} 按有无 tool_calls 推断。计量相关的 usage 回填放到 M3。</li>
- *   <li><b>断连无法取消上游</b>：{@code ChatModel} 不暴露底层的 {@code HttpRest}，客户端断开后
- *       网关只能停止写回，上游进程仍会把这次生成跑完。这是成本问题，不是正确性问题，
- *       已作为 Feat 需求登记（要让网关能取消，需要 ChatModel 给出可取消句柄）。</li>
- * </ul>
+ * 上游统一走 {@link ChatModel#chat} / {@link ChatModel#chatStream}，URL、鉴权、超时、SSE 切帧都由 feat-ai 负责，
+ * Ferry 不拼上游 HTTP、不解析上游 SSE。消息只搬文本（字符串或 {@code {type:text}} 数组），
+ * {@code tool_calls} 与多模态不参与；流式拿不到 usage、断连取消不了上游——两条边界都记在 docs/09 §9.4。
  * <p>
  * 四条不能妥协的约束：
  * <ol>
  *   <li>流式每收到一个增量立刻写给客户端并 flush，绝不聚合成完整响应；</li>
- *   <li>只有在"还没向客户端提交响应头"时才能降级换上游（docs/05 §5.4）；</li>
- *   <li>每条终止路径都必须 {@code complete} 掉 future，否则连接永远挂着；</li>
- *   <li>降级后旧请求的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
+ *   <li>只有在"还没向客户端提交响应头"时才能降级换上游；</li>
+ *   <li>每条终止路径都必须 {@code complete} 掉 future（客户端断连除外，见 {@link #onClientGone}）；</li>
+ *   <li>降级后旧候选的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
  * </ol>
  */
 public final class ChatProxy {
@@ -165,16 +146,6 @@ public final class ChatProxy {
         extra.remove("model");
         extra.remove("stream");
         extra.remove("messages");
-        if (stream) {
-            // 这一项现在拿不到（ChatModel 流式不解析 usage 帧），但先留着：
-            // Feat 补齐后网关无需改请求就能恢复计量，也方便用网关日志对照上游账单。
-            JSONObject streamOptions = extra.getJSONObject("stream_options");
-            if (streamOptions == null) {
-                streamOptions = new JSONObject();
-                extra.put("stream_options", streamOptions);
-            }
-            streamOptions.put("include_usage", true);
-        }
 
         Ctx ctx = new Ctx(request, model, stream, messages, extra, decision, future);
         if (request instanceof HttpEndpoint) {
@@ -193,10 +164,6 @@ public final class ChatProxy {
         if (ctx != null) {
             onClientGone(ctx);
         }
-    }
-
-    public int inflightCount() {
-        return inflight.size();
     }
 
     // ------------------------------------------------------------------ 调用
@@ -383,7 +350,9 @@ public final class ChatProxy {
     }
 
     /**
-     * 流式收尾：finish 帧 -> usage 帧（如果 feat-ai 给了）-> [DONE]。
+     * 流式收尾：finish 帧 -> [DONE]。
+     * <p>
+     * 没有 usage 帧：feat-ai 的流式解析会丢掉 {@code choices: []} 的 usage 帧，网关这边拿不到（docs/09 §9.4）。
      */
     private void finishStream(Ctx ctx, ChatResponse response) {
         if (!ctx.finished.compareAndSet(false, true)) {
@@ -415,12 +384,6 @@ public final class ChatProxy {
         chunk.put("choices", choices);
         writeRaw(ctx, SSE_DATA + chunk.toJSONString() + SSE_END);
 
-        if (response != null && response.getUsage() != null) {
-            JSONObject usageChunk = baseChunk(ctx);
-            usageChunk.put("choices", new JSONArray());
-            usageChunk.put("usage", usageJson(response.getUsage()));
-            writeRaw(ctx, SSE_DATA + usageChunk.toJSONString() + SSE_END);
-        }
         writeRaw(ctx, SSE_DATA + "[DONE]" + SSE_END);
 
         detach(ctx);

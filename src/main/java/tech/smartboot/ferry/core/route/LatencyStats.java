@@ -43,8 +43,4 @@ public final class LatencyStats {
         Long v = ewmaNanos.get(key);
         return v == null ? -1L : v;
     }
-
-    public int size() {
-        return ewmaNanos.size();
-    }
 }

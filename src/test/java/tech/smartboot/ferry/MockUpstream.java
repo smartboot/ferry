@@ -29,12 +29,6 @@ import java.util.concurrent.CompletableFuture;
 final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    /**
-     * 最近一次收到的请求里有没有 {@code stream_options.include_usage}。
-     * 网关必须主动注入它，否则流式响应不会带 usage，计量只能靠估算。
-     */
-    static volatile boolean lastUsageInjected;
-
     private MockUpstream() {
     }
 
@@ -53,21 +47,18 @@ final class MockUpstream {
                     JSONObject payload = JSON.parseObject(new String(readBody(request), UTF8));
                     if (fail) {
                         writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
-                                name, false);
+                                name);
                         return;
                     }
                     String model = payload == null ? "" : payload.getString("model");
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
-                    boolean usageInjected = payload != null && payload.getJSONObject("stream_options") != null
-                            && Boolean.TRUE.equals(payload.getJSONObject("stream_options").getBoolean("include_usage"));
-                    lastUsageInjected = usageInjected;
                     if (stream) {
-                        writeSse(request, model, usageInjected);
+                        writeSse(request, model);
                     } else {
-                        writeJson(request, 200, completion(model), name, usageInjected);
+                        writeJson(request, 200, completion(model), name);
                     }
                 } catch (Throwable t) {
-                    writeJson(request, 500, "{\"error\":{\"message\":\"" + t + "\"}}", name, false);
+                    writeJson(request, 500, "{\"error\":{\"message\":\"" + t + "\"}}", name);
                 } finally {
                     future.complete(null);
                 }
@@ -85,7 +76,7 @@ final class MockUpstream {
                 + "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}";
     }
 
-    private static void writeJson(HttpRequest request, int status, String body, String name, boolean usageInjected) {
+    private static void writeJson(HttpRequest request, int status, String body, String name) {
         HttpResponse response = request.getResponse();
         try {
             byte[] bytes = body.getBytes(UTF8);
@@ -93,7 +84,6 @@ final class MockUpstream {
             response.setHeader("Content-Type", "application/json;charset=utf-8");
             response.setHeader("Content-Length", String.valueOf(bytes.length));
             response.setHeader("X-Mock-Provider", name);
-            response.setHeader("X-Mock-Usage-Injected", String.valueOf(usageInjected));
             response.write(bytes);
         } catch (IOException ignored) {
             // 测试里不关心写失败
@@ -103,16 +93,16 @@ final class MockUpstream {
     }
 
     /**
-     * 三个 chunk + [DONE]。帧格式与 OpenAI 完全一致，网关只要透传就能被 SDK 解析。
+     * 三个 content chunk + 一个 {@code choices:[]} 的 usage 帧 + [DONE]。
+     * 帧格式与 OpenAI 完全一致，网关要能在 feat-ai 丢掉 usage 帧之后照常收尾。
      */
-    private static void writeSse(HttpRequest request, String model, boolean usageInjected) {
+    private static void writeSse(HttpRequest request, String model) {
         HttpResponse response = request.getResponse();
         try {
             response.setHttpStatus(200, "OK");
             response.setHeader("Content-Type", "text/event-stream;charset=utf-8");
             response.setHeader("Cache-Control", "no-cache");
             response.setHeader("X-Mock-Provider", "mock");
-            response.setHeader("X-Mock-Usage-Injected", String.valueOf(usageInjected));
             for (int i = 0; i < 3; i++) {
                 String chunk = "{\"id\":\"chatcmpl-mock\",\"object\":\"chat.completion.chunk\",\"model\":\"" + model
                         + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part" + i + "\"}}]}";

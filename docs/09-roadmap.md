@@ -6,15 +6,14 @@
 
 ## 9.1 里程碑
 
-| 阶段 | 周期 | 交付物 | 验收 |
-|---|---|---|---|
-| M0 | 1 周 | 本文档、模块骨架、POM | 评审通过 |
-| M1 | 2 周 | Feat Cloud 装配 + OpenAI 单上游 + SSE 保真透传 | 官方 SDK 直连可用，TTFT 开销 < 15ms |
-| M2 | 3 周 | Anthropic / Gemini / Ollama + 路由降级 + API Key | 双上游故障自动切换 |
-| M3 | 3 周 | 配额计量、指标、审计 | 计量误差 < 2% |
-| M4 | 4 周 | 语义缓存、内容安全、控制台 | 缓存命中率可观测 |
-| M5 | 4 周 | MCP、插件热加载、分布式配额 | 多节点共享配额 |
-| 1.0 | — | 文档、压测报告、镜像 | 可生产试点 |
+| 阶段 | 交付物 | 状态 |
+|---|---|---|
+| M1 | Feat Cloud 装配 + `ChatModel` 转发 + 模型路由（别名/策略/降级）+ SSE 写回 | **已完成** |
+| M2 | Anthropic / Gemini 消息体映射、熔断与健康检查、API Key 鉴权、配置热加载 | 待开始 |
+| M3 | 配额计量、指标、审计 | 待开始 |
+| M4 | 语义缓存、内容安全、控制台 | 待开始 |
+| M5 | MCP 托管、插件热加载、分布式配额、多节点 | 待开始 |
+| 1.0 | 文档、压测报告、镜像 | 待开始 |
 
 排期原则：**先把数据面做对，再做控制面**。控制面挂了不影响流量，数据面挂了就是事故。
 
@@ -35,58 +34,54 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 
 | # | 风险 | 影响 | 应对 |
 |---|---|---|---|
-| R1 | `ChatStreamListener` 只有文本增量，流式保真需自建解析 | 高 | M1 走方案 A，同时给 feat-ai 提 `onChunk` PR（[ADR-0003](adr/0003-streaming-fidelity.md)） |
-| R2 | `feat-cloud-aot` 未授权时每请求 `println` 赞助提示 | 高 | 压测时 stdout 重定向；推动 Feat 侧改为启动时打印 |
-| R3 | 背压缺失（demo 已知限制） | 中 | M1 补写缓冲水位与硬上限（[04 §4.3](04-streaming.md)） |
+| R1 | `ChatStreamListener` 只有文本增量，chunk 元数据要网关补 | 高 | M1 已按 OpenAI 结构重组；同时给 feat-ai 提 `onChunk` PR（[ADR-0003](adr/0003-streaming-fidelity.md)） |
+| R2 | `feat-cloud-aot` 未授权时每请求 `println` 赞助提示 | 中 | 压测时 stdout 重定向；推动 Feat 改为启动时打印（§9.4 第 2 条） |
+| R3 | 无背压 | 中 | 慢客户端可能拖死网关；M2 补"水位 → 断开 + 计数"（[10 Q3](10-open-questions.md)） |
 | R4 | chunked 请求体只能同步读 | 低 | OpenAI SDK 默认带 `Content-Length`，可接受 |
 | R5 | 单机限流导致多副本配额翻倍 | 中 | M5 用 Redis 原子脚本（[ADR-0004](adr/0004-quota-single-node.md)） |
 | R6 | 语义缓存命中率不确定 | 中 | 影子流量评估，< 15% 不默认开启 |
 | R7 | Java 8 无虚拟线程 | 低 | AIO 事件驱动 + 独立线程池隔离阻塞点 |
-| R8 | 与 Higress 定位重叠导致认知模糊 | 中 | 明确"不做 Ingress"，只在 README 与官网强调模型调用治理 |
-| R9 | feat-ai 的 `Provider#createRequest` 每次新建 HttpClient，连接无法跨请求复用 | 中 | 已用共享 `AsynchronousChannelGroup` 挡住线程爆炸；连接复用待 feat-ai 暴露注入点（§9.4 第 4 条） |
+| R8 | 与 Higress 定位重叠导致认知模糊 | 中 | 明确"不做 Ingress"，只谈模型调用治理 |
+| R9 | `Provider#createRequest` 每次新建 HttpClient，连接无法跨请求复用 | 中 | 已用共享 `AsynchronousChannelGroup` 挡住线程爆炸；复用待 feat-ai 暴露注入点（§9.4 第 4 条） |
 
 ## 9.4 对 Feat 上游的待办
 
 按优先级。这些不是 Ferry 绕过去就算完的事——每一条都是 Feat 作为"AI 网关底座"的真实缺口。
 
 1. **`ChatStreamListener#onChunk(ChatChunk)`** —— 现在只暴露 `onStreamResponse(String)`，
-   `finish_reason`、`tool_calls` 增量、`id` 在解析完就没有出口了。Ferry 的数据面已经统一走
+   `id`、`finish_reason`、`tool_calls` 增量在解析完就没有出口了。Ferry 的数据面已经统一走
    `ChatModel#chatStream`，但 chunk 的元数据只能由网关自己补（[03 §3.4](03-provider.md)）。
    Feat 补齐后，`ChatProxy` 里的补字段逻辑可以整段删掉；`FeatAiBoundaryTest` 会先失败，作为提醒。
 2. **赞助提示移出每请求路径** —— 目前它污染日志，并在高并发下成为 stdout 串行点。
-
-~~3. 控制器方法支持返回 `RouterHandler`~~ —— **已于 Feat 2.4.3 提供**：`feat-cloud-aot` 直接把工厂方法返回值
-注册成路由处理器，Ferry 的数据面入口因此收敛成一条 `@RequestMapping("/*")`，不再需要逐条 `router.route`。
-继承的约束是"工厂方法无参 + 返回单例"（[02 §2.2](02-server.md)、[ADR-0002](adr/0002-data-plane-router.md)）。
-
+3. ~~控制器方法支持返回 `RouterHandler`~~ —— **已于 Feat 2.4.3 提供**：`feat-cloud-aot` 直接把工厂方法返回值
+   注册成路由处理器，Ferry 的数据面入口因此收敛成一条 `@RequestMapping("/*")`，不再需要逐条 `router.route`。
+   继承的约束是"工厂方法无参 + 返回单例"（[02 §2.2](02-server.md)、[ADR-0002](adr/0002-data-plane-router.md)）。
 4. **`ChatOptions` 支持注入现成的 `HttpClient`（或复用连接池）** —— 现在 `Provider#createRequest` 内部
-`Feat.postJson` 每次都新建客户端，网关只能换掉线程组、换不掉连接复用。要高并发下的 TLS 握手成本可控，
-需要 feat-ai 开放客户端注入点（对应 R9）。
-
+   每次都新建客户端，网关只能换掉线程组、换不掉连接复用。要高并发下的 TLS 握手成本可控，
+   需要 feat-ai 开放客户端注入点（对应 R9）。
 5. **`ChatModel` 提供可取消句柄** —— 网关的断连取消现在只能做到"停止写回"：客户端断开后，
    上游仍会把这次回答生成完、费用照付。`chatStream` 返回的是 `CompletableFuture<ChatResponse>`，
    `cancel()` 止不住 HTTP 请求。最小改动是让 `chatStream` 额外返回一个可 `close()` 的句柄
    （或在 listener 之外暴露请求对象），`ChatProxy#onConnectionClose` 就能真正取消（[04 §4.4](04-streaming.md)）。
-6. **`Message` 补齐 OpenAI 的 tool 消息** —— 现在只有 `role` + `content`（`TextMessage` / `MediaMessage`），
+6. **`Message` 补齐 OpenAI 的 tool 消息** —— 现在只有 `role` + `content`，
    没有 `tool_calls`、`tool_call_id`、`name`，也没有 `ROLE_TOOL` 常量。M1 因此只搬文本消息
-   （[03 §3.8](03-provider.md)）；Feat 要支持 agent 场景，这条迟早要补。
-7. **`ChatResponse` 回填 `usage` 与响应元数据** —— 流式 usage 帧是 `choices: []`，现在被
-   `parseStreamResponse` 直接 return；非流式也没有解析 `usage`。属于 M3 计量，不阻塞 M1。
+   （[03 §3.6](03-provider.md)）；Feat 要支持 agent 场景，这条迟早要补。
+7. **流式 `ChatResponse` 回填 `usage`** —— usage 帧是 `choices: []`，现在被 `parseStreamResponse`
+   直接 return；非流式已经可用。属于 M3 计量，不阻塞主链路。
 
-1、2 是 M1 的阻塞项；3 已闭环；4 是 M2 的性能前置；5 决定成本可控；6、7 是能力补齐。
+第 1 条 M1 已用"网关补字段"绕开，代价是流式丢 usage 与 tool_calls 增量；
+2 是噪声不是功能；4 是 M2 的性能前置；5 决定成本可控；6、7 是能力补齐。
 
-## 9.5 与同类产品的差异
+## 9.5 和同类产品的关系
 
 | 维度 | Ferry | Higress | Kong AI Gateway | LiteLLM |
 |---|---|---|---|---|
 | 语言 | Java | Go / C++ | Lua / Go | Python |
 | 部署 | 单 jar | Envoy + K8s | 网关 + DB | Python 服务 |
-| 插件 | Java SPI | Wasm | Lua / Go | Python |
 | 与 Java 中台集成 | 原生 | 跨语言 | 跨语言 | 跨语言 |
 | 定位 | 模型调用治理 | 云原生入口网关 | 通用 API 网关 | LLM 代理 |
 
-Ferry 的差异化不在"功能更多"，而在**同一技术栈、同一交付形态、同一套运维体系**。
-对 Java 团队来说，少一个技术栈，就少一个半夜被叫起来的原因。
+差异化不在"功能更多"，而在**同一技术栈、同一交付形态、同一套运维体系**。
 
 ---
 

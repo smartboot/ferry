@@ -51,7 +51,7 @@ default void onChunk(ChatChunk chunk) { }
 
 - 每个协议要维护一份流式解析（OpenAI 一份、Anthropic 一份）；
 - 上游协议变更时，解析代码要跟着改；
-- 与 `ChatModel` 的两套用法并存，需要在文档里讲清楚边界（[03 §3.7](../03-provider.md)）。
+- 与 `ChatModel` 的两套用法并存，需要在文档里讲清楚边界（[03 §3.4](../03-provider.md)）。
 
 ## 缓解
 

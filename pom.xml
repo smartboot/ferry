@@ -55,7 +55,7 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- 适配层：ChatOptions / Provider / ChatModel / McpServer（M1 转发暂未使用，保留依赖） -->
+        <!-- 上游调用：FeatAI.chatModel -> ChatModel / ChatOptions / Message -->
         <dependency>
             <groupId>tech.smartboot.feat</groupId>
             <artifactId>feat-ai</artifactId>

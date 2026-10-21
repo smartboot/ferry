@@ -108,17 +108,6 @@ public final class ProviderConfig {
         return maxConcurrency;
     }
 
-    public String authValue() {
-        return apiKey.isEmpty() ? "" : "Bearer " + apiKey;
-    }
-
-    /**
-     * 连接池复用标识：只有这些项完全一致，才能共用同一组上游连接。
-     */
-    public String fingerprint() {
-        return name + '|' + baseUrl + '|' + maxConcurrency + '|' + timeoutMs + '|' + apiKey.hashCode();
-    }
-
     @Override
     public String toString() {
         return name;

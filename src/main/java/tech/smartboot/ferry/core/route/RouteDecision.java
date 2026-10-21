@@ -17,15 +17,12 @@ import java.util.List;
  */
 public final class RouteDecision {
     private final RouteConfig route;
-    private final String requestedModel;
     private final String targetModel;
     private final String strategy;
     private final List<Candidate> candidates;
 
-    RouteDecision(RouteConfig route, String requestedModel, String targetModel,
-                  String strategy, List<Candidate> candidates) {
+    RouteDecision(RouteConfig route, String targetModel, String strategy, List<Candidate> candidates) {
         this.route = route;
-        this.requestedModel = requestedModel;
         this.targetModel = targetModel;
         this.strategy = strategy;
         this.candidates = Collections.unmodifiableList(candidates);
@@ -37,10 +34,6 @@ public final class RouteDecision {
 
     public String routeName() {
         return route == null ? "direct" : route.name();
-    }
-
-    public String requestedModel() {
-        return requestedModel;
     }
 
     /**

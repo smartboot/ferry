@@ -21,7 +21,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.Charset;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
@@ -75,7 +74,7 @@ public class GatewayE2ETest {
         cheap = MockUpstream.start(CHEAP_PORT, "cheap", false);
         strong = MockUpstream.start(STRONG_PORT, "strong", false);
         FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config, Paths.get("conf/ferry.yaml"));
+        ferry = Ferry.start(config);
     }
 
     @AfterClass
@@ -131,8 +130,7 @@ public class GatewayE2ETest {
     }
 
     @Test
-    public void streamingPassesThroughAndInjectsIncludeUsage() throws Exception {
-        MockUpstream.lastUsageInjected = false;
+    public void streamingPassesThroughAsSse() throws Exception {
         Resp resp = post("/v1/chat/completions",
                 "{\"model\":\"auto\",\"messages\":[],\"stream\":true}");
         Assert.assertEquals(200, resp.status);
@@ -140,7 +138,6 @@ public class GatewayE2ETest {
                 resp.header("content-type").contains("text/event-stream"));
         Assert.assertTrue("SSE 帧必须完整透传", resp.body.contains("data: [DONE]"));
         Assert.assertTrue("每个 chunk 都要到客户端", resp.body.contains("part2"));
-        Assert.assertTrue("网关必须注入 stream_options.include_usage", MockUpstream.lastUsageInjected);
     }
 
     // ------------------------------------------------------------------ HTTP

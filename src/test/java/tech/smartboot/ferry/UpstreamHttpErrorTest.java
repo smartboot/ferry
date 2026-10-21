@@ -21,7 +21,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.Charset;
-import java.nio.file.Paths;
 
 /**
  * 上游返回 HTTP 500（而不是连接失败）时必须降级，且错误要能被客户端看见。
@@ -64,7 +63,7 @@ public class UpstreamHttpErrorTest {
         failing = MockUpstream.start(FAILING_PORT, "failing", true);
         good = MockUpstream.start(GOOD_PORT, "good", false);
         FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config, Paths.get("conf/ferry.yaml"));
+        ferry = Ferry.start(config);
     }
 
     @AfterClass

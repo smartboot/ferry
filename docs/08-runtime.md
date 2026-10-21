@@ -4,52 +4,19 @@
 >
 > 上一篇：[07 缓存与内容安全](07-cache-guard.md) ｜ 下一篇：[09 路线图与风险](09-roadmap.md)
 
-配置、观测、部署、安全——上线之后才会痛的部分。
+配置、观测、部署、安全——上线之后才会痛的部分。**M1 只有配置这一段是真的在跑**，其余标了里程碑。
 
-## 8.1 配置与热更新
+## 8.1 配置
 
 ### 快照模型
 
-配置解析后构建**不可变快照** `ConfigSnapshot`，请求持有快照引用，热更新时原子替换引用，全程无锁：
+配置解析后构建**不可变快照** `FerryConfig`，由 `ConfigStore` 持有一个 `AtomicReference`，
+请求每次 `current()` 拿引用，全程无锁。为什么整份替换而不是增量命令，见 [ADR-0001](adr/0001-config-snapshot.md)。
 
-```java
-volatile ConfigSnapshot current;
+热加载（M2）：重新 `ConfigLoader.load`，校验通过后 `ref.set(next)`，失败就保留旧快照继续服务。
+M1 只在启动时加载一次。
 
-void reload(ConfigSnapshot next) {
-    ConfigSnapshot old = this.current;
-    this.current = next;
-    old.close();   // 引用计数归零后释放
-}
-```
-
-为什么整份替换而不是增量命令，见 [ADR-0001](adr/0001-config-snapshot.md)。
-
-### 来源优先级
-
-`Admin API` > `配置中心（Nacos）` > `本地 YAML`。
-
-### 校验与回滚
-
-- 加载前全量 schema 校验，非法配置直接拒绝，**保留旧快照继续服务**；
-- 保留最近 10 个版本，支持一键回滚；
-- 变更审计：谁、何时、改了什么。
-
-### 配置分段
-
-| 段 | 内容 |
-|---|---|
-| `server` | 端口、监听地址、请求体上限 |
-| `admin` | 管理面地址、账号 |
-| `providers[]` | 上游地址、密钥、spec、单价 |
-| `routes[]` | 匹配规则、策略、fallback |
-| `plugins` | auth / quota / cache / guard / metrics / audit |
-| `observability` | tracing、logging |
-
-完整示例见仓库根目录 [conf/ferry.yaml](../conf/ferry.yaml)。
-
-### 当前版本真正生效的字段（M1）
-
-文档写在前面，实现只覆盖一部分；这里列出**实际会被读取**的字段，避免"配了以为生效"：
+### 生效字段（M1）
 
 | 段 | 生效字段 |
 |---|---|
@@ -57,15 +24,17 @@ void reload(ConfigSnapshot next) {
 | `providers[]` | `name`、`spec`、`base-url`、`api-key`、`models`、`weight`、`price.input`、`price.output`、`timeout`、`max-concurrency` |
 | `routes[]` | `name`、`match.path`、`match.model`、`match.header`、`model`、`strategy`、`fallback` |
 
-这三段内的**未知字段直接导致启动失败**：`time-out` 这类拼写不会退化成默认值，而是报出
-`providers[0] 存在未知字段: time-out（可用: [...]）` 后 `exit 2`。配置错一项就是事故，
-宁可起不来也不要带着可疑参数跑。
+`admin` / `plugins` / `observability` 这些规划段**当前不读取**，示例配置里也不放——
+配了以为生效，是比缺功能更糟的事故。
 
-`admin` / `plugins` / `observability` 是 M2+ 的规划段，当前版本不读取、也不校验。
+### 校验
 
-## 8.2 可观测
+- 全量校验后才返回快照，任一错误抛 `ConfigException`，进程 `exit 2`，不带着半份配置对外服务；
+- 字段名写错直接失败：`providers[0] 存在未知字段: time-out（可用: [...]）`，
+  不会静默退化成默认值（这类错在运行期只表现为"偶发超时"，几乎查不出来）；
+- `${ENV_VAR}` 引用的环境变量必须存在，否则也启动失败——静默留空的结果是运行期一堆 401。
 
-### 指标
+## 8.2 可观测（M3）
 
 | 指标 | 类型 | 标签 |
 |---|---|---|
@@ -74,64 +43,44 @@ void reload(ConfigSnapshot next) {
 | `ferry_request_duration_seconds` | Histogram | route / model |
 | `ferry_ttft_seconds` | Histogram | model |
 | `ferry_upstream_errors_total` | Counter | provider / reason |
-| `ferry_cache_hits_total` | Counter | level |
-| `ferry_quota_rejected_total` | Counter | tenant / dim |
-| `ferry_stream_backpressure_drop_total` | Counter | — |
 
-### 追踪
+追踪走 OpenTelemetry，遵循 `gen_ai.*` 语义约定，一个请求一个 span、上游调用一个子 span。
 
-OpenTelemetry，遵循 `gen_ai.*` 语义约定（`gen_ai.system`、`gen_ai.request.model`、`gen_ai.usage.input_tokens`）。
-一个请求一个 span，上游调用一个子 span；流式请求额外记录 TTFT 时间点。
+现在排障靠两个地方：响应头 `X-Ferry-Provider` / `X-Ferry-Model` / `X-Ferry-Route`，
+以及 DEBUG 日志（每请求一条 `route xxx -> ...`，失败时一条上游错误）。
 
-### 日志
-
-JSON 结构化，字段：`trace_id`、`tenant`、`key_id`、`model`、`tokens`、`cost`、`latency`、`status`。
-默认不记录 prompt 正文；审计日志与运行日志分离。
-
-## 8.3 部署与容量
-
-### 形态
+## 8.3 部署
 
 | 形态 | 组件 | 适用 |
 |---|---|---|
 | 单机 | Ferry | POC、边缘、小规模 |
-| 标准 | Ferry × N + Redis + LB | 生产主力 |
+| 标准 | Ferry × N + Redis + LB | 生产主力（需分布式配额，M5） |
 | 完整 | 标准 + Milvus + Prometheus + OTel | 大规模 |
 
 **数据面永远无状态**：配置是内存快照，状态外置，实例可随时扩缩。
 
-### 容量参考
+升级用双实例滚动：摘流量 → 等在途流式结束 → 停止 → 升级 → 回挂。
+流式请求不能被优雅中断（M1 没有 draining 状态机），滚动窗口要按最长请求估算。
 
-| 规格 | 非流式 QPS | 并发 SSE | 内存 |
-|---|---|---|---|
-| 2C4G | 3,000 | 1,000 | 512MB |
-| 4C8G | 8,000 | 3,000 | 1GB |
-| 8C16G | 15,000 | 6,000 | 2GB |
+容量数字不在这里写：压测基线出来之前，任何 QPS 都是猜的。
 
-> 目标值，需 `ferry-bench` 实测校准，对外发布前不得引用。
-
-### 升级
-
-双实例滚动：摘流量 → 等在途流式结束（最长 `total` 超时）→ 停止 → 升级 → 回挂。
-流式请求不能被优雅中断，滚动窗口要按最长请求估算。
-
-## 8.4 安全
+## 8.4 安全（M2）
 
 | 面 | 措施 |
 |---|---|
-| 入站鉴权 | API Key（sha256 前缀比对）、JWT、IP 白名单、模型白名单 |
-| 上游密钥 | AES-GCM 加密存储，KEK 来自环境变量 / KMS，永不落日志 |
-| 管理面 | 默认只监听本机；独立 token；`If-Match` 乐观锁 |
+| 入站鉴权 | API Key（sha256 前缀比对）、IP 白名单、模型白名单 |
+| 上游密钥 | 环境变量注入，永不落日志；落库时 AES-GCM 加密（控制面阶段） |
+| 管理面 | 默认只监听本机；独立 token |
 | 传输 | TLS 由部署层终止，支持前置 mTLS |
-| 防重放 | 时间戳 + nonce（可选） |
-| 审计 | 全量调用审计，含 499（中断） |
-| 供应链 | 依赖漏洞扫描接入 CI |
+| 审计 | 全量调用审计，含中断（499） |
+
+M1 没有鉴权：网关假定部署在内网、由上游 Ingress 兜住访问控制。**不要把 M1 直接暴露到公网。**
 
 ## 8.5 信创与兼容
 
 | 项 | 目标 |
 |---|---|
-| JDK | 8 / 11 / 17 / 21 |
+| JDK | 8 / 11 / 17 / 21（源码与字节码都是 1.8） |
 | CPU | x86_64、ARM64（鲲鹏 / 飞腾） |
 | OS | 麒麟 V10、统信 UOS、openEuler |
 | 数据库 | 达梦、人大金仓（仅控制面用，M5） |

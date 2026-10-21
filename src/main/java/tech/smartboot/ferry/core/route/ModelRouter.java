@@ -79,7 +79,7 @@ public final class ModelRouter {
         }
 
         if (candidates.isEmpty()) {
-            return new RouteDecision(route, requestModel, target, strategy, candidates);
+            return new RouteDecision(route, target, strategy, candidates);
         }
 
         order(candidates, strategy, headers);
@@ -107,7 +107,7 @@ public final class ModelRouter {
                 }
             }
         }
-        return new RouteDecision(route, requestModel, target, strategy, candidates);
+        return new RouteDecision(route, target, strategy, candidates);
     }
 
     // ------------------------------------------------------------------ 匹配

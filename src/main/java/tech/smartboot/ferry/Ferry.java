@@ -41,12 +41,10 @@ public final class Ferry {
     private static final Logger LOGGER = LoggerFactory.getLogger(Ferry.class);
 
     private final FerryConfig config;
-    private final ConfigStore store;
     private final HttpServer server;
 
-    private Ferry(FerryConfig config, ConfigStore store, HttpServer server) {
+    private Ferry(FerryConfig config, HttpServer server) {
         this.config = config;
-        this.store = store;
         this.server = server;
     }
 
@@ -57,7 +55,7 @@ public final class Ferry {
             System.exit(2);
         }
         try {
-            Ferry ferry = start(ConfigLoader.loadFile(configPath), configPath);
+            Ferry ferry = start(ConfigLoader.loadFile(configPath));
             ferry.printSummary(configPath);
         } catch (ConfigException e) {
             System.err.println("[ferry] 配置错误: " + e.getMessage());
@@ -72,7 +70,7 @@ public final class Ferry {
     /**
      * 供测试复用：同一份装配逻辑，测的就是线上跑的东西。
      */
-    public static Ferry start(FerryConfig config, Path configPath) throws Exception {
+    public static Ferry start(FerryConfig config) throws Exception {
         ConfigStore store = new ConfigStore(config);
         LatencyStats latency = new LatencyStats();
         ModelRouter router = new ModelRouter(store, latency);
@@ -106,7 +104,7 @@ public final class Ferry {
 
         // host 不能省：listen(port) 会用 ServerOptions 的默认值，配置里写了 127.0.0.1 也不生效
         server.listen(config.host(), config.port());
-        return new Ferry(config, store, server);
+        return new Ferry(config, server);
     }
 
     public void stop() {
@@ -115,14 +113,6 @@ public final class Ferry {
         } catch (Throwable t) {
             LOGGER.warn("停止失败: {}", t.getMessage());
         }
-    }
-
-    public ConfigStore store() {
-        return store;
-    }
-
-    public int port() {
-        return config.port();
     }
 
     private static Path resolveConfigPath(String[] args) {

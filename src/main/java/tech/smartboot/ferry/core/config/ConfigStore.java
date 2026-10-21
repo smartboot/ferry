@@ -11,9 +11,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * 配置快照的持有者。
  * <p>
- * 读路径只有一个 {@link #current()}，拿到的是不可变对象，天然线程安全；
- * 写路径是整体替换。M1 只有启动时加载一次，热加载在 [ADR-0001] 落地时接到 {@link #apply} 上即可，
- * 调用方一行都不用改。
+ * 读路径只有一个 {@link #current()}，拿到的是不可变对象，天然线程安全。
+ * M1 只在启动时加载一次；热加载在 [ADR-0001] 落地时于此处整份替换即可，调用方一行都不用改。
  */
 public final class ConfigStore {
     private final AtomicReference<FerryConfig> ref;
@@ -24,9 +23,5 @@ public final class ConfigStore {
 
     public FerryConfig current() {
         return ref.get();
-    }
-
-    public void apply(FerryConfig config) {
-        ref.set(config);
     }
 }

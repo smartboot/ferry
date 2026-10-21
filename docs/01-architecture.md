@@ -10,7 +10,7 @@ Ferry 是**面向 Java 技术栈的 AI 流量网关**。核心不是"转发 HTTP
 
 - **协议归一**：对外一个 OpenAI 兼容协议，对内适配多家模型；
 - **成本可控**：按 token 计量、配额前置、账单可对；
-- **质量可观测**：延迟、错误率、首字节时间、缓存命中率；
+- **质量可观测**：延迟、错误率、首字节时间；
 - **安全可审计**：谁、在什么时候、调了哪个模型、花了多少 token。
 
 | 属于 Ferry | 不属于 Ferry |
@@ -22,21 +22,11 @@ Ferry 是**面向 Java 技术栈的 AI 流量网关**。核心不是"转发 HTTP
 
 一句话：**Higress 管入口，Ferry 管模型调用。**
 
-## 1.2 与 Feat 既有 demo 的关系
+## 1.2 与 Feat 的关系
 
-Feat 仓库里已经有可运行的参考实现 `demo/feat-ai-gateway`，它验证了数据面的关键约束（见其 `DESIGN.md`）。
-**Ferry 是这个 demo 的产品化**，不是另起炉灶：
-
-| | demo/feat-ai-gateway | Ferry |
-|---|---|---|
-| 定位 | 验证 Feat Cloud 能否扛住 AI 网关数据面 | 可交付的产品 |
-| 配置 | 单文件 + 手工改 | 快照 + 热更新 + 控制面 |
-| 限流 | 单机滑动窗口 | 单机 → Redis 分布式 |
-| 多协议 | OpenAI 为主 | OpenAI / Anthropic / Gemini / Ollama |
-| 治理 | 鉴权 + 配额 | + 缓存、内容安全、审计、MCP |
-| 交付 | demo | jar / Docker / 信创 |
-
-demo 踩过的坑（数据面要返回 `RouterHandler` 才拿得到 `onClose`、流式必须异步响应、上游共享 I/O 线程组、`include_usage` 要主动注入），Ferry 一律继承，不重复试错。
+服务端用 **Feat Cloud**（进程、路由、Bean 注入、AIO 异步），上游调用用 **Feat AI** 的 `ChatModel`。
+Ferry 自己只写"选路 + 转发 + 治理"，框架已有的能力不重写；框架缺的部分登记为上游需求
+（[09 §9.4](09-roadmap.md)）——这个项目的另一个目的就是反向打磨 Feat。
 
 ## 1.3 目标与非目标
 
@@ -63,11 +53,10 @@ demo 踩过的坑（数据面要返回 `RouterHandler` 才拿得到 `onClose`、
 
 | 层 | 技术 | 职责 | 详见 |
 |---|---|---|---|
-| 接入层 | **Feat Cloud**（`FeatCloud.cloudServer` + `Router`） | 进程、路由、Bean、异步响应 | [02](02-server.md) |
-| 治理层 | Ferry 自研（`policy` / `metric`） | 鉴权、配额、缓存、内容安全、审计 | [06](06-plugins-quota.md) |
-| 适配层 | **Feat AI**（`ChatOptions` + `Provider`） | 协议差异、请求构造、响应解析 | [03](03-provider.md) |
-| 控制面 | Feat Cloud 注解路由 | 配置、密钥、报表 API | [08](08-runtime.md) |
-| 旁路 | feat-core `HttpClient` | 上游连接、SSE 透传 | [04](04-streaming.md) |
+| 接入层 | **Feat Cloud**（`FeatCloud.cloudServer` + `/*` 返回 `RouterHandler`） | 进程、路由、Bean、异步响应 | [02](02-server.md) |
+| 治理层 | Ferry `core`（已实现：模型路由） | 选路；鉴权 / 配额 / 缓存 / 内容安全 / 审计为 M2+ | [05](05-routing.md) |
+| 转发层 | Ferry `server.proxy` | 请求解析、候选降级、按 OpenAI 结构写回 | [03](03-provider.md)、[04](04-streaming.md) |
+| 上游层 | **Feat AI**（`ChatModel` + `ChatOptions`） | 协议差异、请求构造、SSE 切帧 | [03](03-provider.md) |
 
 ## 1.5 数据流
 
@@ -79,17 +68,17 @@ Router（Feat Cloud 装配）
   │  /* 命中 → 返回 RouterHandler → AsyncBodyReadUpgrade（body 异步攒入缓冲）
   ▼
 ChatRoute（RouterHandler，数据面入口）        ← 事件线程，不阻塞
-  │  鉴权 → 限流 → 缓存 → 内容安全（Filter 链，CompletionStage）
+  │  目前不放治理逻辑；鉴权/配额/缓存按 Filter 链在 M2+ 接进来
   ▼
 ChatProxy
-  │  选模型 → 构造 ChatOptions → 选 Provider
+  │  解析 body → ModelRouter 选路 → 每个候选建一个 ChatModel
   ▼
-Feat AI Provider（OpenAI / Anthropic / ...）
-  │  submit() → CompletableFuture<HttpResponse>，或 onResponseBody(Stream) 回调
+FeatAI.chatModel(...) → ChatModel#chat / #chatStream
+  │  URL、鉴权、超时、SSE 切帧都由 feat-ai 负责
   ▼
-逐帧写下游 + flush（写缓冲，不阻塞）
-  ├─ 正常结束：解析 usage → 计量 → future.complete(null)
-  └─ 连接断开：RouterHandler#onClose → HttpRest.close() → 取消上游
+逐条写下游 + flush（不阻塞）
+  ├─ 正常结束：finish 帧 → [DONE] → future.complete(null)
+  └─ 连接断开：RouterHandler#onClose → 停止写回（上游取消待 Feat，见 09 §9.4）
 ```
 
 全链路只有 `CompletableFuture` 与回调，**不出现 `.get()` / `.join()`**，见 [ADR-0005](adr/0005-async-end-to-end.md)。
@@ -98,32 +87,28 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 
 | 能力 | 用什么 |
 |---|---|
-| HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
-| 并发模型 | Feat 原生异步：服务端 `CompletableFuture` / `AsyncResponse` / `SSEUpgrade`，客户端 `submit()` / `onSSE`，两端用 `thenAccept` / `whenComplete` 串联（[ADR-0005](adr/0005-async-end-to-end.md)） |
-| 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例（保留 `onClose`，断连即停止写回；Feat 2.4.3 起原生支持） |
-| 上游调用 | feat-ai `FeatAI.chatModel(...)` → `ChatModel#chat` / `chatStream`；URL、鉴权、协议形态、SSE 切帧都由它负责，Ferry 只按 OpenAI 结构写回 |
-| 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`），通过 `ChatOptions` 选择 |
-| 消息结构 | feat-ai `Message` 实体（M1 只搬文本内容，`tool_calls` / 多模态待 Feat 补齐） |
-| 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
-| MCP | feat-ai `McpServer` / `McpClient` |
+| HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`registerBean`） |
+| 并发模型 | Feat 原生异步：`CompletableFuture` + 回调，两端用 `whenComplete` 串联（[ADR-0005](adr/0005-async-end-to-end.md)） |
+| 数据面入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例，保留 `onClose`（[ADR-0002](adr/0002-data-plane-router.md)） |
+| 上游调用 | `FeatAI.chatModel(...)` → `ChatModel#chat` / `chatStream`（[ADR-0006](adr/0006-chatmodel-data-plane.md)） |
+| 消息结构 | feat-ai `Message` 实体（只搬文本，`tool_calls` / 多模态待 Feat 补齐） |
 | 序列化 | fastjson2（与 Feat 一致） |
+| 配置 | snakeyaml + 不可变快照（[ADR-0001](adr/0001-config-snapshot.md)） |
 
 ## 1.7 工程结构：一个模块，按包分层
-
-只有一个 Maven 模块。分层不靠 Maven 模块，靠包路径 + 架构测试。
 
 ```
 ferry/
 ├── pom.xml
 ├── src/main/java/tech/smartboot/ferry/
-│   ├── Ferry.java                # 启动入口
-│   ├── core/                     # 快照、Exchange、Filter 链、SPI、错误码
-│   ├── provider/                 # 上游 I/O 共享线程组（ChatModel 的连接参数）
-│   ├── server/                   # Feat Cloud 装配、controller、route
-│   ├── plugin/                   # 内置插件：auth / quota / cache / guard / mcp
-│   └── bench/                    # 压测
-├── src/main/resources/feat.yaml  # Feat Cloud 编译期读取
-├── src/test/java/                # 含 ArchUnit 包依赖测试
+│   ├── Ferry.java                # 启动入口：加载配置、装配、listen
+│   ├── core/
+│   │   ├── config/               # ConfigLoader / 快照 / 配置实体
+│   │   └── route/                # ModelRouter / Candidate / LatencyStats
+│   ├── provider/                 # 上游共享 I/O 线程组
+│   └── server/                   # 控制器、RouterHandler、转发与响应
+├── src/main/resources/feat.yaml  # Feat Cloud 自身配置
+├── src/test/java/                # 单测 + mock 上游端到端
 ├── conf/ferry.yaml               # 业务配置示例
 └── docs/
 ```
@@ -132,56 +117,28 @@ ferry/
 
 | 包 | 可以依赖 | 禁止依赖 |
 |---|---|---|
-| `core` | JDK、fastjson2 | feat-cloud、feat-ai、`server`、`plugin` |
-| `provider` | `core`、feat-ai | feat-cloud、`server` |
-| `server` | `core`、`provider`、feat-cloud | `plugin` 的内部实现（只通过 SPI 调用） |
-| `plugin` | `core`、插件 SPI | `server`、feat-cloud |
+| `core` | JDK、fastjson2 | feat-cloud、feat-ai、`server` |
+| `provider` | `core`、feat 的 HTTP 客户端 | feat-cloud、`server` |
+| `server` | `core`、`provider`、feat-cloud、feat-ai | — |
 
-### 为什么合并成一个模块
-
-- **交付形态一致**：产品承诺"一个 jar 就能跑"，那就只该有一个 jar；
-- **版本只有一个**：不用维护 4 个模块的版本对齐；
-- **早期边界在变**：M1 阶段 `proxy` / `policy` / `metric` 的归属几乎每周都动，Maven 模块会逼你频繁挪目录、改 POM；
-- **构建更快**：单模块编译、打包、IDE 索引都更简单。
-
-### 代价与补偿
-
-| 代价 | 补偿 |
-|---|---|
-| 失去编译期的模块隔离 | 用 ArchUnit 守住包依赖，CI 里跑 |
-| 插件不能独立发版 | 内置插件本来就跟随主版本；第三方插件仍走 `plugins/` 目录 jar 热加载，不受影响 |
-| 单测无法只依赖某一个模块 | 测试里按包引入，`core` 依然不碰框架，照样能裸测 |
-
-ArchUnit 规则示例（M1 落地）：
-
-```java
-noClasses().that().resideInAPackage("..core..")
-    .should().dependOnClassesThat().resideInAnyPackage("..server..", "..plugin..");
-
-noClasses().that().resideInAPackage("..server..")
-    .should().dependOnClassesThat().resideInAPackage("..plugin..");
-```
-
-> 模块合并只改变"约束放在哪"，不改变"约束本身"。原来靠 Maven 编译失败来保证的事，现在靠测试失败来保证。
+`core` 不碰框架，所以选路可以完全脱网单测；`server` 只保留一个 `ChatProxy` 承担转发，
+链路上的可变状态都在它的 `Ctx` 里。
 
 ## 1.8 请求链路
 
 ### 非流式
 
 ```
-Client → Router → ChatRoute → 鉴权 → 配额预扣 → 缓存 → 内容安全
-       → ChatProxy → ChatModel#chat → ChatResponse
-       → 按 OpenAI 结构编码 → Client
-       → 结算配额 → 审计
+Client → Router → ChatRoute → ChatProxy → ChatModel#chat → ChatResponse
+       → 补齐 id/object/created/model/finish_reason → Client
 ```
 
 ### 流式
 
 ```
-Client → Router → ChatRoute → ... → ChatModel#chatStream
-       → ChatStreamListener.onStreamResponse
-       → 包成 OpenAI chunk → 逐条写下游 + flush
-       → onCompletion → finish 帧 → [DONE] → 结算 → complete(null)
+Client → Router → ChatRoute → ChatProxy → ChatModel#chatStream
+       → onStreamResponse / onReasoning → 包成 OpenAI chunk → 逐条写 + flush
+       → onCompletion → finish 帧 → [DONE] → future.complete(null)
 ```
 
 流式的四条铁律见 [04 流式代理](04-streaming.md)。
@@ -193,7 +150,8 @@ Client → Router → ChatRoute → ... → ChatModel#chatStream
 | 服务端框架 | Feat Cloud，不裸写 feat-core | 本文 §1.4 |
 | 数据面入口 | `/*` 返回 `RouterHandler`，不在控制器里直接处理 | [ADR-0002](adr/0002-data-plane-router.md) |
 | 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
-| 流式解析 | 统一走 `ChatModel#chatStream`，chunk 元数据由网关补齐 | [ADR-0006](adr/0006-chatmodel-data-plane.md) |
+| 上游调用 | 统一走 `ChatModel`，chunk 元数据由网关补齐 | [ADR-0006](adr/0006-chatmodel-data-plane.md) |
+| 流式解析 | 自建 `StreamPublisher`（已被 0006 取代） | [ADR-0003](adr/0003-streaming-fidelity.md) |
 | 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
 | 并发模型 | 全链路异步，禁止阻塞 I/O 线程 | [ADR-0005](adr/0005-async-end-to-end.md) |
 
