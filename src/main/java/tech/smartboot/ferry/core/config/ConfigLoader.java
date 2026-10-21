@@ -100,6 +100,12 @@ public final class ConfigLoader {
                 errors.add(at + ".models 不能为空（不知道这个 provider 提供哪些模型就无法路由）");
                 continue;
             }
+            String spec = str(node.get("spec"), "openai");
+            if (!"openai".equals(spec)) {
+                errors.add(at + ".spec 目前只支持 openai（请求体按 OpenAI 结构透传，"
+                        + "接 " + spec + " 需要先做消息体映射，见 docs/03 §3.5）");
+                continue;
+            }
             Map<String, Object> price = asMap(node.get("price"));
             int weight = intVal(node.get("weight"), 100);
             if (weight < 0) {
@@ -107,7 +113,7 @@ public final class ConfigLoader {
             }
             providers.put(name, new ProviderConfig(
                     name,
-                    str(node.get("spec"), "openai"),
+                    spec,
                     baseUrl,
                     resolve(str(node.get("api-key"), ""), errors, at + ".api-key"),
                     models,

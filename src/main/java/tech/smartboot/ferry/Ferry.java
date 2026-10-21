@@ -19,7 +19,6 @@ import tech.smartboot.ferry.core.config.ProviderConfig;
 import tech.smartboot.ferry.core.config.RouteConfig;
 import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.provider.UpstreamPool;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
 
 import java.nio.file.Files;
@@ -43,13 +42,11 @@ public final class Ferry {
 
     private final FerryConfig config;
     private final ConfigStore store;
-    private final UpstreamPool pool;
     private final HttpServer server;
 
-    private Ferry(FerryConfig config, ConfigStore store, UpstreamPool pool, HttpServer server) {
+    private Ferry(FerryConfig config, ConfigStore store, HttpServer server) {
         this.config = config;
         this.store = store;
-        this.pool = pool;
         this.server = server;
     }
 
@@ -77,10 +74,9 @@ public final class Ferry {
      */
     public static Ferry start(FerryConfig config, Path configPath) throws Exception {
         ConfigStore store = new ConfigStore(config);
-        UpstreamPool pool = new UpstreamPool();
         LatencyStats latency = new LatencyStats();
         ModelRouter router = new ModelRouter(store, latency);
-        final ChatProxy proxy = new ChatProxy(store, pool, router, latency);
+        final ChatProxy proxy = new ChatProxy(store, router, latency);
 
         HttpServer server = FeatCloud.cloudServer(new Consumer<CloudOptions>() {
             @Override
@@ -105,12 +101,11 @@ public final class Ferry {
                         LOGGER.error("应用上下文销毁失败: {}", t.getMessage(), t);
                     }
                 }
-                pool.closeAll();
             }
         });
 
         server.listen(config.port());
-        return new Ferry(config, store, pool, server);
+        return new Ferry(config, store, server);
     }
 
     public void stop() {

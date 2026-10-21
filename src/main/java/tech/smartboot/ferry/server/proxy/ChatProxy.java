@@ -9,7 +9,8 @@ package tech.smartboot.ferry.server.proxy;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
-import tech.smartboot.feat.core.client.HttpPost;
+import tech.smartboot.feat.ai.chat.entity.Message;
+import tech.smartboot.feat.ai.chat.provider.Provider;
 import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.client.stream.Stream;
 import tech.smartboot.feat.core.common.io.BodyInputStream;
@@ -19,18 +20,18 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.core.config.ConfigStore;
-import tech.smartboot.ferry.core.config.ProviderConfig;
 import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RouteDecision;
-import tech.smartboot.ferry.provider.UpstreamPool;
+import tech.smartboot.ferry.provider.ProviderFactory;
 import tech.smartboot.ferry.server.Responder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -38,10 +39,24 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 数据面的转发核心：解析 -> 选路 -> 上游请求 -> 逐帧透传 -> 失败降级。
+ * 数据面的转发核心：解析 -> 选路 -> feat-ai 建请求 -> 逐帧透传 -> 失败降级。
  * <p>
  * M1 只做这一条主链路。鉴权、配额、缓存、内容安全、审计全部留空
  * （它们在 docs/06 里，接进来只需要在 {@link #handle} 前面加一段 Filter 链，不影响这里）。
+ * <p>
+ * 上游调用**走 feat-ai**：{@code ProviderFactory} 把 provider 配置翻成
+ * {@link tech.smartboot.feat.ai.chat.ChatOptions}，{@code Provider#createRequest} 负责 URL、鉴权与协议形态。
+ * Ferry 不自己拼上游 HTTP。
+ * <p>
+ * 两条与 feat-ai 的分工，写在这里免得后来人改错：
+ * <ul>
+ *   <li><b>请求体整包透传</b>：消息体与厂商扩展参数（tools / temperature / response_format ...）通过
+ *       {@code ChatOptions.extraBody} 原样写回。feat-ai 的 {@code Message} 实体只覆盖文本与图片，
+ *       拿它反序列化会丢掉 {@code tool_calls}、{@code tool_call_id}、多模态 content parts——
+ *       网关"静默丢字段"比"透传错"难查得多（docs/03 §3.5）。</li>
+ *   <li><b>响应按字节透传</b>：不走 {@code Provider#parseStreamResponse}，因为它只暴露文本增量，
+ *       {@code finish_reason} / {@code usage} / {@code tool_calls} 增量在解析时被丢掉（docs/03 §3.4）。</li>
+ * </ul>
  * <p>
  * 四条不能妥协的约束：
  * <ol>
@@ -54,9 +69,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ChatProxy {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatProxy.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static final String PATH_CHAT = "/v1/chat/completions";
+    private static final String PATH_COMPLETIONS = "/v1/completions";
+    private static final String PATH_EMBEDDINGS = "/v1/embeddings";
+
+    /**
+     * 上游错误体最多缓存这么多：够判断原因，又不至于把网关内存吃掉。
+     */
+    private static final int MAX_ERROR_BODY = 64 * 1024;
 
     private final ConfigStore store;
-    private final UpstreamPool pool;
     private final ModelRouter router;
     private final LatencyStats latency;
 
@@ -66,15 +88,24 @@ public final class ChatProxy {
      */
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
-    public ChatProxy(ConfigStore store, UpstreamPool pool, ModelRouter router, LatencyStats latency) {
+    public ChatProxy(ConfigStore store, ModelRouter router, LatencyStats latency) {
         this.store = store;
-        this.pool = pool;
         this.router = router;
         this.latency = latency;
     }
 
     public void handle(HttpRequest request, CompletableFuture<Void> future) {
         String path = request.getRequestURI();
+        if (!PATH_CHAT.equals(path)) {
+            boolean known = PATH_COMPLETIONS.equals(path) || PATH_EMBEDDINGS.equals(path);
+            // /* 兜住了所有路径，这里必须显式收口：
+            // 已规划但 M1 不做的端点回 501，打错的 URL 回 404，都不该被当成 JSON 解析失败回 400。
+            Responder.error(request, known ? 501 : 404,
+                    known ? "端点尚未实现: " + path : "unknown endpoint: " + path,
+                    "invalid_request_error", known ? "not_implemented" : "unknown_endpoint");
+            future.complete(null);
+            return;
+        }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
             Responder.error(request, 405, "method not allowed: " + request.getMethod(),
                     "invalid_request_error", "method_not_allowed");
@@ -117,17 +148,21 @@ public final class ChatProxy {
         }
 
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
+        // 透传给上游的整包参数：只摘掉 model 与 stream，这两个由 feat-ai 按候选负责改写
+        JSONObject forwardBody = (JSONObject) payload.clone();
+        forwardBody.remove("model");
+        forwardBody.remove("stream");
         if (stream) {
-            // 不带这个参数，OpenAI 流式响应不会回 usage，后面的计量就只能靠估算
-            JSONObject options = payload.getJSONObject("stream_options");
+            // 不带这个参数，OpenAI 流式响应不会回 usage，后面的计量只能靠估算
+            JSONObject options = forwardBody.getJSONObject("stream_options");
             if (options == null) {
                 options = new JSONObject();
-                payload.put("stream_options", options);
+                forwardBody.put("stream_options", options);
             }
             options.put("include_usage", true);
         }
 
-        Ctx ctx = new Ctx(request, path, model, stream, payload, decision, future);
+        Ctx ctx = new Ctx(request, model, stream, forwardBody, decision, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -160,52 +195,32 @@ public final class ChatProxy {
         }
 
         final Candidate candidate = ctx.decision.candidates().get(ctx.index);
-        final ProviderConfig provider = candidate.provider();
         ctx.candidate = candidate;
+        ctx.provider = candidate.provider().name();
 
-        UpstreamPool.Lease lease;
+        HttpRest rest;
         try {
-            lease = pool.acquire(provider);
+            // 上游调用走 feat-ai：URL、鉴权、协议形态都由 Provider 负责
+            Provider provider = ProviderFactory.create(candidate.provider(), candidate.upstreamModel(),
+                    body -> body.putAll(ctx.forwardBody));
+            rest = provider.createRequest(Collections.<Message>emptyList(), ctx.stream, null);
         } catch (Throwable t) {
-            ctx.lastError = "获取上游连接失败: " + t.getMessage();
-            ctx.index++;
-            attempt(ctx);
-            return;
-        }
-        ctx.lease = lease;
-        ctx.provider = provider.name();
-
-        HttpPost post;
-        try {
-            post = lease.client().post(provider.resolvePath(ctx.path));
-        } catch (Throwable t) {
-            ctx.lastError = "创建上游请求失败: " + t.getMessage();
-            releaseLease(ctx);
+            ctx.lastError = "创建上游请求失败(" + ctx.provider + "): " + t.getMessage();
             ctx.index++;
             attempt(ctx);
             return;
         }
 
-        JSONObject upstreamBody = (JSONObject) ctx.payload.clone();
-        upstreamBody.put("model", candidate.upstreamModel());
-
-        post.header(header -> {
-            if (!provider.apiKey().isEmpty()) {
-                header.set("Authorization", provider.authValue());
-            }
-            header.set("Accept", ctx.stream ? "text/event-stream" : "application/json");
-        });
-        post.postJson(upstreamBody);
-        post.onResponseHeader(upstream -> onUpstreamHeader(ctx, upstream));
-        post.onResponseBody(new Stream() {
+        rest.onResponseHeader(upstream -> onUpstreamHeader(ctx, upstream));
+        rest.onResponseBody(new Stream() {
             @Override
             public void stream(tech.smartboot.feat.core.client.HttpResponse response, byte[] bytes, boolean end) {
                 onUpstreamBody(ctx, bytes, end);
             }
         });
-        post.onFailure(throwable -> onUpstreamFailure(ctx, throwable));
-        ctx.current = post;
-        post.submit();
+        rest.onFailure(throwable -> onUpstreamFailure(ctx, throwable));
+        ctx.current = rest;
+        rest.submit();
     }
 
     private void onUpstreamHeader(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
@@ -260,7 +275,7 @@ public final class ChatProxy {
         }
         if (!ctx.committed) {
             // 上游返回的是错误响应，先把 body 攒下来，降级失败时原样透给客户端
-            if (ctx.errBuf != null && ctx.errBuf.size() < 64 * 1024) {
+            if (ctx.errBuf != null && ctx.errBuf.size() < MAX_ERROR_BODY) {
                 ctx.errBuf.write(bytes, 0, bytes.length);
             }
             return;
@@ -284,7 +299,6 @@ public final class ChatProxy {
             ctx.index++;
             ctx.errBuf = null;
             ctx.lastError = "upstream " + ctx.provider + " returned " + status;
-            releaseLease(ctx);
             attempt(ctx);
             return;
         }
@@ -304,7 +318,6 @@ public final class ChatProxy {
         LOGGER.debug("上游失败 provider={} model={}: {}", ctx.provider, ctx.model, ctx.lastError);
 
         if (!ctx.committed) {
-            releaseLease(ctx);
             if (ctx.index + 1 < ctx.decision.candidates().size()) {
                 ctx.index++;
                 attempt(ctx);
@@ -335,7 +348,6 @@ public final class ChatProxy {
             // 正常结束时 close 失败不影响语义
         }
         finishFuture(ctx);
-        releaseLease(ctx);
         // 只有流式请求才有真正的"首字"概念，非流式的耗时属于端到端延迟，混在一起会把 EWMA 带偏
         if (ctx.stream && ctx.firstByteNanos > 0) {
             latency.observe(ctx.candidate.key(), ctx.firstByteNanos - ctx.startNanos);
@@ -343,7 +355,7 @@ public final class ChatProxy {
     }
 
     /**
-     * 客户端断开：停止下游写入、取消上游、按 499 记账（记账后续接）。
+     * 客户端断开：停止下游写入、取消上游。
      * <p>
      * 这里**故意不 finishFuture**：连接已经死了，feat 在 future 完成回调里还会走
      * keepConnection -> finishResponse -> 关闭已关闭的 writeBuffer，刷一屏 SEVERE。
@@ -362,7 +374,6 @@ public final class ChatProxy {
                 LOGGER.debug("取消上游请求失败: {}", t.getMessage());
             }
         }
-        releaseLease(ctx);
     }
 
     private void finish(Ctx ctx, int status) {
@@ -370,7 +381,6 @@ public final class ChatProxy {
             return;
         }
         detach(ctx);
-        releaseLease(ctx);
         finishFuture(ctx);
         LOGGER.debug("完成请求 model={} provider={} status={}", ctx.model, ctx.provider, status);
     }
@@ -379,14 +389,9 @@ public final class ChatProxy {
         ctx.future.complete(null);
     }
 
-    private void releaseLease(Ctx ctx) {
-        UpstreamPool.Lease lease = ctx.lease;
-        ctx.lease = null;
-        if (lease != null) {
-            lease.release();
-        }
-    }
-
+    /**
+     * 从在途表摘除。不摘的话，连接号复用时会拿旧 Ctx 去取消新请求。
+     */
     private void detach(Ctx ctx) {
         if (ctx.request instanceof HttpEndpoint) {
             inflight.remove((HttpEndpoint) ctx.request);
@@ -472,10 +477,12 @@ public final class ChatProxy {
      */
     private static final class Ctx {
         private final HttpRequest request;
-        private final String path;
         private final String model;
         private final boolean stream;
-        private final JSONObject payload;
+        /**
+         * 透传给上游的整包参数（不含 model / stream）
+         */
+        private final JSONObject forwardBody;
         private final RouteDecision decision;
         private final CompletableFuture<Void> future;
         private final AtomicBoolean finished = new AtomicBoolean();
@@ -489,16 +496,14 @@ public final class ChatProxy {
         private volatile long firstByteNanos;
         private volatile String lastError;
         private volatile HttpRest current;
-        private volatile UpstreamPool.Lease lease;
         private ByteArrayOutputStream errBuf;
 
-        private Ctx(HttpRequest request, String path, String model, boolean stream,
-                    JSONObject payload, RouteDecision decision, CompletableFuture<Void> future) {
+        private Ctx(HttpRequest request, String model, boolean stream, JSONObject forwardBody,
+                    RouteDecision decision, CompletableFuture<Void> future) {
             this.request = request;
-            this.path = path;
             this.model = model;
             this.stream = stream;
-            this.payload = payload;
+            this.forwardBody = forwardBody;
             this.decision = decision;
             this.future = future;
         }

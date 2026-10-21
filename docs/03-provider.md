@@ -100,6 +100,37 @@ public class GeminiProvider extends Provider {
 
 Ferry 用它做**非流式**调用和**内部调用**（比如内容审核、意图识别），但不用它做流式转发——原因见 §3.4。
 
+## 3.8 M1 的落地方式（已实现）
+
+M1 的转发链路是 **feat-ai 建请求 + 字节透传响应**，两头各取所需：
+
+```java
+ChatOptions options = new ChatOptions()
+        .baseUrl(provider.baseUrl())        // 写到 /chat/completions 之前那一层
+        .apiKey(provider.apiKey())
+        .model(candidate.upstreamModel())   // 路由改写后的真实模型名
+        .httpOptions(UpstreamIo.tuning(provider))   // 共享 I/O 线程组 + 超时 + 连接上限
+        .extraBody(body -> body.putAll(forwardBody)); // 客户端整包参数透传
+
+Provider provider = new OpenAiProvider(options);
+HttpRest rest = provider.createRequest(Collections.emptyList(), stream, null);
+rest.onResponseHeader(...);     // 2xx 才向客户端提交响应头
+rest.onResponseBody(...);       // 逐帧 write + flush
+rest.submit();
+```
+
+**为什么请求体走 `extraBody` 整包透传**：`Message` 实体只覆盖文本与图片，用它做反序列化会丢掉
+`tool_calls`、`tool_call_id`、多模态 content parts。按 §3.5 的原则（宁可透传错，不可静默丢），
+M1 让 feat-ai 负责 URL / 鉴权 / `model` / `stream`，其余参数原样写回。
+
+**三条 M1 边界**，都不是遗漏而是取舍：
+
+| 边界 | 原因 | 何时补 |
+|---|---|---|
+| 只支持 `spec: openai` | 请求体是 OpenAI 结构，直接丢给 Anthropic 的 `/v1/messages` 一定 400 | M2 做消息体映射后再放开 |
+| 只开 `/v1/chat/completions` | `Provider#createRequest` 只拼 chat 端点，`completions` / `embeddings` 走它会打错地址 | 按需加独立 builder |
+| 连接不复用 | `createRequest` 内部 `Feat.postJson` 每次新建 HttpClient，网关插不进复用点 | 已用共享 `AsynchronousChannelGroup` 挡住线程爆炸；连接复用待 feat-ai 暴露注入点（[09 §9.4](09-roadmap.md)） |
+
 ---
 
 **相关文档**：[04 流式代理](04-streaming.md) ｜ [07 缓存与内容安全](07-cache-guard.md) ｜ [ADR-0003](adr/0003-streaming-fidelity.md)

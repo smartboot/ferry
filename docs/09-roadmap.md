@@ -43,6 +43,7 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 | R6 | 语义缓存命中率不确定 | 中 | 影子流量评估，< 15% 不默认开启 |
 | R7 | Java 8 无虚拟线程 | 低 | AIO 事件驱动 + 独立线程池隔离阻塞点 |
 | R8 | 与 Higress 定位重叠导致认知模糊 | 中 | 明确"不做 Ingress"，只在 README 与官网强调模型调用治理 |
+| R9 | feat-ai 的 `Provider#createRequest` 每次新建 HttpClient，连接无法跨请求复用 | 中 | 已用共享 `AsynchronousChannelGroup` 挡住线程爆炸；连接复用待 feat-ai 暴露注入点（§9.4 第 4 条） |
 
 ## 9.4 对 Feat 上游的待办
 
@@ -55,7 +56,11 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 注册成路由处理器，Ferry 的数据面入口因此收敛成一条 `@RequestMapping("/*")`，不再需要逐条 `router.route`。
 继承的约束是"工厂方法无参 + 返回单例"（[02 §2.2](02-server.md)、[ADR-0002](adr/0002-data-plane-router.md)）。
 
-前两条是 M1 的阻塞项，第三条已闭环。
+4. **`ChatOptions` 支持注入现成的 `HttpClient`（或复用连接池）** —— 现在 `Provider#createRequest` 内部
+`Feat.postJson` 每次都新建客户端，网关只能换掉线程组、换不掉连接复用。要高并发下的 TLS 握手成本可控，
+需要 feat-ai 开放客户端注入点（对应 R9）。
+
+前两条是 M1 的阻塞项，第三条已闭环，第四条是 M2 的性能前置。
 
 ## 9.5 与同类产品的差异
 

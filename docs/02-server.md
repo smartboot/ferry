@@ -47,7 +47,7 @@ public class GatewayController {
     /** 数据面入口：返回 RouterHandler，连接后续交给它 */
     @RequestMapping("/*")
     public RouterHandler dataPlane() {
-        return new ChatRoute(configStore, chatProxy);
+        return new ChatRoute(chatProxy);   // 无参工厂 + 单例，实例里只放不可变依赖
     }
 }
 ```
@@ -145,12 +145,14 @@ Feat 的异步能力在两端都有，Ferry 不需要另造一套，只要**把�
 
 ### 客户端（转上游）
 
+上游请求由 feat-ai 构建，Ferry 只挂回调、不拼 URL 和 body（见 [03 §3.8](03-provider.md)）。
+
 | 场景 | Feat API | 说明 |
 |---|---|---|
-| 非流式 | `HttpRest#submit()` → `CompletableFuture<HttpResponse>` | 拿完整响应 |
-| 流式（字节） | `HttpRest#onResponseBody(Stream)` | `stream(resp, bytes, end)` 逐帧回调 |
-| 流式（事件） | `HttpRest#onSSE(pred, consumer)` → `SseClient#onData` | 按 SSE 事件回调，不用自己解帧 |
-| 失败 | `onFailure`，或 `onResponseHeader` 里判非 2xx | 走统一的 OpenAI 错误体 |
+| 建请求 | `Provider#createRequest(messages, stream, tools)` → `HttpRest` | base-url / api-key / model / 协议形态都由它负责 |
+| 非流式 | `HttpRest#onResponseBody(Stream)` + `submit()` | 透传字节，不做实体反序列化（保真） |
+| 流式 | 同上，逐帧 `write` + `flush` | 不用 `parseStreamResponse`，否则丢 `usage` / `finish_reason` |
+| 失败 | `onFailure`，或 `onResponseHeader` 里判非 2xx | 未提交响应头时可换下一个上游，走统一错误体 |
 
 ### 把两端接起来
 

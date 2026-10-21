@@ -17,12 +17,12 @@ import java.util.List;
 public final class ProviderConfig {
     private final String name;
     private final String spec;
-    private final String baseUrl;
     /**
-     * base-url 里的路径部分，例如 {@code https://dashscope.aliyuncs.com/compatible-mode/v1}
-     * 的 {@code /compatible-mode/v1}。上游请求必须带上它，否则国内厂商的兼容端点直接 404。
+     * 上游根地址，必须写到 {@code /chat/completions} 之前那一层，例如
+     * {@code https://api.deepseek.com/v1} 或 {@code https://dashscope.aliyuncs.com/compatible-mode/v1}。
+     * feat-ai 的 Provider 会在它后面直接拼端点路径。
      */
-    private final String basePath;
+    private final String baseUrl;
     private final String apiKey;
     private final List<String> models;
     private final int weight;
@@ -36,7 +36,6 @@ public final class ProviderConfig {
         this.name = name;
         this.spec = spec;
         this.baseUrl = trimTrailingSlash(baseUrl);
-        this.basePath = parsePath(this.baseUrl);
         this.apiKey = apiKey == null ? "" : apiKey;
         this.models = Collections.unmodifiableList(models);
         this.weight = weight;
@@ -44,34 +43,6 @@ public final class ProviderConfig {
         this.priceOutput = priceOutput;
         this.timeoutMs = timeoutMs;
         this.maxConcurrency = maxConcurrency;
-    }
-
-    private static String parsePath(String url) {
-        int schema = url.indexOf("://");
-        if (schema < 0) {
-            return "";
-        }
-        int slash = url.indexOf('/', schema + 3);
-        return slash < 0 ? "" : url.substring(slash);
-    }
-
-    /**
-     * 把客户端的 {@code /v1/...} 路径翻译成这个 provider 的真实路径。
-     * <p>
-     * feat 的 {@code HttpClient#post(uri)} 只用 base-url 的 host 和 port，路径会被丢掉，
-     * 所以这里显式拼接：
-     * <ul>
-     *   <li>base-url 只有 host：原样透传，{@code /v1/chat/completions} 不动（vLLM 这类按 /v1 提供）；</li>
-     *   <li>base-url 带路径：用它的路径替换掉 {@code /v1} 前缀
-     *       （{@code /compatible-mode/v1} + {@code /chat/completions}）。</li>
-     * </ul>
-     */
-    public String resolvePath(String requestPath) {
-        if (basePath.isEmpty()) {
-            return requestPath;
-        }
-        String suffix = requestPath.startsWith("/v1/") ? requestPath.substring(3) : requestPath;
-        return basePath + suffix;
     }
 
     private static String trimTrailingSlash(String url) {

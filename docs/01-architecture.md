@@ -101,7 +101,7 @@ Feat AI Provider（OpenAI / Anthropic / ...）
 | HTTP 服务 / 路由 / Bean | Feat Cloud（`@Controller`、`@RequestMapping`、`@Bean`） |
 | 并发模型 | Feat 原生异步：服务端 `CompletableFuture` / `AsyncResponse` / `SSEUpgrade`，客户端 `submit()` / `onSSE`，两端用 `thenAccept` / `whenComplete` 串联（[ADR-0005](adr/0005-async-end-to-end.md)） |
 | 数据面长连接入口 | `@RequestMapping("/*")` 返回 `RouterHandler` 单例（保留 `onClose`，断连即取消上游；Feat 2.4.3 起原生支持） |
-| 上游调用 | feat-core `HttpRest#submit()` → `CompletableFuture<HttpResponse>`；流式走 `onSSE` / `onResponseBody(Stream)` |
+| 上游调用 | feat-ai `Provider#createRequest()` 建请求（内部 `Feat.postJson`），返回的 `HttpRest` 由 Ferry 挂回调后 `submit()`；响应字节透传 |
 | 模型协议抽象 | feat-ai `ChatOptions` + `Provider`（`OpenAiProvider` / `AnthropicProvider`） |
 | 模型调用（非流式） | feat-ai `ChatModel#chat` |
 | 向量 / 嵌入 | feat-ai `EmbeddingModel` / `VectorStore` |
