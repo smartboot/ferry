@@ -151,6 +151,7 @@ Client → Router → ChatRoute → ChatProxy → ChatModel#chatStream
 | 数据面入口 | `/*` 返回 `RouterHandler`，不在控制器里直接处理 | [ADR-0002](adr/0002-data-plane-router.md) |
 | 配置模型 | 不可变快照，整份替换 | [ADR-0001](adr/0001-config-snapshot.md) |
 | 上游调用 | 统一走 `ChatModel`，chunk 元数据由网关补齐 | [ADR-0006](adr/0006-chatmodel-data-plane.md) |
+| 配置结构 | 模型 API 关联多 provider 变体（对标阿里云 AI 网关） | [ADR-0007](adr/0007-model-api-config.md) |
 | 流式解析 | 自建 `StreamPublisher`（已被 0006 取代） | [ADR-0003](adr/0003-streaming-fidelity.md) |
 | 限流 | 先单机，Redis 后置 | [ADR-0004](adr/0004-quota-single-node.md) |
 | 并发模型 | 全链路异步，禁止阻塞 I/O 线程 | [ADR-0005](adr/0005-async-end-to-end.md) |

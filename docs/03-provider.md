@@ -11,16 +11,22 @@
 ## 3.1 配置映射
 
 ```yaml
-providers:
+providers:                      # 只管"怎么连"：连接信息 + 超时
   - name: qwen
     spec: openai                 # 当前只支持 openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
-    models: [qwen-plus, qwen-max, qwen-turbo]
-    weight: 100
-    price: { input: 0.8, output: 2.0 }
     timeout: 60s
     max-concurrency: 500
+
+models:                          # 提供哪些模型由模型条目的变体声明
+  - name: qwen-plus
+    variants:
+      - provider: qwen           # 变体：provider + 上游模型名 + 权重
+        weight: 100
+      - provider: private
+        model: qwen2-72b-instruct
+        weight: 30
 ```
 
 `base-url` 写到 `/chat/completions` 之前那一层，feat-ai 会自己拼端点。

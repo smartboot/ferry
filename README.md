@@ -87,7 +87,7 @@ Ferry 不是从零写的：
 |---|---|---|
 | OpenAI 兼容入口 | `/v1/chat/completions`、`/v1/models`（其余端点返 501） | M1 |
 | 流式透传 | SSE 逐事件写回，不整包缓冲；断连即停止写回 | M1 |
-| 模型路由 | 别名、权重、成本优先、延迟优先、灰度、priority、fallback | M1 |
+| 模型路由 | 模型 API（一个模型名关联多个 provider 变体）、权重、延迟优先、灰度、priority、fallback | M1 |
 | 多上游适配 | OpenAI 协议优先，再扩 Anthropic / Gemini / Ollama | M2 |
 | 熔断与健康检查 | 被动摘除 + 半开恢复 | M2 |
 | 鉴权 | API Key、租户隔离、IP 白名单、Key 级作用域 | M2 |
@@ -102,7 +102,7 @@ Ferry 不是从零写的：
 ## 快速开始
 
 > **当前进度（M1）**：数据面主链路已可运行——`POST /v1/chat/completions` + 模型路由
-> （别名 / 权重 / 成本 / 延迟 / 灰度 / 降级），路由结果可从响应头 `X-Ferry-Route` 直接读到。
+> （模型 API / 变体池 / 权重 / 延迟 / 灰度 / 降级），路由结果可从响应头 `X-Ferry-Route` 直接读到。
 > 鉴权、配额、缓存、内容安全、审计、管理面尚未接入；上游只支持 `spec: openai`，转发端点只开 chat completions。
 > 边界与原因见 [03 §3.7](docs/03-provider.md)。
 
@@ -131,39 +131,35 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-`model: auto` 表示由 Ferry 按当前路由策略选模型；也可以写具体模型名。
+`model` 必须是 `models` 里声明的模型名（如 `auto`，按策略在变体池里选）；未声明的名字回 404。
 M1 还没有鉴权，`Authorization` 头传了也不会校验。
 
 ## 配置示例
 
-监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（框架配置）；业务配置只有 `providers` 与 `routes`：
+监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（框架配置）；业务配置只有 `providers` 与 `models`——
+结构对标阿里云 AI 网关：模型名（Model API）可以关联多个 provider 变体：
 
 ```yaml
-providers:
+providers:                  # 只管"怎么连"
   - name: qwen
-    spec: openai                # 当前只支持 openai 兼容端点
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
-    models: [qwen-plus, qwen-max, qwen-turbo]
-    weight: 100
-    price: { input: 0.8, output: 2.0 }   # 元 / 百万 token
     timeout: 60s
 
   - name: deepseek
-    spec: openai
     base-url: https://api.deepseek.com/v1
     api-key: sk-demo-deepseek
-    models: [deepseek-chat, deepseek-reasoner]
-    weight: 100
 
-routes:
-  - name: default
-    match:
-      path: /v1/chat/completions
-      model: auto               # 只接管 model=auto，具体模型名走直连
-    model: auto
-    strategy: cost-first        # cost-first | latency-first | weight | canary | priority
-    fallback: [qwen, deepseek]
+models:                     # 客户端调用的模型名，下挂变体池
+  - name: qwen-plus
+    strategy: weight        # weight | latency-first | canary | priority
+    fallback: [deepseek-chat]
+    variants:
+      - provider: qwen
+        weight: 100
+      - provider: deepseek
+        model: deepseek-chat   # 上游真实模型名，省略则与 name 相同
+        weight: 30
 ```
 
 完整字段与校验规则见 [08 运行时](docs/08-runtime.md)，生产可用示例见 [conf/ferry.yaml](conf/ferry.yaml)。

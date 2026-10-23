@@ -133,10 +133,10 @@ public final class ChatProxy {
             return;
         }
 
-        RouteDecision decision = router.decide(model, path, headers(request));
+        RouteDecision decision = router.decide(model, headers(request));
         if (decision.isEmpty()) {
             Responder.error(request, 404,
-                    "模型未配置或没有可用的上游: " + model + "（可用别名 auto / fast / cheap / strong）",
+                    "模型未配置: " + model + "（模型名必须是 models 里声明的条目）",
                     "invalid_request_error", "model_not_found");
             future.complete(null);
             return;

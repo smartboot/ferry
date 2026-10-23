@@ -78,7 +78,7 @@
 | # | 问题 | 影响 | 建议 | 状态 |
 |---|---|---|---|---|
 | Q6 | 租户模型：`tenant` 是 Key 的属性还是独立实体？一个 Key 能否跨租户？删租户时 Key 怎么处理？ | 鉴权、配额、缓存隔离、计费 | tenant 独立实体，Key 归属唯一 tenant，删租户级联禁用 Key | 待决 |
-| Q7 | 用量口径：一条 usage record 有哪些字段？缓存命中算不算 token？中断怎么计？**price 现在挂在 provider 上，但同一 provider 不同模型单价不同** | 账单准确性、成本报表 | price 下沉到 model 级；record 增加 `source=provider/estimated/cache`、`status`、`tenant`、`key_id`、`route` | 待决 |
+| Q7 | 用量口径：一条 usage record 有哪些字段？缓存命中算不算 token？中断怎么计？价格字段随 [ADR-0007](adr/0007-model-api-config.md) 暂未引入，M3 计量时随变体级 price 一起回来 | 账单准确性、成本报表 | price 配在变体上（provider × 模型）；record 增加 `source=provider/estimated/cache`、`status`、`tenant`、`key_id`、`route` | 待决 |
 | Q8 | 端点支持矩阵：除 `chat/completions`、`completions`、`embeddings`、`models` 外，`rerank` / `audio` / `images` / `responses` 支不支持？多模态 content parts 透传吗？ | 接口契约、body 缓冲策略 | 先明确"只支持文本 chat"，多模态列为后续 | 待决 |
 | Q9 | 流式错误怎么表达：已经开始写 SSE 后上游 500，是发 `data: {"error":...}` 再 `[DONE]`，还是直接断开？ | 客户端兼容性 | 已按"发 error 帧 + `[DONE]`"实现，待 SDK 兼容性验证后定稿 | 待决 |
 | Q11 | Filter 与 `RouterHandler` 的关系：Filter 链在哪一层执行？`Exchange` 怎么从 `Context` 构造？流式时 `postHandle` 何时触发？ | 治理链实现 | Filter 只在 `ChatProxy.handle` 之前执行；`Exchange` 包装请求 + 已解析 body；流式 `postHandle` 在 `[DONE]` 后 | 待决 |

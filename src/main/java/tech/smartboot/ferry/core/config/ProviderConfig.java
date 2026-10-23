@@ -6,13 +6,10 @@
 
 package tech.smartboot.ferry.core.config;
 
-import java.util.Collections;
-import java.util.List;
-
 /**
- * 一个上游模型服务商。不可变对象：只描述"怎么连、有什么模型、多少钱"，不持有任何连接。
- * <p>
- * 价格单位是「元 / 百万 token」，与 conf/ferry.yaml 的注释一致。
+ * 一个上游模型服务商（对标阿里云 AI 网关的"服务"）。不可变对象：
+ * 只描述"怎么连"，不持有任何连接。提供哪些模型、什么价格由模型条目的变体声明
+ * （{@link VariantConfig}），provider 自己不再声明模型清单。
  */
 public final class ProviderConfig {
     private final String name;
@@ -24,23 +21,15 @@ public final class ProviderConfig {
      */
     private final String baseUrl;
     private final String apiKey;
-    private final List<String> models;
-    private final int weight;
-    private final double priceInput;
-    private final double priceOutput;
     private final int timeoutMs;
     private final int maxConcurrency;
 
-    public ProviderConfig(String name, String spec, String baseUrl, String apiKey, List<String> models,
-                          int weight, double priceInput, double priceOutput, int timeoutMs, int maxConcurrency) {
+    public ProviderConfig(String name, String spec, String baseUrl, String apiKey,
+                          int timeoutMs, int maxConcurrency) {
         this.name = name;
         this.spec = spec;
         this.baseUrl = trimTrailingSlash(baseUrl);
         this.apiKey = apiKey == null ? "" : apiKey;
-        this.models = Collections.unmodifiableList(models);
-        this.weight = weight;
-        this.priceInput = priceInput;
-        this.priceOutput = priceOutput;
         this.timeoutMs = timeoutMs;
         this.maxConcurrency = maxConcurrency;
     }
@@ -70,34 +59,6 @@ public final class ProviderConfig {
 
     public String apiKey() {
         return apiKey;
-    }
-
-    public List<String> models() {
-        return models;
-    }
-
-    public boolean supports(String model) {
-        return models.contains(model);
-    }
-
-    public int weight() {
-        return weight;
-    }
-
-    public double priceInput() {
-        return priceInput;
-    }
-
-    public double priceOutput() {
-        return priceOutput;
-    }
-
-    /**
-     * cost-first 的排序键。真实成本还要乘预估 token，但网关在选路阶段拿不到精确 token，
-     * 用"输入+输出单价之和"作为代理指标，量级正确且稳定。
-     */
-    public double priceScore() {
-        return priceInput + priceOutput;
     }
 
     public int timeoutMs() {

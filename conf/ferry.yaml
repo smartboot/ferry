@@ -2,39 +2,27 @@
 # Ferry 示例配置
 # 完整字段说明见 docs/08-runtime.md
 #
-# 只读取 providers / routes 两段；段内写错字段名会直接启动失败。
+# 只读取 providers / models 两段；段内写错字段名会直接启动失败。
+# 结构对标阿里云 AI 网关：providers 只管"怎么连"，models 是客户端
+# 调用的模型名（模型 API），每个模型名可关联多个 provider 变体。
 # 监听地址（port / host）属于框架配置，在 src/main/resources/feat.yaml 的 server 段设置。
 # ============================================================
 
 # ------------------------------------------------------------
-# 上游模型供应商
-# spec 决定用哪个 Provider，当前只支持 openai
-# 国内厂商大多提供 OpenAI 兼容端点，直接填 spec: openai 即可
+# 服务（Provider）：连接信息。提供哪些模型由 models 的变体声明
 # ------------------------------------------------------------
 providers:
   - name: qwen
-    spec: openai
+    spec: openai                 # 当前只支持 openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
-    models: [qwen-plus, qwen-max, qwen-turbo]
-    weight: 100
-    # 单价（元 / 百万 token），用于 cost-first 策略与成本统计
-    price:
-      input: 0.8
-      output: 2.0
     timeout: 60s
-    # 连接上限，防止打爆上游配额
     max-concurrency: 500
 
   - name: deepseek
     spec: openai
     base-url: https://api.deepseek.com/v1
     api-key: sk-demo-deepseek
-    models: [deepseek-chat, deepseek-reasoner]
-    weight: 100
-    price:
-      input: 1.0
-      output: 2.0
     timeout: 120s
 
   # 自建 / 私有化模型（vLLM、SGLang 等 OpenAI 兼容服务）
@@ -42,42 +30,41 @@ providers:
     spec: openai
     base-url: http://10.0.0.10:8000/v1
     api-key: sk-demo-private
-    models: [qwen2-72b-instruct]
-    weight: 50
-    price:
-      input: 0.0
-      output: 0.0
 
 # ------------------------------------------------------------
-# 路由：把客户端请求匹配到上游
+# 模型 API：客户端请求里写的 model 名
 #
-# 匹配维度三个，全部满足才命中：path + model + header。
-#   model: 请求体里的 model 必须等于它；不写表示不限模型
-#   header: 指定的请求头必须逐一相等
-# 规则**按顺序**匹配，第一条命中的生效 —— 所以带 header 的窄规则要放在前面，
-# 否则会被上面那条宽规则吃掉。
-#
-# routes 里的 model 是"目标"：既可以是具体模型名，也可以是语义别名（auto / fast / cheap / strong）。
-# 别名没有对应上游模型，候选池是"全部 provider × 全部模型"，由 strategy 决定谁先上。
+#   name     对客户端暴露的模型名（/v1/models 只列这些）
+#   strategy weight（默认）| latency-first | canary | priority
+#   fallback 变体池全部失败后依次尝试的【模型名】，最多 3 跳
+#   variants 变体池：provider + 上游真实模型名 + 权重
+#            （model 省略则与 name 相同）
 # ------------------------------------------------------------
-routes:
-  # 模型别名：业务侧只认语义，不认厂商（窄规则，放前面）
-  - name: alias-fast
-    match:
-      path: /v1/chat/completions
-      model: auto
-      header:
-        x-ferry-alias: fast
-    model: qwen-turbo
+models:
+  # 一个模型名关联多个 provider：变体池 + 加权分流 + 失败自动切换
+  - name: qwen-plus
+    strategy: weight
+    fallback: [deepseek-chat]
+    variants:
+      - provider: qwen
+        weight: 100
+      - provider: private
+        model: qwen2-72b-instruct
+        weight: 30
+
+  # 换供应商只改模型条目，业务代码不动
+  - name: deepseek-chat
+    strategy: priority
+    variants:
+      - provider: deepseek
+      - provider: qwen        # deepseek 挂了用 qwen 顶上（配置顺序即主备关系）
+        model: qwen-plus
+
+  # 语义模型名（如 auto）：就是一个变体池随便配的普通模型条目
+  - name: auto
     strategy: latency-first
-
-  - name: default
-    match:
-      path: /v1/chat/completions
-      # 只接管 model=auto 的请求；客户端写具体模型名时走直连，不被这里改写
-      model: auto
-    model: auto
-    # cost-first | latency-first | weight | canary | priority
-    strategy: cost-first
-    # 失败时的降级顺序，最多 3 跳
-    fallback: [qwen, deepseek, private]
+    variants:
+      - provider: qwen
+        model: qwen-turbo
+      - provider: deepseek
+        model: deepseek-chat

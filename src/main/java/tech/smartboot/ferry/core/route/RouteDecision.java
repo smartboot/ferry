@@ -6,8 +6,6 @@
 
 package tech.smartboot.ferry.core.route;
 
-import tech.smartboot.ferry.core.config.RouteConfig;
-
 import java.util.Collections;
 import java.util.List;
 
@@ -16,31 +14,21 @@ import java.util.List;
  * 既能写进 {@code X-Ferry-Route} 响应头，也能在排障时直接看日志。
  */
 public final class RouteDecision {
-    private final RouteConfig route;
-    private final String targetModel;
+    private final String model;
     private final String strategy;
     private final List<Candidate> candidates;
 
-    RouteDecision(RouteConfig route, String targetModel, String strategy, List<Candidate> candidates) {
-        this.route = route;
-        this.targetModel = targetModel;
+    RouteDecision(String model, String strategy, List<Candidate> candidates) {
+        this.model = model;
         this.strategy = strategy;
         this.candidates = Collections.unmodifiableList(candidates);
     }
 
-    public RouteConfig route() {
-        return route;
-    }
-
-    public String routeName() {
-        return route == null ? "direct" : route.name();
-    }
-
     /**
-     * 别名解析后的目标：可能是具体模型名，也可能是 auto 这类语义别名。
+     * 客户端请求的模型名（模型条目名）。
      */
-    public String targetModel() {
-        return targetModel;
+    public String model() {
+        return model;
     }
 
     public String strategy() {
@@ -56,14 +44,13 @@ public final class RouteDecision {
     }
 
     /**
-     * 形如 {@code route=default strategy=cost-first alias=auto chain=qwen/qwen-plus>deepseek/deepseek-chat}，
+     * 形如 {@code model=qwen-plus strategy=weight chain=qwen/qwen-plus>deepseek/deepseek-chat}，
      * 前 3 跳足够定位问题，不把整条链塞进响应头。
      */
     public String describe() {
         StringBuilder sb = new StringBuilder(96);
-        sb.append("route=").append(routeName())
+        sb.append("model=").append(model)
                 .append(" strategy=").append(strategy)
-                .append(" target=").append(targetModel)
                 .append(" chain=");
         int limit = Math.min(candidates.size(), 3);
         for (int i = 0; i < limit; i++) {

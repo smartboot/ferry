@@ -39,17 +39,19 @@ public class UpstreamHttpErrorTest {
             + "providers:\n"
             + "  - name: failing\n"
             + "    base-url: http://127.0.0.1:" + FAILING_PORT + "/v1\n"
-            + "    models: [bad-model]\n"
-            + "    price: {input: 0.01, output: 0.01}\n"
             + "  - name: good\n"
             + "    base-url: http://127.0.0.1:" + GOOD_PORT + "/v1\n"
-            + "    models: [ok-model]\n"
-            + "    price: {input: 1, output: 2}\n"
-            + "routes:\n"
-            + "  - name: default\n"
-            + "    match: {path: /v1/chat/completions, model: auto}\n"
-            + "    model: auto\n"
-            + "    strategy: cost-first\n";
+            + "models:\n"
+            + "  - name: auto\n"
+            + "    strategy: priority\n"
+            + "    variants:\n"
+            + "      - provider: failing\n"
+            + "        model: bad-model\n"
+            + "      - provider: good\n"
+            + "        model: ok-model\n"
+            + "  - name: bad-model\n"
+            + "    variants:\n"
+            + "      - provider: failing\n";
 
     private static HttpServer failing;
     private static HttpServer good;

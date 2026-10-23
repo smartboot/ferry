@@ -15,8 +15,8 @@ import tech.smartboot.ferry.core.config.ConfigException;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.ConfigStore;
 import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.core.config.ModelConfig;
 import tech.smartboot.ferry.core.config.ProviderConfig;
-import tech.smartboot.ferry.core.config.RouteConfig;
 import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
@@ -147,18 +147,13 @@ public final class Ferry {
         System.out.println("  listen   : http://" + server.options().getHost() + ":" + server.options().getPort());
         System.out.println("  providers: " + config.providers().size());
         for (ProviderConfig provider : config.providers().values()) {
-            System.out.println("    " + provider.name() + "  " + provider.baseUrl()
-                    + "  models=" + provider.models()
-                    + "  weight=" + provider.weight()
-                    + "  price=" + provider.priceInput() + "/" + provider.priceOutput());
+            System.out.println("    " + provider.name() + "  " + provider.baseUrl());
         }
-        System.out.println("  routes   : " + config.routes().size());
-        for (RouteConfig route : config.routes()) {
-            System.out.println("    " + route.name() + "  " + route.path()
-                    + (route.headers().isEmpty() ? "" : "  header=" + route.headers())
-                    + "  model=" + route.model()
-                    + "  strategy=" + route.strategy()
-                    + "  fallback=" + route.fallback());
+        System.out.println("  models   : " + config.models().size());
+        for (ModelConfig model : config.models().values()) {
+            System.out.println("    " + model.name() + "  strategy=" + model.strategy()
+                    + "  variants=" + model.variants()
+                    + (model.fallback().isEmpty() ? "" : "  fallback=" + model.fallback()));
         }
         System.out.println();
     }

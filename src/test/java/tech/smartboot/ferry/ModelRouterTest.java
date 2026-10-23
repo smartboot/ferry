@@ -9,12 +9,12 @@ package tech.smartboot.ferry;
 import org.junit.Assert;
 import org.junit.Test;
 import tech.smartboot.ferry.core.config.ConfigLoader;
+import tech.smartboot.ferry.core.config.ConfigStore;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RouteDecision;
-import tech.smartboot.ferry.core.config.ConfigStore;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,27 +32,20 @@ public class ModelRouterTest {
             + "providers:\n"
             + "  - name: cheap\n"
             + "    base-url: http://127.0.0.1:19181\n"
-            + "    models: [small-model]\n"
-            + "    weight: 100\n"
-            + "    price: {input: 0.1, output: 0.2}\n"
             + "  - name: strong\n"
             + "    base-url: http://127.0.0.1:19182\n"
-            + "    models: [big-model]\n"
-            + "    weight: 100\n"
-            + "    price: {input: 10, output: 20}\n"
-            + "routes:\n"
-            + "  - name: fast-lane\n"
-            + "    match:\n"
-            + "      path: /v1/chat/completions\n"
-            + "      model: auto\n"
-            + "      header: {x-ferry-alias: fast}\n"
-            + "    model: big-model\n"
-            + "    strategy: priority\n"
-            + "  - name: default\n"
-            + "    match: {path: /v1/chat/completions, model: auto}\n"
-            + "    model: auto\n"
+            + "models:\n"
+            + "  - name: auto\n"
             + "    strategy: %s\n"
-            + "    fallback: [strong]\n";
+            + "    fallback: [big-model]\n"
+            + "    variants:\n"
+            + "      - provider: cheap\n"
+            + "        model: small-model\n"
+            + "      - provider: strong\n"
+            + "        model: big-model\n"
+            + "  - name: big-model\n"
+            + "    variants:\n"
+            + "      - provider: strong\n";
 
     private static ModelRouter router(String strategy, LatencyStats latency) {
         FerryConfig config = ConfigLoader.load(String.format(BASE_YAML, strategy));
@@ -71,82 +64,113 @@ public class ModelRouterTest {
     }
 
     @Test
-    public void costFirstPutsCheapestProviderFirst() {
-        RouteDecision decision = router("cost-first", new LatencyStats())
-                .decide("auto", "/v1/chat/completions", headers());
+    public void priorityKeepsVariantConfigOrder() {
+        RouteDecision decision = router("priority", new LatencyStats())
+                .decide("auto", headers());
+        Assert.assertEquals("model=auto strategy=priority",
+                "model=" + decision.model() + " strategy=" + decision.strategy());
         List<Candidate> chain = decision.candidates();
-        Assert.assertEquals("route=default strategy=cost-first target=auto",
-                "route=" + decision.routeName() + " strategy=" + decision.strategy()
-                        + " target=" + decision.targetModel());
-        Assert.assertEquals("cheap/small-model", chain.get(0).toString());
+        Assert.assertEquals("priority 保持配置顺序", "cheap/small-model", chain.get(0).toString());
         Assert.assertEquals("strong/big-model", chain.get(1).toString());
     }
 
+    /**
+     * 一个模型名关联多个 provider 是这套配置的核心：big-model 的变体池就是它的候选链。
+     */
     @Test
-    public void concreteModelOnlyGoesToProviderThatDeclaresIt() {
-        RouteDecision decision = router("cost-first", new LatencyStats())
-                .decide("big-model", "/v1/chat/completions", headers());
-        Assert.assertNull("没有匹配到任何路由时是直连模式", decision.route());
+    public void singleVariantModelGoesToItsProvider() {
+        RouteDecision decision = router("priority", new LatencyStats())
+                .decide("big-model", headers());
         Assert.assertEquals(1, decision.candidates().size());
         Assert.assertEquals("strong/big-model", decision.candidates().get(0).toString());
     }
 
     @Test
     public void unknownModelIsEmptyInsteadOfSilentlyRouted() {
-        RouteDecision decision = router("cost-first", new LatencyStats())
-                .decide("no-such-model", "/v1/chat/completions", headers());
+        RouteDecision decision = router("priority", new LatencyStats())
+                .decide("no-such-model", headers());
         Assert.assertTrue(decision.isEmpty());
     }
 
     @Test
-    public void headerRouteWinsWhenListedFirst() {
-        RouteDecision decision = router("cost-first", new LatencyStats())
-                .decide("auto", "/v1/chat/completions", headers("x-ferry-alias", "fast"));
-        Assert.assertEquals("fast-lane", decision.routeName());
-        Assert.assertEquals("big-model", decision.targetModel());
-        Assert.assertEquals("strong/big-model", decision.candidates().get(0).toString());
-    }
-
-    @Test
-    public void latencyFirstPrefersProviderWithSmallerTtft() {
+    public void latencyFirstPrefersVariantWithSmallerTtft() {
         LatencyStats latency = new LatencyStats();
         // 先给 cheap 记一个 300ms 的首字，strong 记 20ms
         latency.observe("cheap|small-model", 300L * 1000 * 1000);
         latency.observe("strong|big-model", 20L * 1000 * 1000);
 
         RouteDecision decision = router("latency-first", latency)
-                .decide("auto", "/v1/chat/completions", headers());
+                .decide("auto", headers());
         Assert.assertEquals("strong/big-model", decision.candidates().get(0).toString());
     }
 
     @Test
-    public void latencyFirstTriesUnknownCandidateOnce() {
+    public void latencyFirstTriesUnknownVariantOnce() {
         LatencyStats latency = new LatencyStats();
         latency.observe("strong|big-model", 20L * 1000 * 1000);
         // cheap 没有任何数据，应该被排在已知更快的 strong 之前，先跑一次攒样本
         RouteDecision decision = router("latency-first", latency)
-                .decide("auto", "/v1/chat/completions", headers());
+                .decide("auto", headers());
         Assert.assertEquals("cheap/small-model", decision.candidates().get(0).toString());
     }
 
+    /**
+     * fallback 引用的 big-model 解析出的变体已在候选里（strong/big-model），不能重复追加。
+     */
     @Test
-    public void fallbackIsAppendedOnceAndCapped() {
-        RouteDecision decision = router("cost-first", new LatencyStats())
-                .decide("auto", "/v1/chat/completions", headers());
-        // fallback [strong] 已经在候选里（自动别名会展开全部 provider），不能重复追加
+    public void fallbackIsDedupedAgainstVariants() {
+        RouteDecision decision = router("priority", new LatencyStats())
+                .decide("auto", headers());
         Assert.assertEquals(2, decision.candidates().size());
         Assert.assertEquals("cheap/small-model", decision.candidates().get(0).toString());
+    }
+
+    /**
+     * fallback 追加的候选最多 3 跳：即使 fallback 模型的变体池再大，链尾也到此为止。
+     */
+    @Test
+    public void fallbackHopsAreCappedAtThree() {
+        String yaml = ""
+                + "providers:\n"
+                + "  - name: p1\n"
+                + "    base-url: http://127.0.0.1:19181\n"
+                + "  - name: p2\n"
+                + "    base-url: http://127.0.0.1:19182\n"
+                + "  - name: p3\n"
+                + "    base-url: http://127.0.0.1:19183\n"
+                + "  - name: p4\n"
+                + "    base-url: http://127.0.0.1:19184\n"
+                + "models:\n"
+                + "  - name: entry\n"
+                + "    variants:\n"
+                + "      - provider: p1\n"
+                + "    fallback: [spare]\n"
+                + "  - name: spare\n"
+                + "    variants:\n"
+                + "      - provider: p2\n"
+                + "      - provider: p3\n"
+                + "      - provider: p4\n"
+                + "      - provider: p1\n";
+        RouteDecision decision = new ModelRouter(
+                new ConfigStore(ConfigLoader.load(yaml)), new LatencyStats())
+                .decide("entry", headers());
+        // entry 自身 1 个变体 + fallback 最多追加 3 跳 = 4；p1/spare 在 3 跳用完之后挤不进来
+        Assert.assertEquals(4, decision.candidates().size());
+        Assert.assertEquals("p1/entry", decision.candidates().get(0).toString());
+        Assert.assertEquals("p2/spare", decision.candidates().get(1).toString());
+        Assert.assertEquals("p3/spare", decision.candidates().get(2).toString());
+        Assert.assertEquals("p4/spare", decision.candidates().get(3).toString());
     }
 
     @Test
     public void canaryBucketIsStableForSameUser() {
         ModelRouter router = router("canary", new LatencyStats());
-        String first = router.decide("auto", "/v1/chat/completions", headers("x-ferry-user", "tenant-a"))
+        String first = router.decide("auto", headers("x-ferry-user", "tenant-a"))
                 .candidates().get(0).toString();
         for (int i = 0; i < 20; i++) {
-            String again = router.decide("auto", "/v1/chat/completions", headers("x-ferry-user", "tenant-a"))
+            String again = router.decide("auto", headers("x-ferry-user", "tenant-a"))
                     .candidates().get(0).toString();
-            Assert.assertEquals("同一分桶键必须稳定命中同一 provider", first, again);
+            Assert.assertEquals("同一分桶键必须稳定命中同一变体", first, again);
         }
     }
 }

@@ -31,6 +31,9 @@ import java.util.Map;
  */
 public final class ConfigLoader {
     private static final Charset UTF8 = Charset.forName("UTF-8");
+    private static final String DEFAULT_STRATEGY = "weight";
+    private static final List<String> STRATEGIES = Arrays.asList(
+            "weight", "latency-first", "canary", "priority");
 
     private ConfigLoader() {
     }
@@ -65,6 +68,11 @@ public final class ConfigLoader {
         if (root.containsKey("server")) {
             errors.add("server 段不属于 ferry.yaml：监听参数（port / host）在 feat.yaml 的 server 段配置");
         }
+        // 旧结构的路由段。路由策略与降级现在配在模型条目上（models[].strategy / fallback），
+        // routes 会被静默忽略——同样显式报错指路。
+        if (root.containsKey("routes")) {
+            errors.add("routes 段已移除：路由策略与降级链配置在 models 条目上（strategy / fallback）");
+        }
 
         Map<String, ProviderConfig> providers = new LinkedHashMap<String, ProviderConfig>();
         List<Object> providerList = asList(root.get("providers"));
@@ -77,8 +85,7 @@ public final class ConfigLoader {
             if (node == null) {
                 continue;
             }
-            checkKeys(node, at, errors, "name", "spec", "base-url", "api-key", "models",
-                    "weight", "price", "timeout", "max-concurrency");
+            checkKeys(node, at, errors, "name", "spec", "base-url", "api-key", "timeout", "max-concurrency");
             String name = str(node.get("name"), "");
             String baseUrl = str(node.get("base-url"), "");
             if (name.isEmpty()) {
@@ -93,68 +100,92 @@ public final class ConfigLoader {
                 errors.add(at + ".base-url 必须是 http(s) 地址: " + baseUrl);
                 continue;
             }
-            List<String> models = stringList(node.get("models"));
-            if (models.isEmpty()) {
-                errors.add(at + ".models 不能为空（不知道这个 provider 提供哪些模型就无法路由）");
-                continue;
-            }
             String spec = str(node.get("spec"), "openai");
             if (!"openai".equals(spec)) {
                 errors.add(at + ".spec 目前只支持 openai（请求体按 OpenAI 结构透传，"
                         + "接 " + spec + " 需要先做消息体映射，见 docs/03 §3.5）");
                 continue;
             }
-            Map<String, Object> price = asMap(node.get("price"));
-            checkKeys(price, at + ".price", errors, "input", "output");
-            int weight = intVal(node.get("weight"), 100);
-            if (weight < 0) {
-                errors.add(at + ".weight 不能为负数");
-            }
             providers.put(name, new ProviderConfig(
                     name,
                     spec,
                     baseUrl,
                     str(node.get("api-key"), ""),
-                    models,
-                    weight,
-                    doubleVal(price.get("input"), 0D),
-                    doubleVal(price.get("output"), 0D),
                     durationMs(node.get("timeout"), 60000),
                     intVal(node.get("max-concurrency"), 500)));
         }
 
-        List<RouteConfig> routes = new ArrayList<RouteConfig>();
-        List<Object> routeList = asList(root.get("routes"));
-        for (int i = 0; i < routeList.size(); i++) {
-            String at = "routes[" + i + "]";
-            Map<String, Object> node = tryMap(routeList.get(i), errors, at);
+        List<ModelConfig> models = new ArrayList<ModelConfig>();
+        List<Object> modelList = asList(root.get("models"));
+        if (modelList.isEmpty()) {
+            errors.add("models 不能为空（没有模型条目，请求里的 model 无处可路由）");
+        }
+        for (int i = 0; i < modelList.size(); i++) {
+            String at = "models[" + i + "]";
+            Map<String, Object> node = tryMap(modelList.get(i), errors, at);
             if (node == null) {
                 continue;
             }
-            checkKeys(node, at, errors, "name", "match", "model", "strategy", "fallback");
-            String name = str(node.get("name"), "route-" + i);
-            Map<String, Object> match = asMap(node.get("match"));
-            checkKeys(match, at + ".match", errors, "path", "model", "header");
-            String path = str(match.get("path"), "/*");
-            String matchModel = str(match.get("model"), "");
-            Map<String, Object> headerNode = asMap(match.get("header"));
-            Map<String, String> headers = new LinkedHashMap<String, String>();
-            for (Map.Entry<String, Object> e : headerNode.entrySet()) {
-                headers.put(e.getKey().toLowerCase(), str(e.getValue(), ""));
-            }
-            String model = str(node.get("model"), "");
-            if (model.isEmpty()) {
-                errors.add(at + ".model 不能为空");
+            checkKeys(node, at, errors, "name", "strategy", "fallback", "variants");
+            String name = str(node.get("name"), "");
+            if (name.isEmpty()) {
+                errors.add(at + ".name 不能为空");
                 continue;
             }
-            String strategy = str(node.get("strategy"), "cost-first");
+            String strategy = str(node.get("strategy"), DEFAULT_STRATEGY);
+            if (!STRATEGIES.contains(strategy)) {
+                errors.add(at + ".strategy 非法: " + strategy + "（可用: " + STRATEGIES + "）");
+            }
             List<String> fallback = stringList(node.get("fallback"));
-            for (String providerName : fallback) {
-                if (!providers.containsKey(providerName)) {
-                    errors.add(at + ".fallback 中的 provider 未定义: " + providerName);
+
+            List<VariantConfig> variants = new ArrayList<VariantConfig>();
+            List<Object> variantList = asList(node.get("variants"));
+            if (variantList.isEmpty()) {
+                errors.add(at + ".variants 不能为空（一个变体都没有的模型接不住流量）");
+                continue;
+            }
+            List<String> variantKeys = new ArrayList<String>();
+            for (int j = 0; j < variantList.size(); j++) {
+                String vat = at + ".variants[" + j + "]";
+                Map<String, Object> vnode = tryMap(variantList.get(j), errors, vat);
+                if (vnode == null) {
+                    continue;
+                }
+                checkKeys(vnode, vat, errors, "provider", "model", "weight");
+                String providerName = str(vnode.get("provider"), "");
+                ProviderConfig provider = providers.get(providerName);
+                if (provider == null) {
+                    errors.add(vat + ".provider 未定义: " + providerName);
+                    continue;
+                }
+                // 上游真实模型名，省略则与模型条目同名
+                String upstreamModel = str(vnode.get("model"), name);
+                String variantKey = providerName + '|' + upstreamModel;
+                if (variantKeys.contains(variantKey)) {
+                    errors.add(vat + " 重复: " + providerName + " 已用 " + upstreamModel + " 提供该模型");
+                    continue;
+                }
+                variantKeys.add(variantKey);
+                int weight = intVal(vnode.get("weight"), 100);
+                if (weight < 0) {
+                    errors.add(vat + ".weight 不能为负数");
+                }
+                variants.add(new VariantConfig(provider, upstreamModel, weight));
+            }
+            models.add(new ModelConfig(name, strategy, fallback, variants));
+        }
+
+        // fallback 引用的模型条目必须存在。收尾做：模型可以定义在引用之后。
+        Map<String, ModelConfig> byName = new LinkedHashMap<String, ModelConfig>();
+        for (ModelConfig model : models) {
+            byName.put(model.name(), model);
+        }
+        for (ModelConfig model : models) {
+            for (String fallbackModel : model.fallback()) {
+                if (!byName.containsKey(fallbackModel)) {
+                    errors.add("models[" + model.name() + "].fallback 引用的模型未定义: " + fallbackModel);
                 }
             }
-            routes.add(new RouteConfig(name, path, headers, matchModel, model, strategy, fallback));
         }
 
         if (!errors.isEmpty()) {
@@ -165,7 +196,7 @@ public final class ConfigLoader {
             throw new ConfigException(sb.toString());
         }
 
-        return new FerryConfig(providers, routes);
+        return new FerryConfig(providers, models);
     }
 
     // ------------------------------------------------------------------ 取值
@@ -255,17 +286,6 @@ public final class ConfigLoader {
         }
         try {
             return o == null ? def : Integer.parseInt(String.valueOf(o).trim());
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-
-    private static double doubleVal(Object o, double def) {
-        if (o instanceof Number) {
-            return ((Number) o).doubleValue();
-        }
-        try {
-            return o == null ? def : Double.parseDouble(String.valueOf(o).trim());
         } catch (NumberFormatException e) {
             return def;
         }

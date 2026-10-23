@@ -43,24 +43,26 @@ public class GatewayE2ETest {
             + "providers:\n"
             + "  - name: broken\n"
             + "    base-url: http://127.0.0.1:" + BROKEN_PORT + "/v1\n"
-            + "    models: [tiny-model]\n"
-            + "    price: {input: 0.01, output: 0.01}\n"
             + "  - name: cheap\n"
             + "    base-url: http://127.0.0.1:" + CHEAP_PORT + "/v1\n"
-            + "    models: [small-model]\n"
-            + "    weight: 100\n"
-            + "    price: {input: 0.1, output: 0.2}\n"
             + "  - name: strong\n"
             + "    base-url: http://127.0.0.1:" + STRONG_PORT + "/v1\n"
-            + "    models: [big-model]\n"
-            + "    weight: 100\n"
-            + "    price: {input: 10, output: 20}\n"
-            + "routes:\n"
-            + "  - name: default\n"
-            + "    match: {path: /v1/chat/completions, model: auto}\n"
-            + "    model: auto\n"
-            + "    strategy: cost-first\n"
-            + "    fallback: [strong]\n";
+            + "models:\n"
+            + "  - name: auto\n"
+            + "    strategy: priority\n"
+            + "    variants:\n"
+            + "      - provider: broken\n"
+            + "        model: tiny-model\n"
+            + "      - provider: cheap\n"
+            + "        model: small-model\n"
+            + "      - provider: strong\n"
+            + "        model: big-model\n"
+            + "  - name: small-model\n"
+            + "    variants:\n"
+            + "      - provider: cheap\n"
+            + "  - name: big-model\n"
+            + "    variants:\n"
+            + "      - provider: strong\n";
 
     private static HttpServer cheap;
     private static HttpServer strong;
@@ -88,15 +90,15 @@ public class GatewayE2ETest {
     }
 
     @Test
-    public void aliasAutoPicksCheapestAndFallsBackOnConnectFailure() throws Exception {
+    public void aliasAutoPicksCheapestVariantAndFallsBackOnConnectFailure() throws Exception {
         Resp resp = post("/v1/chat/completions", "{\"model\":\"auto\",\"messages\":[]}");
         Assert.assertEquals(200, resp.status);
         Assert.assertEquals("broken 连不上，必须降级到 cheap", "cheap", resp.header("x-ferry-provider"));
-        Assert.assertTrue("上游收到的模型名应被改写成 cheap 声明的模型",
+        Assert.assertTrue("上游收到的模型名应被改写成 cheap 变体声明的模型",
                 resp.body.contains("\"model\":\"small-model\""));
         String chain = resp.header("x-ferry-route");
         Assert.assertNotNull(chain);
-        Assert.assertTrue("降级链里应能看到 broken 在前、cheap 在后: " + chain,
+        Assert.assertTrue("候选链里应能看到 broken 在前、cheap 在后: " + chain,
                 chain.contains("broken/tiny-model>cheap/small-model"));
     }
 
@@ -106,7 +108,7 @@ public class GatewayE2ETest {
         Assert.assertEquals(200, resp.status);
         Assert.assertEquals("strong", resp.header("x-ferry-provider"));
         Assert.assertTrue(resp.body.contains("\"model\":\"big-model\""));
-        Assert.assertTrue(resp.header("x-ferry-route").startsWith("route=direct"));
+        Assert.assertTrue(resp.header("x-ferry-route").startsWith("model=big-model"));
     }
 
     @Test

@@ -19,14 +19,21 @@ import java.util.Set;
  * <p>
  * 铁律（见 docs/adr/0001-config-snapshot.md）：路由层与转发层只读这个对象，
  * 永远不知道它是从文件、etcd 还是控制面来的。快照构建完即不可变，热加载是"整份替换"。
+ * <p>
+ * 结构对标阿里云 AI 网关：{@code providers} 只管连接，{@code models} 是客户端可见的
+ * 模型 API，每个模型名可关联多个 provider 变体。
  */
 public final class FerryConfig {
     private final Map<String, ProviderConfig> providers;
-    private final List<RouteConfig> routes;
+    private final Map<String, ModelConfig> models;
 
-    public FerryConfig(Map<String, ProviderConfig> providers, List<RouteConfig> routes) {
+    public FerryConfig(Map<String, ProviderConfig> providers, List<ModelConfig> modelList) {
         this.providers = Collections.unmodifiableMap(new LinkedHashMap<String, ProviderConfig>(providers));
-        this.routes = Collections.unmodifiableList(new ArrayList<RouteConfig>(routes));
+        Map<String, ModelConfig> byName = new LinkedHashMap<String, ModelConfig>();
+        for (ModelConfig model : modelList) {
+            byName.put(model.name(), model);
+        }
+        this.models = Collections.unmodifiableMap(byName);
     }
 
     /**
@@ -36,40 +43,26 @@ public final class FerryConfig {
         return providers;
     }
 
-    public List<RouteConfig> routes() {
-        return routes;
-    }
-
     public ProviderConfig provider(String name) {
         return providers.get(name);
     }
 
     /**
-     * 声明了该模型的 provider 列表，按配置顺序返回；未知模型返回空列表。
+     * 模型名 -> 模型条目。客户端请求里的 {@code model} 就在这里查。
      */
-    public List<ProviderConfig> providersForModel(String model) {
-        List<ProviderConfig> list = new ArrayList<ProviderConfig>(2);
-        for (ProviderConfig provider : providers.values()) {
-            if (provider.supports(model)) {
-                list.add(provider);
-            }
-        }
-        return list;
+    public ModelConfig model(String name) {
+        return models.get(name);
+    }
+
+    public Map<String, ModelConfig> models() {
+        return models;
     }
 
     /**
-     * {@code /v1/models} 的返回内容：业务侧能看到的"模型名"，
-     * 既包括上游真实模型，也包括路由里声明的别名（auto / fast ...）。
+     * {@code /v1/models} 的返回内容：业务侧能看到的模型名，就是配置里声明的全部模型条目。
      */
     public Set<String> exposedModels() {
-        Set<String> models = new LinkedHashSet<String>();
-        for (ProviderConfig provider : providers.values()) {
-            models.addAll(provider.models());
-        }
-        for (RouteConfig route : routes) {
-            models.add(route.model());
-        }
-        return models;
+        return new LinkedHashSet<String>(models.keySet());
     }
 
     public String modelsJson() {
