@@ -1,70 +1,94 @@
 # ============================================================
-# Ferry 示例配置
-# 完整字段说明见 docs/08-runtime.md
+# Ferry 配置 —— 结构对标阿里云 AI 网关
+#   顶层两段：
+#     services   （阿里云：创建服务）   上游供应商接入点：只管"怎么连"
+#     model-apis （阿里云：Model API） 客户端调用入口：路由 URL + 模型路由
 #
-# 只读取 providers / models 两段；段内写错字段名会直接启动失败。
-# 结构对标阿里云 AI 网关：providers 只管"怎么连"，models 是客户端
-# 调用的模型名（模型 API），每个模型名可关联多个 provider 变体。
-# 监听地址（port / host）属于框架配置，在 src/main/resources/feat.yaml 的 server 段设置。
+#   路由逻辑只有一条（M1）：请求体里的 model 名**精确匹配**
+#   model-apis[].models 里的条目，命中后的 provider 变体池
+#   按权重分流、失败自动切换。通配符匹配 / 按观测指标 / 智能路由
+#   属 M2，不进配置。
+#
+#   本文件是目标结构设计稿（代码按此结构实现，见 ADR-0007）。
+#   监听地址（port / host）属于框架配置，在 feat.yaml 的 server 段设置。
+#   字段名写错会直接启动失败，不静默忽略。
 # ============================================================
 
 # ------------------------------------------------------------
-# 服务（Provider）：连接信息。提供哪些模型由 models 的变体声明
+# 服务（阿里云：创建服务）
+#   一个上游供应商接入点。同一供应商可以建多个服务
+#   （不同 api-key、不同专线、不同超时）。
+#   协议 M1 只支持 openai；anthropic 属 M2。
 # ------------------------------------------------------------
-providers:
-  - name: qwen
-    spec: openai                 # 当前只支持 openai
+services:
+  - name: qwen                          # 服务名，全局唯一
+    protocol: openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
-    timeout: 60s
+    timeout: 60s                        # 读空闲超时，须大于上游最长静默
     max-concurrency: 500
 
   - name: deepseek
-    spec: openai
+    protocol: openai
     base-url: https://api.deepseek.com/v1
     api-key: sk-demo-deepseek
     timeout: 120s
 
-  # 自建 / 私有化模型（vLLM、SGLang 等 OpenAI 兼容服务）
-  - name: private
-    spec: openai
+  - name: private                       # 自建 vLLM / SGLang（OpenAI 兼容）
+    protocol: openai
     base-url: http://10.0.0.10:8000/v1
     api-key: sk-demo-private
 
 # ------------------------------------------------------------
-# 模型 API：客户端请求里写的 model 名
+# 模型 API（阿里云：Model API）—— 客户端的调用入口
 #
-#   name     对客户端暴露的模型名（/v1/models 只列这些）
-#   strategy weight（默认）| latency-first | canary | priority
-#   fallback 变体池全部失败后依次尝试的【模型名】，最多 3 跳
-#   variants 变体池：provider + 上游真实模型名 + 权重
-#            （model 省略则与 name 相同）
+#   路由 URL = base-path + 协议默认路由：
+#     openai    -> {base-path}/v1/chat/completions
+#                  {base-path}/v1/completions
+#     anthropic -> {base-path}/v1/messages          （M2）
+#   同一"域名 + base-path + 路径"只能归属一个模型 API
+#   （阿里云"路径唯一性"）。M1 单进程单域名，
+#   多个模型 API 靠不同 base-path 区分入口。
+#
+#   models：按请求体 model 名精确匹配。
+#   一个模型条目可关联多个 provider 变体（service + model + weight），
+#   按权重分流、失败自动切换 —— "模型名关联多个 provider"的落点。
+#   provider 的 model 省略 = 与模型条目同名（透传语义）。
 # ------------------------------------------------------------
-models:
-  # 一个模型名关联多个 provider：变体池 + 加权分流 + 失败自动切换
-  - name: qwen-plus
-    strategy: weight
-    fallback: [deepseek-chat]
-    variants:
-      - provider: qwen
-        weight: 100
-      - provider: private
-        model: qwen2-72b-instruct
-        weight: 30
+model-apis:
+  # 统一入口（阿里云推荐形态）：一个 base-path 吃下全部流量，
+  # 客户端不用改调用代码，换供应商只改这里的变体池。
+  - name: chat
+    protocol: openai
+    base-path: /
+    first-token-timeout: 60s            # 首包超时：流式第一个字节的最大等待，0 = 不启用
+    models:
+      # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
+      - name: qwen-plus
+        providers:
+          - service: qwen
+            weight: 100
+          - service: private
+            model: qwen2-72b-instruct   # 发给上游的真实模型名
+            weight: 30
 
-  # 换供应商只改模型条目，业务代码不动
-  - name: deepseek-chat
-    strategy: priority
-    variants:
-      - provider: deepseek
-      - provider: qwen        # deepseek 挂了用 qwen 顶上（配置顺序即主备关系）
-        model: qwen-plus
+      - name: deepseek-chat
+        providers:
+          - service: deepseek
 
-  # 语义模型名（如 auto）：就是一个变体池随便配的普通模型条目
-  - name: auto
-    strategy: latency-first
-    variants:
-      - provider: qwen
-        model: qwen-turbo
-      - provider: deepseek
+    fallback:                           # 变体池全部失败后依次尝试（按序，可复用同一服务）
+      - service: deepseek
         model: deepseek-chat
+      - service: private
+        model: qwen2-72b-instruct
+
+  # 独立入口：同名模型在这里只走自建。
+  # 给"内网专用入口 / 以后要独立鉴权的入口"用（鉴权 M2）。
+  - name: internal
+    protocol: openai
+    base-path: /internal
+    models:
+      - name: qwen-plus
+        providers:
+          - service: private
+            model: qwen2-72b-instruct
