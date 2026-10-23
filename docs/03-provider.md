@@ -15,7 +15,7 @@ providers:
   - name: qwen
     spec: openai                 # 当前只支持 openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api-key: ${QWEN_API_KEY}
+    api-key: sk-demo-qwen
     models: [qwen-plus, qwen-max, qwen-turbo]
     weight: 100
     price: { input: 0.8, output: 2.0 }
@@ -113,7 +113,7 @@ public class GeminiProvider extends Provider {
 |---|---|---|
 | 只支持 `spec: openai` | `Message` 按 OpenAI 结构生成，Anthropic 需独立消息体映射 | M2 |
 | 只开 `/v1/chat/completions` | `ChatModel` 只拼 chat 端点，`completions` / `embeddings` 走它会打错地址 | 按需加独立调用 |
-| 流式没有 `usage` | `parseStreamResponse` 丢弃 `choices: []` 帧 | M3 计量；等 Feat 回填 |
+| 流式/非流式都没有 `usage` | 流式丢 `choices: []` 帧；非流式 `parseResponse` 不解析顶层 `usage` | M3 计量；等 Feat 回填 |
 | 断连不取消上游 | `ChatModel` 没有可取消句柄 | 等 Feat；影响成本不影响正确性 |
 | 连接不复用 | `createRequest` 内部每次新建 HttpClient | 共享线程组已挡住线程爆炸；复用待 feat-ai 暴露注入点 |
 

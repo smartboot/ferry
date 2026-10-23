@@ -36,9 +36,6 @@ public class UpstreamHttpErrorTest {
     private static final int GOOD_PORT = 19292;
 
     private static final String CONFIG = ""
-            + "server:\n"
-            + "  port: " + GATEWAY_PORT + "\n"
-            + "  max-body-size: 1MB\n"
             + "providers:\n"
             + "  - name: failing\n"
             + "    base-url: http://127.0.0.1:" + FAILING_PORT + "/v1\n"
@@ -63,7 +60,7 @@ public class UpstreamHttpErrorTest {
         failing = MockUpstream.start(FAILING_PORT, "failing", true);
         good = MockUpstream.start(GOOD_PORT, "good", false);
         FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config);
+        ferry = Ferry.start(config, GATEWAY_PORT);
     }
 
     @AfterClass

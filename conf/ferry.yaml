@@ -1,18 +1,10 @@
 # ============================================================
 # Ferry 示例配置
 # 完整字段说明见 docs/08-runtime.md
-# 所有 ${ENV_VAR} 在启动时从环境变量解析，缺失则启动失败
 #
-# 只读取 server / providers / routes 三段；段内写错字段名会直接启动失败。
+# 只读取 providers / routes 两段；段内写错字段名会直接启动失败。
+# 监听地址（port / host）属于框架配置，在 src/main/resources/feat.yaml 的 server 段设置。
 # ============================================================
-
-server:
-  # 对外服务端口（OpenAI 兼容 API）
-  port: 8080
-  # 监听地址，0.0.0.0 表示所有网卡
-  host: 0.0.0.0
-  # 单请求体大小上限
-  max-body-size: 8MB
 
 # ------------------------------------------------------------
 # 上游模型供应商
@@ -23,7 +15,7 @@ providers:
   - name: qwen
     spec: openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api-key: ${QWEN_API_KEY}
+    api-key: sk-demo-qwen
     models: [qwen-plus, qwen-max, qwen-turbo]
     weight: 100
     # 单价（元 / 百万 token），用于 cost-first 策略与成本统计
@@ -37,7 +29,7 @@ providers:
   - name: deepseek
     spec: openai
     base-url: https://api.deepseek.com/v1
-    api-key: ${DEEPSEEK_API_KEY}
+    api-key: sk-demo-deepseek
     models: [deepseek-chat, deepseek-reasoner]
     weight: 100
     price:
@@ -49,7 +41,7 @@ providers:
   - name: private
     spec: openai
     base-url: http://10.0.0.10:8000/v1
-    api-key: ${PRIVATE_MODEL_KEY}
+    api-key: sk-demo-private
     models: [qwen2-72b-instruct]
     weight: 50
     price:

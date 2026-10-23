@@ -67,7 +67,7 @@ public void onClose(HttpEndpoint endpoint) {
 
 | 情况 | 现状 |
 |---|---|
-| 非流式 | `ChatResponse#getUsage()` 可用，直接回给客户端 |
+| 非流式 | **拿不到**：`OpenAiProvider#parseResponse` 只取 `choices[0].message`，不解析顶层 `usage`（`FeatAiBoundaryTest` 已钉成断言） |
 | 流式 | **拿不到**：usage 帧是 `choices: []`，被 feat-ai 的流式解析丢弃；网关也不注入 `stream_options.include_usage`（注入了也读不到） |
 | 估算 / 断合计费 | M3 计量时再定，见 [06 §6.6](06-plugins-quota.md) |
 
@@ -108,7 +108,7 @@ default void onChunk(ChatChunk chunk) { }
 | 首字 | 单连接附加 TTFT < 15ms（同机 mock 口径） |
 | 结束 | 客户端能收到 `finish_reason` 与 `[DONE]` |
 | 断开 | 断开后立即停止写回；**上游取消**待 Feat 提供可取消句柄（§4.4） |
-| 计量 | 非流式 usage 可用；流式待 Feat 回填（M3） |
+| 计量 | 非流式 / 流式 usage 均待 Feat 回填（M3） |
 | 内存 | 1000 并发流式，堆增长 < 50MB |
 
 ---

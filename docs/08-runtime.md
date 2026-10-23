@@ -20,19 +20,22 @@ M1 只在启动时加载一次。
 
 | 段 | 生效字段 |
 |---|---|
-| `server` | `port`、`host`、`max-body-size` |
 | `providers[]` | `name`、`spec`、`base-url`、`api-key`、`models`、`weight`、`price.input`、`price.output`、`timeout`、`max-concurrency` |
 | `routes[]` | `name`、`match.path`、`match.model`、`match.header`、`model`、`strategy`、`fallback` |
 
+监听参数（`port` / `host`）属于框架配置，在 `src/main/resources/feat.yaml` 的 `server` 段设置，
+编译期由 feat-cloud-aot 烘进 `FeatApplication`。请求体大小上限固定 8MB（`ChatProxy#MAX_BODY_SIZE`），
+等 feat.yaml 支持 long 类型字段后再做成可配。
+
 `admin` / `plugins` / `observability` 这些规划段**当前不读取**，示例配置里也不放——
-配了以为生效，是比缺功能更糟的事故。
+配了以为生效，是比缺功能更糟的事故。在 ferry.yaml 里写 `server` 段会**直接启动失败**并指向 feat.yaml：
+静默忽略的后果是"改了端口以为生效"。
 
 ### 校验
 
 - 全量校验后才返回快照，任一错误抛 `ConfigException`，进程 `exit 2`，不带着半份配置对外服务；
 - 字段名写错直接失败：`providers[0] 存在未知字段: time-out（可用: [...]）`，
-  不会静默退化成默认值（这类错在运行期只表现为"偶发超时"，几乎查不出来）；
-- `${ENV_VAR}` 引用的环境变量必须存在，否则也启动失败——静默留空的结果是运行期一堆 401。
+  不会静默退化成默认值（这类错在运行期只表现为"偶发超时"，几乎查不出来）。
 
 ## 8.2 可观测（M3）
 

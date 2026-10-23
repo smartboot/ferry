@@ -68,19 +68,25 @@ public final class Ferry {
     }
 
     /**
-     * 供测试复用：同一份装配逻辑，测的就是线上跑的东西。
+     * 供测试复用：同一份装配逻辑，测的就是线上跑的东西。监听地址由 feat.yaml 决定。
      */
     public static Ferry start(FerryConfig config) throws Exception {
+        return start(config, -1);
+    }
+
+    /**
+     * 测试需要避开 feat.yaml 里的常驻端口（8080），在这里注入。
+     */
+    static Ferry start(FerryConfig config, int port) throws Exception {
         ConfigStore store = new ConfigStore(config);
         LatencyStats latency = new LatencyStats();
         ModelRouter router = new ModelRouter(store, latency);
-        final ChatProxy proxy = new ChatProxy(store, router, latency);
+        final ChatProxy proxy = new ChatProxy(router, latency);
 
         HttpServer server = FeatCloud.cloudServer(new Consumer<CloudOptions>() {
             @Override
             public void accept(CloudOptions opt) {
                 opt.setPackages("tech.smartboot.ferry");
-                opt.setMaxRequestSize(config.maxBodySize());
                 // 异步对象以外部 Bean 的形式交给容器，@Autowired 按字段名取
                 opt.registerBean("configStore", store);
                 opt.registerBean("chatProxy", proxy);
@@ -102,8 +108,11 @@ public final class Ferry {
             }
         });
 
-        // host 不能省：listen(port) 会用 ServerOptions 的默认值，配置里写了 127.0.0.1 也不生效
-        server.listen(config.host(), config.port());
+        // 监听地址来自 feat.yaml 的 server 段（AOT 编译期烘进 FeatApplication）
+        if (port > 0) {
+            server.options().port(port);
+        }
+        server.listen();
         return new Ferry(config, server);
     }
 
@@ -135,7 +144,7 @@ public final class Ferry {
         System.out.println();
         System.out.println("  Ferry 0.1.0  (data plane, feat-cloud " + featVersion() + ")");
         System.out.println("  config   : " + configPath.toAbsolutePath());
-        System.out.println("  listen   : http://" + config.host() + ":" + config.port());
+        System.out.println("  listen   : http://" + server.options().getHost() + ":" + server.options().getPort());
         System.out.println("  providers: " + config.providers().size());
         for (ProviderConfig provider : config.providers().values()) {
             System.out.println("    " + provider.name() + "  " + provider.baseUrl()

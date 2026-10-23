@@ -22,8 +22,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * YAML -> 快照。所有校验都在这里做完：一处不对就抛 {@link ConfigException}，进程不带着坏配置启动。
@@ -32,7 +30,6 @@ import java.util.regex.Pattern;
  * 所以它可以被直接在单测里 {@code load(String)}。
  */
 public final class ConfigLoader {
-    private static final Pattern ENV_PATTERN = Pattern.compile("\\$\\{([A-Za-z0-9_]+)}");
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private ConfigLoader() {
@@ -63,14 +60,11 @@ public final class ConfigLoader {
 
         List<String> errors = new ArrayList<String>();
 
-        Map<String, Object> server = asMap(root.get("server"));
-        checkKeys(server, "server", errors, "port", "host", "max-body-size");
-        int port = intVal(server.get("port"), 8080);
-        if (port <= 0 || port > 65535) {
-            errors.add("server.port 非法: " + port);
+        // 监听参数属于 feat.yaml（框架配置）。留在这里会被静默忽略，
+        // 用户以为改了端口实际没改——所以显式报错，指路到 feat.yaml。
+        if (root.containsKey("server")) {
+            errors.add("server 段不属于 ferry.yaml：监听参数（port / host）在 feat.yaml 的 server 段配置");
         }
-        String host = str(server.get("host"), "0.0.0.0");
-        int maxBodySize = sizeBytes(server.get("max-body-size"), 8 * 1024 * 1024);
 
         Map<String, ProviderConfig> providers = new LinkedHashMap<String, ProviderConfig>();
         List<Object> providerList = asList(root.get("providers"));
@@ -120,7 +114,7 @@ public final class ConfigLoader {
                     name,
                     spec,
                     baseUrl,
-                    resolve(str(node.get("api-key"), ""), errors, at + ".api-key"),
+                    str(node.get("api-key"), ""),
                     models,
                     weight,
                     doubleVal(price.get("input"), 0D),
@@ -171,33 +165,10 @@ public final class ConfigLoader {
             throw new ConfigException(sb.toString());
         }
 
-        return new FerryConfig(port, host, maxBodySize, providers, routes);
+        return new FerryConfig(providers, routes);
     }
 
     // ------------------------------------------------------------------ 取值
-
-    /**
-     * {@code ${ENV_VAR}} 必须能解析到，否则视为配置错误。
-     * 静默留空的结果是运行期一堆 401，排查成本远高于启动失败。
-     */
-    private static String resolve(String value, List<String> errors, String at) {
-        if (value == null || value.indexOf("${") < 0) {
-            return value;
-        }
-        Matcher matcher = ENV_PATTERN.matcher(value);
-        StringBuffer sb = new StringBuffer();
-        while (matcher.find()) {
-            String env = matcher.group(1);
-            String v = System.getenv(env);
-            if (v == null) {
-                errors.add(at + " 引用的环境变量未设置: " + env);
-                v = "";
-            }
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(v));
-        }
-        matcher.appendTail(sb);
-        return sb.toString();
-    }
 
     /**
      * 支持 {@code 500ms} / {@code 60s} / {@code 2m}，纯数字按毫秒处理。
@@ -216,27 +187,6 @@ public final class ConfigLoader {
             }
             if (text.endsWith("m")) {
                 return (int) (Double.parseDouble(text.substring(0, text.length() - 1)) * 60000);
-            }
-            return Integer.parseInt(text);
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-
-    /**
-     * 支持 {@code 8MB} / {@code 512KB}，纯数字按字节处理。
-     */
-    static int sizeBytes(Object o, int def) {
-        if (o == null) {
-            return def;
-        }
-        String text = String.valueOf(o).trim().toUpperCase();
-        try {
-            if (text.endsWith("MB")) {
-                return (int) (Double.parseDouble(text.substring(0, text.length() - 2)) * 1024 * 1024);
-            }
-            if (text.endsWith("KB")) {
-                return (int) (Double.parseDouble(text.substring(0, text.length() - 2)) * 1024);
             }
             return Integer.parseInt(text);
         } catch (NumberFormatException e) {

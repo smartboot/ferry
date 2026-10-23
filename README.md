@@ -136,17 +136,14 @@ M1 还没有鉴权，`Authorization` 头传了也不会校验。
 
 ## 配置示例
 
-```yaml
-server:
-  port: 8080
-  host: 0.0.0.0
-  max-body-size: 8MB
+监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（框架配置）；业务配置只有 `providers` 与 `routes`：
 
+```yaml
 providers:
   - name: qwen
     spec: openai                # 当前只支持 openai 兼容端点
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api-key: ${QWEN_API_KEY}
+    api-key: sk-demo-qwen
     models: [qwen-plus, qwen-max, qwen-turbo]
     weight: 100
     price: { input: 0.8, output: 2.0 }   # 元 / 百万 token
@@ -155,7 +152,7 @@ providers:
   - name: deepseek
     spec: openai
     base-url: https://api.deepseek.com/v1
-    api-key: ${DEEPSEEK_API_KEY}
+    api-key: sk-demo-deepseek
     models: [deepseek-chat, deepseek-reasoner]
     weight: 100
 

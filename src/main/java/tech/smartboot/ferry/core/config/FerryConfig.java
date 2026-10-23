@@ -21,31 +21,12 @@ import java.util.Set;
  * 永远不知道它是从文件、etcd 还是控制面来的。快照构建完即不可变，热加载是"整份替换"。
  */
 public final class FerryConfig {
-    private final int port;
-    private final String host;
-    private final int maxBodySize;
     private final Map<String, ProviderConfig> providers;
     private final List<RouteConfig> routes;
 
-    public FerryConfig(int port, String host, int maxBodySize,
-                       Map<String, ProviderConfig> providers, List<RouteConfig> routes) {
-        this.port = port;
-        this.host = host;
-        this.maxBodySize = maxBodySize;
+    public FerryConfig(Map<String, ProviderConfig> providers, List<RouteConfig> routes) {
         this.providers = Collections.unmodifiableMap(new LinkedHashMap<String, ProviderConfig>(providers));
         this.routes = Collections.unmodifiableList(new ArrayList<RouteConfig>(routes));
-    }
-
-    public int port() {
-        return port;
-    }
-
-    public String host() {
-        return host;
-    }
-
-    public int maxBodySize() {
-        return maxBodySize;
     }
 
     /**

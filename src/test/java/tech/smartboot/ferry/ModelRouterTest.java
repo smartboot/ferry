@@ -29,8 +29,6 @@ import java.util.Map;
  */
 public class ModelRouterTest {
     private static final String BASE_YAML = ""
-            + "server:\n"
-            + "  port: 18080\n"
             + "providers:\n"
             + "  - name: cheap\n"
             + "    base-url: http://127.0.0.1:19181\n"

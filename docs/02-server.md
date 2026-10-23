@@ -14,17 +14,19 @@ Ferry 的进程、路由、Bean 全部交给 [Feat Cloud](https://gitee.com/smar
 ConfigStore store = new ConfigStore(config);
 LatencyStats latency = new LatencyStats();
 ModelRouter router = new ModelRouter(store, latency);
-ChatProxy proxy = new ChatProxy(store, router, latency);
+ChatProxy proxy = new ChatProxy(router, latency);
 
 HttpServer server = FeatCloud.cloudServer(opt -> {
     opt.setPackages("tech.smartboot.ferry");   // 扫描 @Controller
-    opt.setMaxRequestSize(config.maxBodySize());
     opt.registerBean("configStore", store);     // 按字段名注入
     opt.registerBean("chatProxy", proxy);
 });
 
-server.listen(config.host(), config.port());    // host 不能省，listen(port) 会用默认值
+server.listen();                                // 监听地址来自 feat.yaml 的 server 段
 ```
+
+监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），编译期由 feat-cloud-aot 烘进
+`FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，避开 feat.yaml 的常驻端口。
 
 两条硬规则：
 

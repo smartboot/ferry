@@ -17,9 +17,6 @@ import tech.smartboot.ferry.core.config.FerryConfig;
  */
 public class ConfigLoaderTest {
     private static final String MINIMAL = ""
-            + "server:\n"
-            + "  port: 18080\n"
-            + "  host: 127.0.0.1\n"
             + "providers:\n"
             + "  - name: only\n"
             + "    base-url: http://127.0.0.1:19181/v1\n"
@@ -32,11 +29,24 @@ public class ConfigLoaderTest {
     @Test
     public void minimalConfigLoads() {
         FerryConfig config = ConfigLoader.load(MINIMAL);
-        Assert.assertEquals(18080, config.port());
-        Assert.assertEquals("host 要真的读进来，否则配置写了 127.0.0.1 也照样监听 0.0.0.0",
-                "127.0.0.1", config.host());
         Assert.assertEquals(1, config.providers().size());
         Assert.assertEquals(1, config.routes().size());
+    }
+
+    /**
+     * server 段属于 feat.yaml。留在 ferry.yaml 会被静默忽略，
+     * 用户以为改了端口实际没改——必须启动失败并指路。
+     */
+    @Test
+    public void serverSectionBelongsToFeatYaml() {
+        String yaml = "server:\n  port: 18080\n" + MINIMAL;
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("ferry.yaml 出现 server 段应当导致启动失败");
+        } catch (ConfigException e) {
+            Assert.assertTrue("错误信息要指向 feat.yaml: " + e.getMessage(),
+                    e.getMessage().contains("feat.yaml"));
+        }
     }
 
     /**
@@ -44,7 +54,7 @@ public class ConfigLoaderTest {
      * 静默走默认值的结果是"超时配置看起来改了，实际没改"。
      */
     @Test
-    public void misspelledFieldFailsFast() {
+    public void unknownProviderFieldFailsFast() {
         String yaml = MINIMAL.replace("    models: [m1]\n", "    models: [m1]\n    time-out: 5s\n");
         try {
             ConfigLoader.load(yaml);
@@ -52,17 +62,6 @@ public class ConfigLoaderTest {
         } catch (ConfigException e) {
             Assert.assertTrue("错误信息要指出是哪个字段: " + e.getMessage(),
                     e.getMessage().contains("time-out"));
-        }
-    }
-
-    @Test
-    public void unknownServerFieldFailsFast() {
-        String yaml = MINIMAL.replace("  host: 127.0.0.1\n", "  host: 127.0.0.1\n  shutdown-timeout: 120s\n");
-        try {
-            ConfigLoader.load(yaml);
-            Assert.fail("server 段的未知字段应当导致启动失败");
-        } catch (ConfigException e) {
-            Assert.assertTrue(e.getMessage().contains("shutdown-timeout"));
         }
     }
 

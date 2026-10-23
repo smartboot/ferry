@@ -23,7 +23,6 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.ferry.core.config.ConfigStore;
 import tech.smartboot.ferry.core.config.ProviderConfig;
 import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.core.route.LatencyStats;
@@ -51,7 +50,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * 上游统一走 {@link ChatModel#chat} / {@link ChatModel#chatStream}，URL、鉴权、超时、SSE 切帧都由 feat-ai 负责，
  * Ferry 不拼上游 HTTP、不解析上游 SSE。消息只搬文本（字符串或 {@code {type:text}} 数组），
- * {@code tool_calls} 与多模态不参与；流式拿不到 usage、断连取消不了上游——两条边界都记在 docs/09 §9.4。
+ * {@code tool_calls} 与多模态不参与；usage 拿不到（流式丢帧、非流式不解析）、断连取消不了上游——
+ * 这些边界都记在 docs/09 §9.4。
  * <p>
  * 四条不能妥协的约束：
  * <ol>
@@ -69,8 +69,12 @@ public final class ChatProxy {
     private static final String PATH_EMBEDDINGS = "/v1/embeddings";
     private static final String SSE_DATA = "data: ";
     private static final String SSE_END = "\n\n";
+    /**
+     * 请求体大小上限。以前是 ferry.yaml 的 server.max-body-size，
+     * server 段归 feat.yaml 后不再可配；需要可配时应在 feat.yaml 支持 long 字段。
+     */
+    private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
 
-    private final ConfigStore store;
     private final ModelRouter router;
     private final LatencyStats latency;
 
@@ -80,8 +84,7 @@ public final class ChatProxy {
      */
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
-    public ChatProxy(ConfigStore store, ModelRouter router, LatencyStats latency) {
-        this.store = store;
+    public ChatProxy(ModelRouter router, LatencyStats latency) {
         this.router = router;
         this.latency = latency;
     }
@@ -654,7 +657,7 @@ public final class ChatProxy {
     }
 
     private byte[] readBody(HttpRequest request) throws IOException {
-        int max = store.current().maxBodySize();
+        int max = MAX_BODY_SIZE;
         long contentLength = request.getContentLength();
         BodyInputStream in = request.getInputStream();
         if (contentLength > max) {

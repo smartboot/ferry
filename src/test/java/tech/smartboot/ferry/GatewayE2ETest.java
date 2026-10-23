@@ -40,9 +40,6 @@ public class GatewayE2ETest {
     private static final int BROKEN_PORT = 19183;
 
     private static final String CONFIG = ""
-            + "server:\n"
-            + "  port: " + GATEWAY_PORT + "\n"
-            + "  max-body-size: 1MB\n"
             + "providers:\n"
             + "  - name: broken\n"
             + "    base-url: http://127.0.0.1:" + BROKEN_PORT + "/v1\n"
@@ -74,7 +71,7 @@ public class GatewayE2ETest {
         cheap = MockUpstream.start(CHEAP_PORT, "cheap", false);
         strong = MockUpstream.start(STRONG_PORT, "strong", false);
         FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config);
+        ferry = Ferry.start(config, GATEWAY_PORT);
     }
 
     @AfterClass

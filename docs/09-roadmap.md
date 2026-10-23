@@ -66,10 +66,11 @@ Ferry 的目标：非流式附加 P99 < 5ms，流式附加 TTFT P99 < 20ms，4C8
 6. **`Message` 补齐 OpenAI 的 tool 消息** —— 现在只有 `role` + `content`，
    没有 `tool_calls`、`tool_call_id`、`name`，也没有 `ROLE_TOOL` 常量。M1 因此只搬文本消息
    （[03 §3.6](03-provider.md)）；Feat 要支持 agent 场景，这条迟早要补。
-7. **流式 `ChatResponse` 回填 `usage`** —— usage 帧是 `choices: []`，现在被 `parseStreamResponse`
-   直接 return；非流式已经可用。属于 M3 计量，不阻塞主链路。
+7. **`ChatResponse` 回填 `usage`** —— 流式：usage 帧是 `choices: []`，现在被 `parseStreamResponse`
+   直接 return；非流式：`parseResponse` 只取 `choices[0].message`，顶层 `usage` 也没有解析
+   （只对比了 AnthropicProvider）。属于 M3 计量，不阻塞主链路。
 
-第 1 条 M1 已用"网关补字段"绕开，代价是流式丢 usage 与 tool_calls 增量；
+第 1 条 M1 已用"网关补字段"绕开，代价是 usage 拿不到与 tool_calls 增量不转发；
 2 是噪声不是功能；4 是 M2 的性能前置；5 决定成本可控；6、7 是能力补齐。
 
 ## 9.5 和同类产品的关系
