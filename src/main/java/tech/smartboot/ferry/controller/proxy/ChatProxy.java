@@ -111,8 +111,7 @@ public final class ChatProxy {
      * @param candidates 选路结论：按序尝试的候选链（首个成功即返回）
      * @param payload    客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
      */
-    public void forward(HttpRequest request, CompletableFuture<Void> future,
-                        List<RouteStrategy> candidates, JSONObject payload) {
+    public void forward(HttpRequest request, CompletableFuture<Void> future, List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
         Ctx ctx = new Ctx(request, candidates, payload, stream, future);
         if (request instanceof HttpEndpoint) {
@@ -124,21 +123,18 @@ public final class ChatProxy {
     // ------------------------------------------------------------------ 调用
 
     private void attempt(final Ctx ctx) {
-        if (ctx.index >= ctx.candidates.size()) {
+        RouteStrategy strategy = ctx.candidates.removeFirst();
+        if (strategy == null) {
             String reason = ctx.lastError == null ? "所有上游均不可用" : ctx.lastError;
             Responder.error(ctx.request, 502, reason, "upstream_error", "no_available_provider");
             finish(ctx);
             return;
         }
 
-        final RouteStrategy candidate = ctx.candidates.get(ctx.index);
-        final int attemptId = ++ctx.attemptId;
-        ctx.candidate = candidate;
-        ctx.provider = candidate.getProvider();
-        ServiceConnection connection = serviceRegistry.connection(candidate.getProvider());
+        ctx.candidate = strategy;
+        ServiceConnection connection = serviceRegistry.connection(strategy.getProvider());
         if (connection == null) {
-            ctx.lastError = "创建上游请求失败(" + ctx.provider + ")";
-            ctx.index++;
+            ctx.lastError = "创建上游请求失败(" + strategy.getProvider() + ")";
             attempt(ctx);
             return;
         }
@@ -148,29 +144,28 @@ public final class ChatProxy {
 
         // 上游响应体：chunk 逐个回调（gzip 已透明解压），end=true 表示收完。
         // 200 = 透传（流式直写 / 非流式缓冲）；非 200 = 攒错误体，收完再降级。
-        rest.postJson(ctx.payload)
-                .onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
-                    if (ctx.attemptId != attemptId || ctx.finished.get()) {
-                        return;
-                    }
-                    try {
-                        onUpstreamBody(ctx, resp, bytes, end);
-                    } catch (Throwable t) {
-                        failAttempt(ctx, "转发上游响应失败: " + t.getMessage());
-                    }
-                });
+        rest.postJson(ctx.payload).onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
+            if (ctx.finished.get()) {
+                return;
+            }
+            try {
+                onUpstreamBody(ctx, resp, bytes, end);
+            } catch (Throwable t) {
+                failAttempt(ctx, "转发上游响应失败: " + t.getMessage());
+            }
+        });
         // future 终态兜底：传输层失败（连接中断等）走这里；正常收尾时 body 回调已处理完，
         // 这里只兜"没收到 end 但 future 已完成"的异常形状。
         rest.submit().whenComplete((resp, t) -> {
-            if (ctx.attemptId != attemptId || ctx.finished.get()) {
+            if (ctx.finished.get()) {
                 return;
             }
             if (t != null) {
                 String message = t.getMessage() == null ? t.toString() : t.getMessage();
-                failAttempt(ctx, "上游失败(" + ctx.provider + "): " + message);
+                failAttempt(ctx, "上游失败(" + strategy.getProvider() + "): " + message);
                 return;
             }
-            failAttempt(ctx, "上游响应提前结束(" + ctx.provider + ")");
+            failAttempt(ctx, "上游响应提前结束(" + strategy.getProvider() + ")");
         });
     }
 
@@ -181,8 +176,7 @@ public final class ChatProxy {
      * 上游响应体的每个 chunk。200 且流式：逐 chunk 写回（首个 chunk 时提交响应头）；
      * 200 且非流式：缓冲到收完再一次性写回；非 200：攒错误体，收完统一走失败/降级。
      */
-    private void onUpstreamBody(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse resp,
-                                byte[] bytes, boolean end) {
+    private void onUpstreamBody(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) {
         if (resp.statusCode() != 200) {
             if (bytes.length > 0 && ctx.errorBody.length() < MAX_ERROR_BODY) {
                 ctx.errorBody.append(new String(bytes, UTF8));
@@ -232,8 +226,7 @@ public final class ChatProxy {
         try {
             out.setHttpStatus(200, "OK");
             String contentType = upstream.getContentType();
-            out.setHeader("Content-Type", contentType != null && !contentType.isEmpty()
-                    ? contentType : "application/json;charset=utf-8");
+            out.setHeader("Content-Type", contentType != null && !contentType.isEmpty() ? contentType : "application/json;charset=utf-8");
             out.setHeader("Content-Length", String.valueOf(bytes.length));
             out.write(bytes);
         } catch (Throwable t) {
@@ -258,8 +251,7 @@ public final class ChatProxy {
         }
         ctx.lastError = message;
 
-        if (!ctx.committed && ctx.index + 1 < ctx.candidates.size()) {
-            ctx.index++;
+        if (!ctx.committed) {
             attempt(ctx);
             return;
         }
@@ -299,8 +291,7 @@ public final class ChatProxy {
                 message = body.length() > 200 ? body.substring(0, 200) + "..." : body;
             }
         }
-        return "上游失败(" + ctx.provider + "): HTTP " + resp.statusCode()
-                + (message == null ? "" : " " + message);
+        return "上游失败(" + ctx.candidate.getProvider() + "): HTTP " + resp.statusCode() + (message == null ? "" : " " + message);
     }
 
     // ------------------------------------------------------------------ 写回
@@ -321,8 +312,7 @@ public final class ChatProxy {
             HttpResponse out = ctx.request.getResponse();
             out.setHttpStatus(200, "OK");
             String contentType = upstream.getContentType();
-            out.setHeader("Content-Type", contentType != null && !contentType.isEmpty()
-                    ? contentType : "text/event-stream;charset=utf-8");
+            out.setHeader("Content-Type", contentType != null && !contentType.isEmpty() ? contentType : "text/event-stream;charset=utf-8");
             out.setHeader("Cache-Control", "no-cache");
             out.setHeader("X-Accel-Buffering", "no");
             // 立刻提交响应头，首字节才能第一时间到客户端
@@ -469,22 +459,15 @@ public final class ChatProxy {
          * 非 200 响应的错误体累积（提取 error.message 用）
          */
         private final StringBuilder errorBody = new StringBuilder(256);
-        private int index;
-        /**
-         * 候选序号。降级后自增，旧候选的迟到回调据此丢弃。
-         */
-        private volatile int attemptId;
         /**
          * 当前候选的未完成上游请求，断连时 close 它以取消上游
          */
         private volatile HttpRest rest;
         private volatile RouteStrategy candidate;
-        private volatile String provider;
         private volatile boolean committed;
         private volatile String lastError;
 
-        private Ctx(HttpRequest request, List<RouteStrategy> candidates,
-                    JSONObject payload, boolean stream, CompletableFuture<Void> future) {
+        private Ctx(HttpRequest request, List<RouteStrategy> candidates, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
             this.request = request;
             this.candidates = candidates;
             this.payload = payload;

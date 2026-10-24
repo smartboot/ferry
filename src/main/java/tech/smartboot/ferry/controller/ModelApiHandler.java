@@ -24,9 +24,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -242,7 +242,7 @@ final class ModelApiHandler implements RouterHandler {
             return Collections.emptyList();
         }
 
-        List<RouteStrategy> candidates = new ArrayList<>(model.getStrategies());
+        List<RouteStrategy> candidates = new LinkedList<>(model.getStrategies());
 
         // 主选按权重加权随机；其余按权重降序，就是降级次序
         RouteStrategy primary = pickByWeight(candidates);
