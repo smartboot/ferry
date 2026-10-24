@@ -93,8 +93,11 @@ public class GatewayController {
 
 1. **三层职责切分**：`ChatRoute` 是内部 Router 的**代理包装**——每个回调转交给
    Router，由它内部 match 并分发，自身零业务逻辑；`ApiRoute` 是模型 API 内的路由逻辑
-   （端点分发 + 请求体 model 精确匹配，选好候选链）；`ChatProxy` 是纯转发引擎
-   （上游调用、写回、失败降级、首包超时）；
+   （消费者 apiKey 鉴权 + 端点分发 + 请求体 model 精确匹配，选好候选链）；
+   `ChatProxy` 是纯转发引擎（上游调用、写回、失败降级、首包超时）；
+   `ApiRoute` 内部又分两段时序：**只看请求头的校验（鉴权 / 端点 / 方法）全部在
+   `onHeaderComplete` 裁决**——在这里写响应并 close 的话框架就不会再读 body、
+   也不会回调 `handle`，非法请求连 body 都不收；`handle` 只做 body 解析与转发；
 2. base-path 在装配期注册成 Router 的精确路由，尾挂一条 `/*` 兜底
    （打错的 URL 回 OpenAI 风格 404，而不是框架默认 404 页）。
    **路由变更（M2 热加载）时重新 build 一个 Router 替换 `volatile router` 即可**——

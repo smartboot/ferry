@@ -82,11 +82,14 @@ model-apis:
       - service: private
         model: qwen2-72b-instruct
 
-  # 独立入口：同名模型在这里只走自建。
-  # 给"内网专用入口 / 以后要独立鉴权的入口"用（鉴权 M2）。
+  # 独立入口：同名模型在这里只走自建。给"内网专用入口 / 要独立鉴权的入口"用。
+  # api-keys 即消费者鉴权：空/缺省 = 不鉴权；非空则请求必须带
+  # Authorization: Bearer <key> 且命中其中之一，头阶段（onHeaderComplete）直接裁决。
   - name: internal
     protocol: openai
     base-path: /internal
+    api-keys:
+      - sk-internal-demo-0001
     models:
       - name: qwen-plus
         providers:

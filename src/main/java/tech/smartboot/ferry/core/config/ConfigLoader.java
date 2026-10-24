@@ -133,7 +133,7 @@ public final class ConfigLoader {
     private static ModelApiConfig parseModelApi(Map<String, Object> node, String at,
                                                 Map<String, ServiceConfig> services, List<String> errors,
                                                 List<String> apiNames, List<String> basePaths) {
-        checkKeys(node, at, errors, "name", "protocol", "base-path", "first-token-timeout", "models", "fallback");
+        checkKeys(node, at, errors, "name", "protocol", "base-path", "first-token-timeout", "api-keys", "models", "fallback");
         String name = str(node.get("name"), "");
         if (name.isEmpty()) {
             errors.add(at + ".name 不能为空");
@@ -163,6 +163,22 @@ public final class ConfigLoader {
             errors.add(at + ".protocol 目前只支持 openai");
         }
         int firstTokenTimeoutMs = durationMs(node.get("first-token-timeout"), 0);
+
+        // 消费者 apiKey：空列表/缺省 = 不鉴权。错误信息只露前 4 位，密钥全文不进日志
+        List<String> apiKeys = new ArrayList<String>();
+        List<Object> apiKeyList = asList(node.get("api-keys"));
+        for (int j = 0; j < apiKeyList.size(); j++) {
+            String key = str(apiKeyList.get(j), "");
+            if (key.isEmpty()) {
+                errors.add(at + ".api-keys[" + j + "] 不能为空字符串");
+                continue;
+            }
+            if (apiKeys.contains(key)) {
+                errors.add(at + ".api-keys[" + j + "] 重复: " + mask(key));
+                continue;
+            }
+            apiKeys.add(key);
+        }
 
         List<ModelConfig> models = new ArrayList<ModelConfig>();
         List<Object> modelList = asList(node.get("models"));
@@ -253,7 +269,14 @@ public final class ConfigLoader {
             fallback.add(new FallbackConfig(service, model));
         }
 
-        return new ModelApiConfig(name, protocol, basePath, firstTokenTimeoutMs, models, fallback);
+        return new ModelApiConfig(name, protocol, basePath, firstTokenTimeoutMs, apiKeys, models, fallback);
+    }
+
+    /**
+     * 报错时指认"是哪一个 key"但不泄露全文：前 4 位 + 掩码。
+     */
+    private static String mask(String key) {
+        return key.length() <= 4 ? "****" : key.substring(0, 4) + "****";
     }
 
     // ------------------------------------------------------------------ 废弃段

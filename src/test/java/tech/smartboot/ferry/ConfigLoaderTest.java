@@ -37,6 +37,37 @@ public class ConfigLoaderTest {
         Assert.assertEquals("base-path 省略时是根入口 /", "", api.basePath());
         Assert.assertEquals("变体省略 model 时，上游模型名与模型条目同名",
                 "m1", api.model("m1").variants().get(0).upstreamModel());
+        Assert.assertFalse("api-keys 省略 = 不鉴权", api.authEnabled());
+    }
+
+    // ------------------------------------------------------------------ 消费者鉴权
+
+    @Test
+    public void apiKeysAreLoaded() {
+        String yaml = MINIMAL + ""
+                + "    api-keys:\n"
+                + "      - sk-first\n"
+                + "      - sk-second\n";
+        ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
+        Assert.assertTrue(api.authEnabled());
+        Assert.assertEquals(2, api.apiKeys().size());
+    }
+
+    @Test
+    public void duplicateApiKeyFailsFast() {
+        String yaml = MINIMAL + ""
+                + "    api-keys:\n"
+                + "      - sk-dup-1234\n"
+                + "      - sk-dup-1234\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("重复 api-key 应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue("错误信息要指认重复条目: " + e.getMessage(),
+                    e.getMessage().contains("api-keys"));
+            Assert.assertFalse("错误信息不能泄露 key 全文: " + e.getMessage(),
+                    e.getMessage().contains("sk-dup-1234"));
+        }
     }
 
     // ------------------------------------------------------------------ 路径唯一性

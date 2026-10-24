@@ -22,19 +22,24 @@ import tech.smartboot.ferry.server.proxy.ChatProxy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.security.MessageDigest;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 一个模型 API 内的路由逻辑：端点分发 + 模型匹配，选好候选链后交给
+ * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
  * {@link ChatProxy}（纯转发引擎）。
  * <p>
  * 一个模型 API 一个实例，挂在 {@link ChatRoute} 的内部路由表上——
  * 路由变更时随 Router 一起重建。职责边界：这里决定"打到哪"，{@code ChatProxy}
- * 决定"怎么转发、失败了怎么办"。
+ * 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
+ * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
+ * body 解析、模型匹配与转发。
  */
 final class ApiRoute implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    /** openai 协议的默认路由（挂在 base-path 之后） */
+    /**
+     * openai 协议的默认路由（挂在 base-path 之后）
+     */
     private static final String EP_CHAT = "/v1/chat/completions";
     private static final String EP_COMPLETIONS = "/v1/completions";
     private static final String EP_EMBEDDINGS = "/v1/embeddings";
@@ -60,60 +65,107 @@ final class ApiRoute implements RouterHandler {
     }
 
     /**
-     * 请求头到达时就把 body 切成"异步攒包"模式。
+     * 请求头到齐即裁决一切"只看头"的逻辑：消费者 apiKey 鉴权、端点分发、方法检查。
      * <p>
-     * 不做这一步，读 body 就是一次真实的 socket 读，会占住网络线程；
-     * 做了之后读 body 变成从内存缓冲区读，耗时与 body 大小相关而与网络无关。
-     * 只有带 Content-Length 的请求能这么干，chunked 只能退回同步读。
+     * 在这里写响应并 close 的话，框架检测到响应已关闭就不会继续读 body、也不会再回调
+     * {@code handle}（feat 自带 BasicAuthServerHandler 同款机制）——非法请求连 body
+     * 都不收，直接 401/404/405 掉头。通过全部校验的请求才切"异步攒包"模式，
+     * {@code handle} 里只剩解析 body、转发 provider 的逻辑。
      */
     @Override
     public void onHeaderComplete(HttpEndpoint request) throws IOException {
+        if (!authorized(request) || !precheck(request)) {
+            return;
+        }
+        // 通过校验的 chat 请求才需要攒 body：切成"异步攒包"模式后读 body 是从内存
+        // 缓冲区读（不占网络线程）；不带 Content-Length / chunked / 超大的退回同步读
         long contentLength = request.getContentLength();
         if (contentLength > 0 && contentLength <= MAX_ASYNC_BODY && request.getUpgrade() == null) {
             request.setUpgrade(new AsyncBodyReadUpgrade(request, (int) contentLength));
         }
     }
 
-    @Override
-    public void handle(Context ctx) throws Throwable {
-        handle(ctx, new CompletableFuture<Void>());
+    /**
+     * 消费者 apiKey 鉴权。入口没配 {@code api-keys} 时放行（M1 默认不鉴权）；
+     * 配了则要求 {@code Authorization: Bearer <key>}（裸 key 也认），命中任一配置 key 才放行。
+     * 比较用常量时间，避免靠响应时延逐字节猜 key。
+     *
+     * @return true = 放行；false = 已写 401 响应并关闭连接
+     */
+    private boolean authorized(HttpRequest request) {
+        if (!api.authEnabled()) {
+            return true;
+        }
+        String token = bearer(request.getHeader("Authorization"));
+        byte[] supplied = token.getBytes(UTF8);
+        for (String key : api.apiKeys()) {
+            if (MessageDigest.isEqual(key.getBytes(UTF8), supplied)) {
+                return true;
+            }
+        }
+        Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+        return false;
     }
 
-    @Override
-    public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
-        HttpRequest request = ctx.Request;
-        String endpoint = endpointOf(request);
+    /**
+     * 从 {@code Authorization} 头里取调用凭证：剥掉 {@code Bearer } 前缀（大小写不敏感），
+     * 没有前缀就当裸 key 处理。缺头返回空串（必然比对失败）。
+     */
+    private static String bearer(String authorization) {
+        if (authorization == null) {
+            return "";
+        }
+        String v = authorization.trim();
+        if (v.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return v.substring(7).trim();
+        }
+        return v;
+    }
 
-        // 端点分发：models 列表 / chat 主链路 / 已规划未实现的端点
+    /**
+     * 只依赖请求头的端点与方法分发：models 列表直接回、打错的端点回 404、
+     * 错误的方法回 405、已规划未实现的端点回 501。命中即写响应并 close。
+     *
+     * @return true = 是合法的 chat 请求，等 body 到齐后回调 {@code handle}
+     */
+    private boolean precheck(HttpRequest request) {
+        String endpoint = endpointOf(request);
         if (EP_MODELS.equals(endpoint)) {
             if (!"GET".equalsIgnoreCase(request.getMethod())) {
-                Responder.error(request, 405, "method not allowed: " + request.getMethod(),
-                        "invalid_request_error", "method_not_allowed");
+                Responder.error(request, 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
             } else {
                 Responder.json(request, 200, api.modelsJson());
             }
-            future.complete(null);
-            return;
+            return false;
         }
         if (!EP_CHAT.equals(endpoint) && !EP_COMPLETIONS.equals(endpoint) && !EP_EMBEDDINGS.equals(endpoint)) {
-            Responder.error(request, 404, "unknown endpoint: " + endpoint,
-                    "invalid_request_error", "unknown_endpoint");
-            future.complete(null);
-            return;
+            Responder.error(request, 404, "unknown endpoint: " + endpoint, "invalid_request_error", "unknown_endpoint");
+            return false;
         }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            Responder.error(request, 405, "method not allowed: " + request.getMethod(),
-                    "invalid_request_error", "method_not_allowed");
-            future.complete(null);
-            return;
+            Responder.error(request, 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
+            return false;
         }
         if (!EP_CHAT.equals(endpoint)) {
             // 已规划但 M1 不做的端点回 501，不该被当成 JSON 解析失败回 400
-            Responder.error(request, 501, "端点尚未实现: " + endpoint,
-                    "invalid_request_error", "not_implemented");
-            future.complete(null);
-            return;
+            Responder.error(request, 501, "端点尚未实现: " + endpoint, "invalid_request_error", "not_implemented");
+            return false;
         }
+        return true;
+    }
+
+    @Override
+    public void handle(Context ctx) {
+        throw new UnsupportedOperationException();
+    }
+
+    /**
+     * 走到这里的前提：{@code onHeaderComplete} 已通过鉴权与端点/方法校验。
+     * 这里只剩"读 body -> 解析 -> 模型匹配 -> 交给转发引擎"。
+     */
+    @Override
+    public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
+        HttpRequest request = ctx.Request;
 
         // 请求体解析
         JSONObject payload;
@@ -128,8 +180,7 @@ final class ApiRoute implements RouterHandler {
             future.complete(null);
             return;
         } catch (IOException e) {
-            Responder.error(request, 400, "读取请求体失败: " + e.getMessage(),
-                    "invalid_request_error", "body_read_error");
+            Responder.error(request, 400, "读取请求体失败: " + e.getMessage(), "invalid_request_error", "body_read_error");
             future.complete(null);
             return;
         }
@@ -144,9 +195,7 @@ final class ApiRoute implements RouterHandler {
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
         RouteDecision decision = modelRouter.decide(api, model);
         if (decision.isEmpty()) {
-            Responder.error(request, 404,
-                    "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
-                    "invalid_request_error", "model_not_found");
+            Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
         }

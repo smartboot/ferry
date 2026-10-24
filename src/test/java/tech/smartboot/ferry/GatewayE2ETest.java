@@ -67,6 +67,15 @@ public class GatewayE2ETest {
             + "    models:\n"
             + "      - name: big-model\n"
             + "        providers:\n"
+            + "          - service: strong\n"
+            // 鉴权入口：头阶段就要 apiKey，非法请求不收 body
+            + "  - name: secret\n"
+            + "    base-path: /secret\n"
+            + "    api-keys:\n"
+            + "      - sk-secret-e2e-0001\n"
+            + "    models:\n"
+            + "      - name: big-model\n"
+            + "        providers:\n"
             + "          - service: strong\n";
 
     private static HttpServer cheap;
@@ -153,6 +162,44 @@ public class GatewayE2ETest {
         Assert.assertTrue(resp.body.contains("not_implemented"));
     }
 
+    // ------------------------------------------------------------------ 消费者鉴权（头阶段裁决）
+
+    @Test
+    public void missingApiKeyIsRejectedInHeaderStage() throws Exception {
+        Resp resp = post("/secret/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}");
+        Assert.assertEquals(401, resp.status);
+        Assert.assertTrue(resp.body.contains("invalid_api_key"));
+    }
+
+    @Test
+    public void wrongApiKeyIsRejected() throws Exception {
+        Resp resp = post("/secret/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}",
+                "Bearer sk-wrong");
+        Assert.assertEquals(401, resp.status);
+    }
+
+    @Test
+    public void validBearerKeyPasses() throws Exception {
+        Resp resp = post("/secret/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}",
+                "Bearer sk-secret-e2e-0001");
+        Assert.assertEquals(200, resp.status);
+        Assert.assertEquals("strong", resp.header("x-ferry-provider"));
+    }
+
+    @Test
+    public void bareKeyWithoutBearerPrefixAlsoPasses() throws Exception {
+        Resp resp = post("/secret/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}",
+                "sk-secret-e2e-0001");
+        Assert.assertEquals(200, resp.status);
+    }
+
+    @Test
+    public void modelsEndpointIsAlsoProtected() throws Exception {
+        Resp resp = get("/secret/v1/models");
+        Assert.assertEquals(401, resp.status);
+        Assert.assertTrue(resp.body.contains("invalid_api_key"));
+    }
+
     @Test
     public void streamingPassesThroughAsSse() throws Exception {
         Resp resp = post("/v1/chat/completions",
@@ -167,8 +214,15 @@ public class GatewayE2ETest {
     // ------------------------------------------------------------------ HTTP
 
     private static Resp post(String path, String body) throws IOException {
+        return post(path, body, null);
+    }
+
+    private static Resp post(String path, String body, String authorization) throws IOException {
         HttpURLConnection conn = open("POST", path);
         conn.setRequestProperty("Content-Type", "application/json");
+        if (authorization != null) {
+            conn.setRequestProperty("Authorization", authorization);
+        }
         conn.setDoOutput(true);
         OutputStream out = conn.getOutputStream();
         out.write(body.getBytes(UTF8));

@@ -36,15 +36,22 @@ public final class ModelApiConfig {
      * 0 = 不启用。阿里云同款语义。
      */
     private final int firstTokenTimeoutMs;
+    /**
+     * 消费者 apiKey 白名单。空 = 该入口不鉴权（M1 默认）；非空则请求必须携带
+     * {@code Authorization: Bearer <key>} 且命中其中之一。校验在头阶段完成（见
+     * {@code ApiRoute#onHeaderComplete}），不合法的请求连 body 都不收。
+     */
+    private final List<String> apiKeys;
     private final List<ModelConfig> models;
     private final List<FallbackConfig> fallback;
 
     public ModelApiConfig(String name, String protocol, String basePath, int firstTokenTimeoutMs,
-                          List<ModelConfig> models, List<FallbackConfig> fallback) {
+                          List<String> apiKeys, List<ModelConfig> models, List<FallbackConfig> fallback) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = normalize(basePath);
         this.firstTokenTimeoutMs = firstTokenTimeoutMs;
+        this.apiKeys = Collections.unmodifiableList(new ArrayList<String>(apiKeys));
         this.models = Collections.unmodifiableList(new ArrayList<ModelConfig>(models));
         this.fallback = Collections.unmodifiableList(new ArrayList<FallbackConfig>(fallback));
     }
@@ -95,6 +102,20 @@ public final class ModelApiConfig {
 
     public int firstTokenTimeoutMs() {
         return firstTokenTimeoutMs;
+    }
+
+    /**
+     * 该入口是否启用消费者鉴权：配置了至少一个 apiKey 即启用。
+     */
+    public boolean authEnabled() {
+        return !apiKeys.isEmpty();
+    }
+
+    /**
+     * 允许调用本入口的消费者 apiKey 列表（配置原值，比较时做常量时间处理）。
+     */
+    public List<String> apiKeys() {
+        return apiKeys;
     }
 
     public ModelConfig model(String name) {
