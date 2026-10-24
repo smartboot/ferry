@@ -14,12 +14,11 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
+import tech.smartboot.ferry.controller.proxy.ChatProxy;
 import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
-import tech.smartboot.ferry.core.config.ModelRouteStrategy;
-import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.controller.proxy.ChatProxy;
+import tech.smartboot.ferry.core.config.RouteStrategy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -27,7 +26,6 @@ import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -73,10 +71,6 @@ final class ModelApiHandler implements RouterHandler {
      * server 段归 feat.yaml 后不再可配；需要可配时应在 feat.yaml 支持 long 字段。
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
-    /**
-     * fallback 追加的候选最多 3 跳。
-     */
-    private static final int MAX_FALLBACK = 3;
 
     private final ChatProxy proxy;
     private final ModelApiConfig api;
@@ -225,7 +219,7 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
-        List<Candidate> candidates = decide(model);
+        List<RouteStrategy> candidates = decide(model);
         if (candidates.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
@@ -242,61 +236,48 @@ final class ModelApiHandler implements RouterHandler {
      * {@link #api} 配置，不发请求、不碰线程，选路逻辑可以完全脱网单测（包内可见即为此）。
      * 三步语义见类注释。返回不可变列表，转发引擎只读。
      */
-    List<Candidate> decide(String requestModel) {
+    private List<RouteStrategy> decide(String requestModel) {
         ModelConfig model = api.model(requestModel);
         if (model == null) {
             return Collections.emptyList();
         }
 
-        List<Candidate> candidates = new ArrayList<Candidate>();
-        for (ModelRouteStrategy variant : model.variants()) {
-            candidates.add(new Candidate(variant.service(), variant.upstreamModel(), variant.weight()));
-        }
+        List<RouteStrategy> candidates = new ArrayList<>(model.getStrategies());
 
         // 主选按权重加权随机；其余按权重降序，就是降级次序
-        Candidate primary = pickByWeight(candidates);
+        RouteStrategy primary = pickByWeight(candidates);
         candidates.remove(primary);
-        Collections.sort(candidates, new Comparator<Candidate>() {
-            @Override
-            public int compare(Candidate a, Candidate b) {
-                return Integer.compare(b.weight(), a.weight());
-            }
-        });
+        candidates.sort((a, b) -> Integer.compare(b.weight(), a.weight()));
         candidates.add(0, primary);
 
         // fallback 是"用户显式声明的兜底"：逐条解析，追加在变体池之后；同一个候选只出现一次。
         // fallback 的 model 省略时沿用客户端请求的模型名（与变体的省略语义一致）。
         if (!api.fallback().isEmpty()) {
             Set<String> seen = new HashSet<String>();
-            for (Candidate c : candidates) {
-                seen.add(c.key());
+            for (RouteStrategy c : candidates) {
+                seen.add(c.getProvider() + " " + c.getModel());
             }
             int hops = 0;
             for (FallbackConfig fallback : api.fallback()) {
-                if (hops >= MAX_FALLBACK) {
-                    break;
+                if (seen.contains(fallback.getProvider() + " " + fallback.getModel())) {
+                    continue;
                 }
-                String upstreamModel = fallback.model().isEmpty() ? requestModel : fallback.model();
-                Candidate c = new Candidate(fallback.service(), upstreamModel, 0);
-                if (seen.add(c.key())) {
-                    candidates.add(c);
-                    hops++;
-                }
+                candidates.add(new RouteStrategy(fallback.getProvider(), fallback.getModel(), 0));
             }
         }
-        return Collections.unmodifiableList(candidates);
+        return candidates;
     }
 
-    private static Candidate pickByWeight(List<Candidate> candidates) {
+    private static RouteStrategy pickByWeight(List<RouteStrategy> candidates) {
         int total = 0;
-        for (Candidate c : candidates) {
+        for (RouteStrategy c : candidates) {
             total += Math.max(0, c.weight());
         }
         if (total <= 0) {
             return candidates.get(0);
         }
         int hit = ThreadLocalRandom.current().nextInt(total);
-        for (Candidate c : candidates) {
+        for (RouteStrategy c : candidates) {
             hit -= Math.max(0, c.weight());
             if (hit < 0) {
                 return c;

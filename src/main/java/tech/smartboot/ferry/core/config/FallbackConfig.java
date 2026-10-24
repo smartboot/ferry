@@ -6,9 +6,6 @@
 
 package tech.smartboot.ferry.core.config;
 
-import java.util.Collections;
-import java.util.List;
-
 /**
  * 模型 API 的兜底目标（阿里云 Fallback 策略的一条）：打到哪个服务、用哪个模型名。
  * <p>
@@ -16,27 +13,27 @@ import java.util.List;
  * 允许复用同一服务（配不同模型名）。
  */
 public final class FallbackConfig {
-    private final ServiceConfig service;
+    private final String provider;
     /**
      * 发给上游的真实模型名；空串 = 沿用请求命中的模型条目名。
      */
     private final String model;
 
-    public FallbackConfig(ServiceConfig service, String model) {
-        this.service = service;
+    public FallbackConfig(String provider, String model) {
+        this.provider = provider;
         this.model = model == null ? "" : model;
     }
 
-    public ServiceConfig service() {
-        return service;
+    public String getProvider() {
+        return provider;
     }
 
-    public String model() {
+    public String getModel() {
         return model;
     }
 
     @Override
     public String toString() {
-        return service.name() + '/' + (model.isEmpty() ? "*" : model);
+        return provider + '/' + (model.isEmpty() ? "*" : model);
     }
 }

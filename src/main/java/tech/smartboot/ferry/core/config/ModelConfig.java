@@ -15,23 +15,18 @@ import java.util.List;
  */
 public final class ModelConfig {
     private final String name;
-    private final List<ModelRouteStrategy> variants;
+    private final List<RouteStrategy> strategies;
 
-    public ModelConfig(String name, List<ModelRouteStrategy> variants) {
+    public ModelConfig(String name, List<RouteStrategy> strategies) {
         this.name = name;
-        this.variants = Collections.unmodifiableList(variants);
+        this.strategies = Collections.unmodifiableList(strategies);
     }
 
-    public String name() {
+    public String getName() {
         return name;
     }
 
-    public List<ModelRouteStrategy> variants() {
-        return variants;
-    }
-
-    @Override
-    public String toString() {
-        return name;
+    public List<RouteStrategy> getStrategies() {
+        return strategies;
     }
 }

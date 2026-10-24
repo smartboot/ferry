@@ -9,17 +9,17 @@ package tech.smartboot.ferry.core.config;
 /**
  * ModelAPI 中的路由策略
  */
-public final class ModelRouteStrategy {
+public final class RouteStrategy {
     private final String provider;
     /**
      * 发给上游的真实模型名。请求体里的 {@code model} 会被改写成它。
      */
-    private final String upstreamModel;
+    private final String model;
     private final int weight;
 
-    public ModelRouteStrategy(String provider, String upstreamModel, int weight) {
+    public RouteStrategy(String provider, String model, int weight) {
         this.provider = provider;
-        this.upstreamModel = upstreamModel;
+        this.model = model;
         this.weight = weight;
     }
 
@@ -27,8 +27,8 @@ public final class ModelRouteStrategy {
         return provider;
     }
 
-    public String upstreamModel() {
-        return upstreamModel;
+    public String getModel() {
+        return model;
     }
 
     public int weight() {
@@ -37,6 +37,6 @@ public final class ModelRouteStrategy {
 
     @Override
     public String toString() {
-        return provider + '/' + upstreamModel;
+        return provider + '/' + model;
     }
 }

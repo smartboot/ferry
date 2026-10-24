@@ -9,7 +9,7 @@ package tech.smartboot.ferry.core.config;
 /**
  * 一个上游服务（对标阿里云 AI 网关的"创建服务"）。不可变对象：
  * 只描述"怎么连"，不持有任何连接。提供哪些模型、什么权重由模型 API 的
- * 变体声明（{@link ModelRouteStrategy}），服务自己不声明模型清单。
+ * 变体声明（{@link RouteStrategy}），服务自己不声明模型清单。
  */
 public final class ServiceConfig {
     private final String name;

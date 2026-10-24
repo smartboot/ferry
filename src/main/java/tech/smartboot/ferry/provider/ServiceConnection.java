@@ -7,6 +7,8 @@
 package tech.smartboot.ferry.provider;
 
 import tech.smartboot.feat.core.client.HttpClient;
+import tech.smartboot.feat.core.client.HttpPost;
+import tech.smartboot.feat.core.common.FeatUtils;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 
 /**
@@ -32,8 +34,12 @@ public final class ServiceConnection {
     /**
      * 消息转发用的池化客户端。返回实例跨请求共享，调用方只发起请求、不碰生命周期。
      */
-    public HttpClient client() {
-        return client;
+    public HttpPost client() {
+        return client.post().header(header -> {
+            if (FeatUtils.isNotBlank(service.apiKey())) {
+                header.set("Authorization", "Bearer " + service.apiKey());
+            }
+        });
     }
 
     public ServiceConfig service() {

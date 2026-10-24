@@ -206,7 +206,7 @@ public final class ConfigLoader {
             }
             modelNames.add(modelName);
 
-            List<ModelRouteStrategy> variants = new ArrayList<ModelRouteStrategy>();
+            List<RouteStrategy> variants = new ArrayList<RouteStrategy>();
             List<Object> variantList = asList(mnode.get("providers"));
             if (variantList.isEmpty()) {
                 errors.add(mat + ".providers 不能为空（一个变体都没有的模型接不住流量）");
@@ -238,7 +238,7 @@ public final class ConfigLoader {
                 if (weight < 0) {
                     errors.add(vat + ".weight 不能为负数");
                 }
-                variants.add(new ModelRouteStrategy(serviceName, upstreamModel, weight));
+                variants.add(new RouteStrategy(serviceName, upstreamModel, weight));
             }
             models.add(new ModelConfig(modelName, variants));
         }
@@ -267,7 +267,7 @@ public final class ConfigLoader {
                 continue;
             }
             fallbackKeys.add(fallbackKey);
-            fallback.add(new FallbackConfig(service, model));
+            fallback.add(new FallbackConfig(serviceName, model));
         }
 
         return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback);

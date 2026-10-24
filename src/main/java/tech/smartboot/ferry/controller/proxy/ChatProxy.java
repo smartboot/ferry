@@ -11,7 +11,6 @@ import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
-import tech.smartboot.feat.core.client.Header;
 import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.client.HttpRest;
@@ -20,11 +19,11 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.config.ServiceConfig;
-import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.provider.ServiceRegistry;
 import tech.smartboot.ferry.controller.Responder;
+import tech.smartboot.ferry.core.config.ModelApiConfig;
+import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.provider.ServiceConnection;
+import tech.smartboot.ferry.provider.ServiceRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
@@ -116,14 +115,12 @@ public final class ChatProxy {
      * @param payload    客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
-                        ModelApiConfig api, String model, List<Candidate> candidates, JSONObject payload) {
+                        ModelApiConfig api, String model, List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
         Ctx ctx = new Ctx(request, api.name(), model, candidates, payload, stream, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
-        // 每请求打一条 INFO 会在高并发下变成 stdout 串行点，排障信息用 DEBUG 就够
-        LOGGER.debug("route {} -> {}", model, describe(ctx.api, model, candidates));
         attempt(ctx);
     }
 
@@ -137,35 +134,35 @@ public final class ChatProxy {
             return;
         }
 
-        final Candidate candidate = ctx.candidates.get(ctx.index);
+        final RouteStrategy candidate = ctx.candidates.get(ctx.index);
         final int attemptId = ++ctx.attemptId;
         ctx.candidate = candidate;
-        ctx.provider = candidate.service().name();
-
-        final HttpPost rest;
-        try {
-            rest = createRequest(candidate, ctx.payload);
-        } catch (Throwable t) {
-            ctx.lastError = "创建上游请求失败(" + ctx.provider + "): " + t.getMessage();
+        ctx.provider = candidate.getProvider();
+        ServiceConnection connection = serviceRegistry.connection(candidate.getProvider());
+        if (connection == null) {
+            ctx.lastError = "创建上游请求失败(" + ctx.provider + ")";
             ctx.index++;
             attempt(ctx);
             return;
         }
+        final HttpPost rest = connection.client();
+
         ctx.rest = rest;
 
         // 上游响应体：chunk 逐个回调（gzip 已透明解压），end=true 表示收完。
         // 200 = 透传（流式直写 / 非流式缓冲）；非 200 = 攒错误体，收完再降级。
-        rest.onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
-            if (ctx.attemptId != attemptId || ctx.finished.get()) {
-                return;
-            }
-            try {
-                onUpstreamBody(ctx, resp, bytes, end);
-            } catch (Throwable t) {
-                LOGGER.debug("转发上游响应失败 api={} model={}: {}", ctx.api, ctx.model, t.getMessage());
-                failAttempt(ctx, "转发上游响应失败: " + t.getMessage());
-            }
-        });
+        rest.postJson(ctx.payload)
+                .onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
+                    if (ctx.attemptId != attemptId || ctx.finished.get()) {
+                        return;
+                    }
+                    try {
+                        onUpstreamBody(ctx, resp, bytes, end);
+                    } catch (Throwable t) {
+                        LOGGER.debug("转发上游响应失败 api={} model={}: {}", ctx.api, ctx.model, t.getMessage());
+                        failAttempt(ctx, "转发上游响应失败: " + t.getMessage());
+                    }
+                });
         // future 终态兜底：传输层失败（连接中断等）走这里；正常收尾时 body 回调已处理完，
         // 这里只兜"没收到 end 但 future 已完成"的异常形状。
         rest.submit().whenComplete((resp, t) -> {
@@ -181,24 +178,6 @@ public final class ChatProxy {
         });
     }
 
-    /**
-     * 构造一次候选的上游请求。请求体 = 客户端原 payload 克隆后改写 {@code model}，
-     * 其余字段（messages / stream / tools / 未知字段）一个不动。
-     * 客户端从 {@link ServiceRegistry} 按候选的 service 取（连接复用、参数已在建池时调好）。
-     */
-    private HttpPost createRequest(Candidate candidate, JSONObject payload) {
-        final ServiceConfig service = candidate.service();
-        HttpClient client = serviceRegistry.connection(service).client();
-        JSONObject body = (JSONObject) payload.clone();
-        body.put("model", candidate.upstreamModel());
-        HttpPost rest = client.post(UPSTREAM_CHAT_PATH);
-        final String apiKey = service.apiKey();
-        if (apiKey != null && !apiKey.isEmpty()) {
-            rest.header((Header header) -> header.add("Authorization", "Bearer " + apiKey));
-        }
-        // 注意顺序：body().write 会触发请求提交，header 必须在此之前设置
-        return rest.postJson(body);
-    }
 
     // ------------------------------------------------------------------ 上游响应
 
@@ -260,7 +239,6 @@ public final class ChatProxy {
             out.setHeader("Content-Type", contentType != null && !contentType.isEmpty()
                     ? contentType : "application/json;charset=utf-8");
             out.setHeader("Content-Length", String.valueOf(bytes.length));
-            applyRouteHeaders(ctx);
             out.write(bytes);
         } catch (Throwable t) {
             onClientGone(ctx);
@@ -352,7 +330,6 @@ public final class ChatProxy {
                     ? contentType : "text/event-stream;charset=utf-8");
             out.setHeader("Cache-Control", "no-cache");
             out.setHeader("X-Accel-Buffering", "no");
-            applyRouteHeaders(ctx);
             // 立刻提交响应头，首字节才能第一时间到客户端
             out.getOutputStream().flush();
             ctx.committed = true;
@@ -363,37 +340,6 @@ public final class ChatProxy {
         }
     }
 
-    /**
-     * 路由结果写进响应头，客户端排障时能直接看到"这一跳打到哪、为什么"。
-     */
-    private static void applyRouteHeaders(Ctx ctx) {
-        HttpResponse out = ctx.request.getResponse();
-        out.setHeader("X-Ferry-Provider", ctx.provider);
-        out.setHeader("X-Ferry-Model", ctx.candidate.upstreamModel());
-        String trace = describe(ctx.api, ctx.model, ctx.candidates);
-        if (isAscii(trace)) {
-            out.setHeader("X-Ferry-Route", trace);
-        }
-    }
-
-    /**
-     * 形如 {@code api=chat model=qwen-plus chain=qwen/qwen-plus>private/qwen2-72b-instruct}，
-     * 前 3 跳足够定位问题，不把整条链塞进响应头。
-     */
-    private static String describe(String api, String model, List<Candidate> candidates) {
-        StringBuilder sb = new StringBuilder(96);
-        sb.append("api=").append(api)
-                .append(" model=").append(model)
-                .append(" chain=");
-        int limit = Math.min(candidates.size(), 3);
-        for (int i = 0; i < limit; i++) {
-            if (i > 0) {
-                sb.append('>');
-            }
-            sb.append(candidates.get(i));
-        }
-        return sb.toString();
-    }
 
     private boolean writeRaw(Ctx ctx, byte[] bytes) {
         try {
@@ -520,7 +466,7 @@ public final class ChatProxy {
         /**
          * 选路结论：按序尝试的候选链（不可变，{@code ApiRoute#decide} 的返回值）
          */
-        private final List<Candidate> candidates;
+        private final List<RouteStrategy> candidates;
         /**
          * 客户端原始请求体，每个候选克隆后改写 model 转发
          */
@@ -548,12 +494,12 @@ public final class ChatProxy {
          * 当前候选的未完成上游请求，断连时 close 它以取消上游
          */
         private volatile HttpRest rest;
-        private volatile Candidate candidate;
+        private volatile RouteStrategy candidate;
         private volatile String provider;
         private volatile boolean committed;
         private volatile String lastError;
 
-        private Ctx(HttpRequest request, String api, String model, List<Candidate> candidates,
+        private Ctx(HttpRequest request, String api, String model, List<RouteStrategy> candidates,
                     JSONObject payload, boolean stream, CompletableFuture<Void> future) {
             this.request = request;
             this.api = api;
