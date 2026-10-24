@@ -74,7 +74,7 @@ public final class ChatRoute implements RouterHandler {
      * 组装数据面并注册路由。字段注入完成之后才会执行，所以这里能安全使用 {@code configStore}。
      */
     @PostConstruct
-    void init() {
+    public void init() {
         this.router = buildRouter();
     }
 
