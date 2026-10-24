@@ -20,7 +20,6 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.controller.Responder;
-import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ServiceConnection;
 import tech.smartboot.ferry.provider.ServiceRegistry;
@@ -109,15 +108,13 @@ public final class ChatProxy {
     /**
      * 转发一条已完成选路的请求。
      *
-     * @param api        命中的模型 API（路由头信息）
-     * @param model      客户端请求的模型名（日志与 X-Ferry-Route 头用）
      * @param candidates 选路结论：按序尝试的候选链（首个成功即返回）
      * @param payload    客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
-                        ModelApiConfig api, String model, List<RouteStrategy> candidates, JSONObject payload) {
+                        List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        Ctx ctx = new Ctx(request, api.name(), model, candidates, payload, stream, future);
+        Ctx ctx = new Ctx(request, candidates, payload, stream, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -159,7 +156,6 @@ public final class ChatProxy {
                     try {
                         onUpstreamBody(ctx, resp, bytes, end);
                     } catch (Throwable t) {
-                        LOGGER.debug("转发上游响应失败 api={} model={}: {}", ctx.api, ctx.model, t.getMessage());
                         failAttempt(ctx, "转发上游响应失败: " + t.getMessage());
                     }
                 });
@@ -261,7 +257,6 @@ public final class ChatProxy {
             return;
         }
         ctx.lastError = message;
-        LOGGER.debug("上游失败 api={} model={}: {}", ctx.api, ctx.model, message);
 
         if (!ctx.committed && ctx.index + 1 < ctx.candidates.size()) {
             ctx.index++;
@@ -416,7 +411,6 @@ public final class ChatProxy {
                 // 连接可能尚未建立，close 只做尽力取消
             }
         }
-        LOGGER.debug("客户端断开，已取消上游 api={} model={} provider={}", ctx.api, ctx.model, ctx.provider);
     }
 
     private void detach(Ctx ctx) {
@@ -445,14 +439,6 @@ public final class ChatProxy {
         return false;
     }
 
-    private static boolean isAscii(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) > 0x7f) {
-                return false;
-            }
-        }
-        return true;
-    }
 
     // ------------------------------------------------------------------ 请求转发
 
@@ -461,8 +447,6 @@ public final class ChatProxy {
      */
     private static final class Ctx {
         private final HttpRequest request;
-        private final String api;
-        private final String model;
         /**
          * 选路结论：按序尝试的候选链（不可变，{@code ApiRoute#decide} 的返回值）
          */
@@ -499,11 +483,9 @@ public final class ChatProxy {
         private volatile boolean committed;
         private volatile String lastError;
 
-        private Ctx(HttpRequest request, String api, String model, List<RouteStrategy> candidates,
+        private Ctx(HttpRequest request, List<RouteStrategy> candidates,
                     JSONObject payload, boolean stream, CompletableFuture<Void> future) {
             this.request = request;
-            this.api = api;
-            this.model = model;
             this.candidates = candidates;
             this.payload = payload;
             this.stream = stream;
