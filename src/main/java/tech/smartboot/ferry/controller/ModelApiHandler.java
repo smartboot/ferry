@@ -55,7 +55,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），选路逻辑可以完全脱网单测。
  * 按观测指标选优（latency-first）属 M2，见 docs/05 §5.4。
  */
-final class ApiRoute implements RouterHandler {
+final class ModelApiHandler implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /**
      * openai 协议的默认路由（挂在 base-path 之后）
@@ -81,7 +81,7 @@ final class ApiRoute implements RouterHandler {
     private final ChatProxy proxy;
     private final ModelApiConfig api;
 
-    ApiRoute(ChatProxy proxy, ModelApiConfig api) {
+    ModelApiHandler(ChatProxy proxy, ModelApiConfig api) {
         this.proxy = proxy;
         this.api = api;
     }

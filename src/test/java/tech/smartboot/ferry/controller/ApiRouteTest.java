@@ -50,7 +50,7 @@ public class ApiRouteTest {
 
     private static List<Candidate> decide(String yaml, String model) {
         ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
-        return new ApiRoute(null, api).decide(model);
+        return new ModelApiHandler(null, api).decide(model);
     }
 
     @Test

@@ -29,7 +29,7 @@ public class GatewayController {
     private static final Logger LOGGER = LoggerFactory.getLogger(GatewayController.class);
 
     /**
-     * openai 协议的默认路由（挂在 base-path 之后），与 {@link ApiRoute} 的端点分发一致。
+     * openai 协议的默认路由（挂在 base-path 之后），与 {@link ModelApiHandler} 的端点分发一致。
      */
     private static final String[] OPENAI_ENDPOINTS = {"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/models"};
 
@@ -45,7 +45,7 @@ public class GatewayController {
     @Autowired
     private ChatProxy proxy;
     /**
-     * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ApiRoute}，尾挂一条 {@code /*}
+     * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ModelApiHandler}，尾挂一条 {@code /*}
      * 兜底。{@code volatile}：路由变更时重新 build 一个 Router 替换，在途请求持旧引用收尾。
      */
     private volatile Router router;
@@ -62,7 +62,7 @@ public class GatewayController {
     private Router buildRouter() {
         Router router = new Router();
         for (ModelApiConfig api : config.modelApis()) {
-            ApiRoute route = new ApiRoute(proxy, api);
+            ModelApiHandler route = new ModelApiHandler(proxy, api);
             String prefix = api.basePath();
             for (String endpoint : OPENAI_ENDPOINTS) {
                 router.route(prefix + endpoint, route);
