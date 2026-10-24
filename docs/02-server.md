@@ -182,9 +182,9 @@ Ferry 不另造异步框架，只把两端的 Future 串起来。
 feat-core 的 `HttpClient` 默认会为每个客户端自建 `AsynchronousChannelGroup`——**等于每条上游连接一组线程**，
 几百并发就 `unable to create new native thread`。客户端实例一多这个坑一定会踩到。
 
-Ferry 的做法（`provider/UpstreamIo` + `ChatProxy` 按 service 持池化客户端）：所有上游共享一个
-group，线程数 = `max(4, cores * 2)`；每个 service 一个 `HttpClient`，连接跨请求复用，
-`max-concurrency` 即该 service 的连接数上限（[ADR-0008](adr/0008-transparent-body-forwarding.md)）。
+Ferry 的做法（`provider/UpstreamIo` + `provider/ServiceRegistry` 按 service 持池化连接）：所有上游共享一个
+group，线程数 = `max(4, cores * 2)`；每个 service 一个 `ServiceConnection`（配置 + 池化 `HttpClient`），
+连接跨请求复用，`max-concurrency` 即该 service 的连接数上限（[ADR-0008](adr/0008-transparent-body-forwarding.md)）。
 
 ---
 

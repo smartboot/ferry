@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 /**
  * 上游 I/O 线程组的唯一来源。
  * <p>
- * 数据面按 service 持有池化的 {@code HttpClient}（{@code ChatProxy#createRequest}），
+ * 数据面按 service 持有池化的 {@code HttpClient}（{@code ServiceConnection} 建池时），
  * 每个客户端配置一次 {@code HttpOptions}：线程组换成共享的，超时与连接上限按
  * service 的声明注入。
  * <p>

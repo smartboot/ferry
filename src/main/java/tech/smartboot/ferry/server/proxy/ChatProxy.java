@@ -9,6 +9,7 @@ package tech.smartboot.ferry.server.proxy;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
+import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.core.client.Header;
 import tech.smartboot.feat.core.client.HttpClient;
@@ -22,7 +23,7 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.provider.UpstreamIo;
+import tech.smartboot.ferry.provider.ServiceRegistry;
 import tech.smartboot.ferry.server.Responder;
 
 import java.io.ByteArrayOutputStream;
@@ -42,8 +43,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <b>透明 body 透传</b>：请求体只改写 {@code model}（换候选时随上游模型名变化），
  * 其余字段原样送上游；上游响应按网络 chunk 原样写回，SSE 不切帧、不重组——
  * usage 帧、{@code tool_calls} 增量、logprobs 等此前经实体中转会丢的字段全部存活。
- * 上游统一走 feat-core 的 {@link HttpClient}（每个 service 一个池化实例，见 ADR-0008），
- * URL、鉴权头、连接池、超时由网关自己拼装。
+ * 上游统一走 feat-core 的 {@link HttpClient}（每 service 一个池化实例，由
+ * {@link ServiceRegistry} 集中持有，见 ADR-0008），URL、鉴权头由网关自己拼装。
  * <p>
  * 四条不能妥协的约束（与 docs/04 §4.1 一致）：
  * <ol>
@@ -84,13 +85,11 @@ public final class ChatProxy {
     private static final String UPSTREAM_CHAT_PATH = "/chat/completions";
 
     /**
-     * service 名 -> 池化客户端。一个 service 一个 {@link HttpClient}，
-     * 连接在多次请求间复用（maxConcurrency 即该 service 的连接数上限）。
-     * <p>
-     * 键用 service 名：同 base-url 的两个 service 也各有各的池与超时参数。
-     * M2 热加载换配置时需要按新一代配置重建并淘汰旧客户端（当前 M1 配置进程内不变）。
+     * Provider 连接的持有者（service 名 -> 池化 HttpClient）。连接的创建、复用与
+     * M2 的换代退役都归它，这里只取用。Bean 名 "serviceRegistry" 与字段名一致（注入硬规则）。
      */
-    private final Map<String, HttpClient> clients = new ConcurrentHashMap<String, HttpClient>();
+    @Autowired
+    private ServiceRegistry serviceRegistry;
 
     /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ApiRoute} 转发），
@@ -99,6 +98,13 @@ public final class ChatProxy {
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
     public ChatProxy() {
+    }
+
+    /**
+     * feat-cloud 的 @Autowired 注入点。
+     */
+    public void setServiceRegistry(ServiceRegistry serviceRegistry) {
+        this.serviceRegistry = serviceRegistry;
     }
 
     /**
@@ -178,14 +184,11 @@ public final class ChatProxy {
     /**
      * 构造一次候选的上游请求。请求体 = 客户端原 payload 克隆后改写 {@code model}，
      * 其余字段（messages / stream / tools / 未知字段）一个不动。
+     * 客户端从 {@link ServiceRegistry} 按候选的 service 取（连接复用、参数已在建池时调好）。
      */
     private HttpPost createRequest(Candidate candidate, JSONObject payload) {
         final ServiceConfig service = candidate.service();
-        HttpClient client = clients.computeIfAbsent(service.name(), name -> {
-            HttpClient created = new HttpClient(service.baseUrl());
-            UpstreamIo.tuning(service).accept(created.options());
-            return created;
-        });
+        HttpClient client = serviceRegistry.connection(service).client();
         JSONObject body = (JSONObject) payload.clone();
         body.put("model", candidate.upstreamModel());
         HttpPost rest = client.post(UPSTREAM_CHAT_PATH);
