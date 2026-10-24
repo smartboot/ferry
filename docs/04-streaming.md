@@ -8,8 +8,8 @@
 
 ## 4.1 四条铁律
 
-1. **零缓冲**：上游每个增量立刻写下游并 flush；
-2. **断连止损**：客户端断开 → 立即停止写回（`ChatModel` 没有取消句柄，停不掉上游，见 §4.4）；
+1. **零缓冲**：上游每个网络 chunk 立刻写下游并 flush；
+2. **断连止损**：客户端断开 → 停止写回**并取消上游**（关掉上游连接，生成被打断）；
 3. **未提交响应头才能降级**：一旦开始写 body，只能发错误事件或断开，不能改状态码；
 4. **回调用候选序号隔离**：降级后旧上游的迟到回调必须丢弃。
 
@@ -19,24 +19,23 @@
 
 | 位置 | API | 用法 |
 |---|---|---|
-| 上游 | `ChatModel#chatStream(messages, tools, listener)` | feat-ai 切 SSE 帧，网关拿 `onStreamResponse` 的文本增量 |
-| 下游 | `HttpResponse#write` + `flush` | 每个增量立刻包成一条 OpenAI chunk 写回 |
+| 上游 | `HttpRest#onResponseBody(Stream)` | feat-core 逐网络 chunk 回调原始字节（gzip 已透明解压），不切 SSE 帧 |
+| 下游 | `HttpResponse#write` + `flush` | 每个 chunk 原样写回，不做任何重组 |
 
 ```java
-model.chatStream(messages, null, new ChatStreamListener() {
-    @Override
-    public void onStreamResponse(String content) { writeDelta(ctx, "content", content); }
-
-    @Override
-    public void onReasoning(String content) { writeDelta(ctx, "reasoning_content", content); }
-
-    @Override
-    public void onCompletion(ChatResponse response) { finishStream(ctx, response); }
+rest.onResponseBody((resp, bytes, end) -> {
+    if (bytes.length > 0) {
+        ensureStreamCommitted(ctx, resp);   // 首个 chunk 时提交响应头
+        writeRaw(ctx, bytes);               // 原样写回 + flush
+    }
+    if (end) {
+        closeAndFinish(ctx);                // [DONE] 已随透传到达，收口
+    }
 });
 ```
 
-禁止 gzip、禁止攒批、禁止等 `[DONE]` 再回。首次写之前先提交响应头（200 + `text/event-stream`），
-之后每个增量只写 body 并 flush，不再改头。
+禁止 gzip、禁止攒批、禁止等 `[DONE]` 再回。首次写之前先提交响应头（200 + 透传上游的
+`Content-Type`），之后每个 chunk 只写 body 并 flush，不再改头。
 
 ## 4.3 背压（未实现）
 
@@ -51,15 +50,13 @@ feat-core 的 `HttpResponse` 没有 `isWritable`、`HttpRest` 没有 `pause`/`re
 ```java
 @Override
 public void onClose(HttpEndpoint endpoint) {
-    proxy.onConnectionClose(endpoint);   // 停止写回、释放在途记录
+    proxy.onConnectionClosed(endpoint);   // 停止写回 + 关掉上游连接
 }
 ```
 
-**缺口**：`ChatModel` 不暴露底层的 `HttpRest`，客户端断开后网关只能停止写回，
-上游仍会把这次回答生成完——费用照付。这不是正确性问题，但直接决定成本是否可控。
-
-要真正取消，需要 Feat 给 `ChatModel` 一个可取消句柄（例如 `chatStream` 返回可 `close()` 的
-`StreamHandle`）。已登记为 [09 §9.4](09-roadmap.md) 第 5 条；补齐后 `onConnectionClose` 只需多调一次 `close()`。
+断连即取消：`HttpRest#close()` 直接关掉上游连接，上游的生成被打断，费用不再照付。
+ADR-0002 承诺的这条钩子此前只有分发链路、`ChatProxy` 没接（`inflight` 表只写不读），
+改走 HttpClient 后一并接通。
 
 注意 [02 §2.3](02-server.md) 的细节：**断开这条路径不要 `complete()` future**。
 
@@ -67,9 +64,8 @@ public void onClose(HttpEndpoint endpoint) {
 
 | 情况 | 现状 |
 |---|---|
-| 非流式 | **拿不到**：`OpenAiProvider#parseResponse` 只取 `choices[0].message`，不解析顶层 `usage`（`FeatAiBoundaryTest` 已钉成断言） |
-| 流式 | **拿不到**：usage 帧是 `choices: []`，被 feat-ai 的流式解析丢弃；网关也不注入 `stream_options.include_usage`（注入了也读不到） |
-| 估算 / 断合计费 | M3 计量时再定，见 [06 §6.6](06-plugins-quota.md) |
+| 非流式 / 流式 | **原样透传**：usage 帧随响应体直接到达客户端，网关不经手、不丢帧（`choices: []` 的帧也一样） |
+| 网关侧计量 | 透传路径不解析 body；M3 计量时开旁路解析（见 [03 §3.6](03-provider.md) 边界清单） |
 
 ## 4.6 超时
 
@@ -83,34 +79,25 @@ public void onClose(HttpEndpoint endpoint) {
 `idle` 必须大于上游的最长静默时间，否则长回答会被网关自己掐断——这是配置事故的高发区，
 推理类模型要把 `timeout` 放宽（示例里 deepseek 用 120s）。total 超时暂未实现。
 
-## 4.7 保真：现状与目标
+## 4.7 保真
 
-客户端要的是 OpenAI 格式的 chunk，里面有 `id`、`model`、`delta.role`、`delta.tool_calls`、
-`finish_reason`、`usage`，而 `ChatStreamListener` 只给文本增量。
+**现状：透明转发。** 上游发什么、客户端收什么：`id` / `delta.tool_calls` 增量 /
+`finish_reason` / `usage` 全部是上游原值，网关不合成 chunk（唯一例外见 [03 §3.3](03-provider.md)：
+上游流中途断掉时补一个错误事件 + `[DONE]` 收流）。
 
-**现状：`ChatModel#chatStream` + 网关重组 chunk**。网关补齐 `id` / `object` / `created` / `model`，
-`finish_reason` 按有无 `tool_calls` 推断。
-**代价**：`usage` 帧拿不到，`delta.tool_calls` 增量不转发。
-
-**目标形态：给 feat-ai 提 PR**，把解析结果从 `String` 提升为结构化 `ChatChunk`，新增回调：
-
-```java
-default void onChunk(ChatChunk chunk) { }
-```
-
-合入后网关直接转发 chunk，重组逻辑退化为兜底。取舍与背景见 [ADR-0003](adr/0003-streaming-fidelity.md)、
-[ADR-0006](adr/0006-chatmodel-data-plane.md)。
+此前"网关重组 chunk + 等 feat-ai 提供 `onChunk` 回调"的路线（ADR-0003 / ADR-0006）
+已被透明转发取代，见 [ADR-0008](adr/0008-transparent-body-forwarding.md)。
 
 ## 4.8 验收
 
 | 项 | 标准 |
 |---|---|
 | 首字 | 单连接附加 TTFT < 15ms（同机 mock 口径） |
-| 结束 | 客户端能收到 `finish_reason` 与 `[DONE]` |
-| 断开 | 断开后立即停止写回；**上游取消**待 Feat 提供可取消句柄（§4.4） |
-| 计量 | 非流式 / 流式 usage 均待 Feat 回填（M3） |
+| 结束 | 客户端能收到 `finish_reason` 与 `[DONE]`；usage 帧原样到达 |
+| 断开 | 断开后立即停止写回并取消上游（§4.4） |
+| 计量 | usage 已到达客户端；网关侧计量 M3 |
 | 内存 | 1000 并发流式，堆增长 < 50MB |
 
 ---
 
-**相关文档**：[02 服务端](02-server.md) ｜ [05 路由与容灾](05-routing.md) ｜ [ADR-0003](adr/0003-streaming-fidelity.md)
+**相关文档**：[02 服务端](02-server.md) ｜ [05 路由与容灾](05-routing.md) ｜ [ADR-0008](adr/0008-transparent-body-forwarding.md)

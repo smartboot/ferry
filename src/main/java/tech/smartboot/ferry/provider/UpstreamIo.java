@@ -20,12 +20,12 @@ import java.util.function.Consumer;
 /**
  * 上游 I/O 线程组的唯一来源。
  * <p>
- * feat-ai 的 {@code Provider.createRequest} 内部用 {@code Feat.postJson(...)} 新建 HttpClient，
- * 客户端实例归它管，我们插不进去；但 {@code ChatOptions#httpOptions(Consumer)} 会在那之前被回调，
- * 于是可以把线程组换成共享的。
+ * 数据面按 service 持有池化的 {@code HttpClient}（{@code ChatProxy#createRequest}），
+ * 每个客户端配置一次 {@code HttpOptions}：线程组换成共享的，超时与连接上限按
+ * service 的声明注入。
  * <p>
- * 这一步不是调优而是保命：HttpClient 默认自建 {@link AsynchronousChannelGroup}，
- * 等于每个请求带一组线程，几百并发就 "unable to create new native thread"。
+ * 共享线程组不是调优而是保命：{@code HttpClient} 默认自建 {@link AsynchronousChannelGroup}，
+ * 等于每个客户端带一组线程，服务一多就 "unable to create new native thread"。
  */
 public final class UpstreamIo {
     private static final AsynchronousChannelGroup GROUP = createGroup();

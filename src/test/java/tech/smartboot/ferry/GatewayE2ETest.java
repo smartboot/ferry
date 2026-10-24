@@ -209,6 +209,26 @@ public class GatewayE2ETest {
                 resp.header("content-type").contains("text/event-stream"));
         Assert.assertTrue("SSE 帧必须完整透传", resp.body.contains("data: [DONE]"));
         Assert.assertTrue("每个 chunk 都要到客户端", resp.body.contains("part2"));
+        Assert.assertTrue("usage 帧（choices:[]）必须透传到客户端——这是透明转发的验收点",
+                resp.body.contains("\"choices\":[]") && resp.body.contains("\"usage\""));
+    }
+
+    /**
+     * 透明转发：除了按候选改写的 model，请求体其余字段（tool_calls 消息、
+     * 未知参数）必须一字不动地到达上游。这是相对 ChatModel 实体中转路线的核心收益。
+     */
+    @Test
+    public void unknownFieldsAndToolMessagesPassThrough() throws Exception {
+        Resp resp = post("/v1/chat/completions", "{\"model\":\"auto\",\"messages\":[{\"role\":\"assistant\","
+                + "\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\","
+                + "\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]}],"
+                + "\"max_tokens\":7,\"logit_bias\":{\"50256\":-100}}");
+        Assert.assertEquals(200, resp.status);
+        String upstream = MockUpstream.lastBody();
+        Assert.assertTrue("model 要被改写成候选声明的上游模型名: " + upstream,
+                upstream.contains("\"model\":\"small-model\""));
+        Assert.assertTrue("tool_calls 消息必须原样透传: " + upstream, upstream.contains("tool_calls"));
+        Assert.assertTrue("未知字段必须原样透传: " + upstream, upstream.contains("logit_bias"));
     }
 
     // ------------------------------------------------------------------ HTTP

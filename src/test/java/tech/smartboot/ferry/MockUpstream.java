@@ -24,12 +24,21 @@ import java.util.concurrent.CompletableFuture;
 /**
  * 一个假的 OpenAI 兼容上游，只做两件事：把收到的 model 原样回显、按 stream 决定返回 JSON 还是 SSE。
  * <p>
- * 测试断言"请求被路由到了哪个 provider 和哪个模型"，靠的就是回显的 model 与 {@code X-Mock-Provider} 头。
+ * 测试断言"请求被路由到了哪个 provider 和哪个模型"，靠的就是回显的 model 与 {@code X-Mock-Provider} 头；
+ * 断言"请求体透传"则靠 {@link #lastBody}（单 JVM 顺序执行，发完请求立刻读即可）。
  */
 final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
+    /**
+     * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
+     */
+    private static volatile String lastBody = "";
 
     private MockUpstream() {
+    }
+
+    static String lastBody() {
+        return lastBody;
     }
 
     static HttpServer start(final int port, final String name, final boolean fail) {
@@ -44,7 +53,9 @@ final class MockUpstream {
             @Override
             public void handle(HttpRequest request, CompletableFuture<Void> future) {
                 try {
-                    JSONObject payload = JSON.parseObject(new String(readBody(request), UTF8));
+                    byte[] raw = readBody(request);
+                    lastBody = new String(raw, UTF8);
+                    JSONObject payload = JSON.parseObject(lastBody);
                     if (fail) {
                         writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
                                 name);
@@ -94,7 +105,7 @@ final class MockUpstream {
 
     /**
      * 三个 content chunk + 一个 {@code choices:[]} 的 usage 帧 + [DONE]。
-     * 帧格式与 OpenAI 完全一致，网关要能在 feat-ai 丢掉 usage 帧之后照常收尾。
+     * 帧格式与 OpenAI 完全一致，usage 帧是网关透传路径的验收点：必须原样到达客户端。
      */
     private static void writeSse(HttpRequest request, String model) {
         HttpResponse response = request.getResponse();

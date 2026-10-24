@@ -13,8 +13,9 @@
 | [0003](0003-streaming-fidelity.md) | 流式主链路自建 `StreamPublisher`，同时推动上游加 `onChunk` | 被 [0006](0006-chatmodel-data-plane.md) 取代 | 流式、Provider |
 | [0004](0004-quota-single-node.md) | 限流先做单机，分布式后置 | 已接受 | 配额、多副本 |
 | [0005](0005-async-end-to-end.md) | 全链路异步，禁止阻塞 I/O 线程 | 已接受 | 线程模型、全部数据面代码 |
-| [0006](0006-chatmodel-data-plane.md) | 数据面统一使用 `FeatAI.chatModel` 调用上游 | 已接受 | 上游调用、流式、Feat 需求 |
+| [0006](0006-chatmodel-data-plane.md) | 数据面统一使用 `FeatAI.chatModel` 调用上游 | 被 [0008](0008-transparent-body-forwarding.md) 取代 | 上游调用、流式、Feat 需求 |
 | [0007](0007-model-api-config.md) | 配置结构以模型 API 为中心（对标阿里云 AI 网关） | 已接受 | 配置、路由、降级 |
+| [0008](0008-transparent-body-forwarding.md) | 协议同构下改用 feat-core HttpClient 做透明 body 转发 | 已接受 | 上游调用、流式、取消、连接池 |
 
 ## 什么时候写 ADR
 

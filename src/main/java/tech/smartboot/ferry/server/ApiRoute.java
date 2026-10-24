@@ -160,6 +160,16 @@ final class ApiRoute implements RouterHandler {
     }
 
     /**
+     * 连接断开 = 客户端不要这个回答了。转发给 {@code ChatProxy} 取消上游请求，
+     * 不让上游把没人要的生成继续跑完（ADR-0002 的"断连即取消"钩子，此前只有
+     * {@code onClose} 分发链路、没人接）。
+     */
+    @Override
+    public void onClose(HttpEndpoint request) {
+        proxy.onConnectionClosed(request);
+    }
+
+    /**
      * 走到这里的前提：{@code onHeaderComplete} 已通过鉴权与端点/方法校验。
      * 这里只剩"读 body -> 解析 -> 模型匹配 -> 交给转发引擎"。
      */

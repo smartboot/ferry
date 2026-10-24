@@ -1,6 +1,6 @@
 # ADR-0006：数据面统一使用 FeatAI 的 ChatModel 调用上游
 
-- 状态：已接受
+- 状态：被 [ADR-0008](0008-transparent-body-forwarding.md) 取代
 - 日期：2026-10
 - 相关：[03 Provider](../03-provider.md) ｜ [04 流式代理](../04-streaming.md) ｜ 取代：[ADR-0003](0003-streaming-fidelity.md)
 

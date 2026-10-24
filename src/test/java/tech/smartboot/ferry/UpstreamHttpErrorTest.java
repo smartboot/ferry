@@ -25,9 +25,9 @@ import java.nio.charset.Charset;
 /**
  * 上游返回 HTTP 500（而不是连接失败）时必须降级，且错误要能被客户端看见。
  * <p>
- * 这条路径和 {@code GatewayE2ETest} 的"连接被拒"不同：{@code ChatModel#chat} 对非 200
- * 不会抛异常，而是返回 {@code success=false} 的 {@code ChatResponse}，
- * {@code ChatProxy} 必须显式判断，否则会把一个 500 当成 200 的"空回答"发出去。
+ * 这条路径和 {@code GatewayE2ETest} 的"连接被拒"不同：非 200 要等错误体收完
+ * （提取 OpenAI 的 {@code error.message}）才裁决降级，最后一条候选失败时
+ * 该消息要透传进 502 的响应体，不能只回一句 upstream_unavailable。
  */
 public class UpstreamHttpErrorTest {
     private static final Charset UTF8 = Charset.forName("UTF-8");

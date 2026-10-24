@@ -19,13 +19,13 @@
 数据面入口依赖的"控制器方法返回 `RouterHandler`"是 2.4.3 才有的能力，2.4.2 会把它当普通对象
 做 JSON 序列化、静默错掉——这是最低版本线的来源。
 
-### Q2 · 流式转发走哪条路（已定：`ChatModel#chatStream`）
+### Q2 · 流式转发走哪条路（已定：透明 body 转发）
 
-早期在"`onSSE` 拿 data 原样转发"和"`onResponseBody` 自己解字节"之间摇摆。
-结论是**都不走**：数据面统一用 `FeatAI.chatModel(...)`，流式用 `ChatModel#chatStream` 的文本增量，
-由网关重新组装 OpenAI chunk。取舍见 [ADR-0006](adr/0006-chatmodel-data-plane.md)。
-
-代价是丢 `usage` 与 `delta.tool_calls` 增量，已作为 Feat 需求登记（[09 §9.4](09-roadmap.md)）。
+早期在"`onSSE` 拿 data 原样转发"和"`onResponseBody` 自己解字节"之间摇摆，中间一度统一到
+`FeatAI.chatModel(...)` + `ChatModel#chatStream` 文本增量、网关重组 chunk（ADR-0006）。
+当前结论（[ADR-0008](adr/0008-transparent-body-forwarding.md)）：协议同构下直接
+`onResponseBody` 逐网络 chunk 原样转发，SSE 不切帧不重组，`usage` 与 `delta.tool_calls`
+天然保留。`onSSE` 仍不用——它会把响应切帧成事件对象，透传要的是原始字节。
 
 ### Q4 · `/*` 返回 RouterHandler 是否可行（已定：可行，Feat 2.4.3）
 
@@ -41,8 +41,9 @@
 
 ### Q10 · `stream_options.include_usage` 要不要注入（已定：不注入）
 
-注入了也读不到——feat-ai 的流式解析会把 `choices: []` 的 usage 帧直接丢掉。与其让请求体里多一个
-无效果的字段，不如等 Feat 回填 usage（[09 §9.4](09-roadmap.md) 第 7 条）再一起做。
+透明转发不增删字段：客户端没写就不注入。usage 帧是否出现由客户端与上游约定；
+要 usage 的客户端自己带 `stream_options`，网关原样搬运（此前"注入了也读不到"的
+理由属于 ChatModel 路线，已随 [ADR-0008](adr/0008-transparent-body-forwarding.md) 作废）。
 
 ---
 

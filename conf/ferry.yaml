@@ -61,7 +61,6 @@ model-apis:
   - name: chat
     protocol: openai
     base-path: /
-    first-token-timeout: 60s            # 首包超时：流式第一个字节的最大等待，0 = 不启用
     models:
       # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
       - name: qwen-plus

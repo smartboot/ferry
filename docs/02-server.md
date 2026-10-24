@@ -162,11 +162,10 @@ Ferry 不另造异步框架，只把两端的 Future 串起来。
 
 | 场景 | Feat API |
 |---|---|
-| 非流式 | `ChatModel#chat(messages, tools)` → `CompletableFuture<ChatResponse>` |
-| 流式 | `ChatModel#chatStream(messages, tools, listener)` |
-| 连接参数 | `ChatOptions#baseUrl/apiKey/model/httpOptions` |
-| 其他参数 | `ChatOptions#extraBody` |
-| 失败 | Future 异常完成 / `ChatStreamListener#onError`；未提交响应头时可换下一个上游 |
+| 通用 | `HttpClient#post(uri)`（按 service 池化）→ `header` + `postJson` |
+| 流式接收 | `HttpRest#onResponseBody(Stream)`，逐网络 chunk 回调原始字节（gzip 已透明解压） |
+| 终态 | `submit()` 的 `CompletableFuture`：传输层异常完成；正常收尾由 `end=true` 先行 |
+| 失败 | Future 异常完成 / 非 200 错误体收完；未提交响应头时可换下一个上游 |
 
 ### 三条边界
 
@@ -177,11 +176,11 @@ Ferry 不另造异步框架，只把两端的 Future 串起来。
 ### 上游 I/O 线程组
 
 feat-core 的 `HttpClient` 默认会为每个客户端自建 `AsynchronousChannelGroup`——**等于每条上游连接一组线程**，
-几百并发就 `unable to create new native thread`。`ChatModel` 每请求新建客户端，这个坑一定会踩到。
+几百并发就 `unable to create new native thread`。客户端实例一多这个坑一定会踩到。
 
-Ferry 的做法（`provider/UpstreamIo`）：所有上游共享一个 group，线程数 = `max(4, cores * 2)`，
-通过 `ChatOptions#httpOptions` 注入，顺带设 connect / idle 超时与单客户端连接上限。
-连接复用做不了——`Provider#createRequest` 的新建行为在 feat-ai 内部（[09 §9.4](09-roadmap.md)）。
+Ferry 的做法（`provider/UpstreamIo` + `ChatProxy` 按 service 持池化客户端）：所有上游共享一个
+group，线程数 = `max(4, cores * 2)`；每个 service 一个 `HttpClient`，连接跨请求复用，
+`max-concurrency` 即该 service 的连接数上限（[ADR-0008](adr/0008-transparent-body-forwarding.md)）。
 
 ---
 

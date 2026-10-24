@@ -17,7 +17,7 @@ public final class ServiceConfig {
     /**
      * 上游根地址，必须写到 {@code /chat/completions} 之前那一层，例如
      * {@code https://api.deepseek.com/v1} 或 {@code https://dashscope.aliyuncs.com/compatible-mode/v1}。
-     * feat-ai 的 Provider 会在它后面直接拼端点路径。
+     * 转发引擎（{@code ChatProxy}）会在它后面直接拼端点路径。
      */
     private final String baseUrl;
     private final String apiKey;

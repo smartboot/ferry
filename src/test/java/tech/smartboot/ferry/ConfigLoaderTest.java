@@ -115,7 +115,9 @@ public class ConfigLoaderTest {
 
     @Test
     public void legacyModelsSectionIsRejected() {
-        String yaml = MINIMAL.replace("model-apis:", "models:").replace("name: chat\n", "");
+        // 整行删掉 "  - name: chat"：只删 "name: chat" 会留下悬挂的 "  - "，YAML 本身解析失败，
+        // 测的就不是"废弃段被拒"而是语法错误了
+        String yaml = MINIMAL.replace("model-apis:", "models:").replace("  - name: chat\n", "");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("顶层 models 段应当导致启动失败");
