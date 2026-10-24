@@ -20,7 +20,7 @@
 | 02 | [服务端：Feat Cloud](02-server.md) | 装配、`/*` 返回 RouterHandler、异步响应、body 读取 | 已实现 |
 | 03 | [服务对接：Feat AI](03-provider.md) | `ChatModel` 调用、能力边界、扩展厂商 | 已实现 |
 | 04 | [流式代理](04-streaming.md) | 零缓冲、断连止损、usage、保真路线 | 已实现 |
-| 05 | [路由与容灾](05-routing.md) | 模型 API（base-path 入口）、变体池、降级、首包超时；熔断待做 | 已实现 |
+| 05 | [路由与容灾](05-routing.md) | 模型 API（base-path 入口）、变体池、降级；熔断待做 | 已实现 |
 | 06 | [插件与配额](06-plugins-quota.md) | Filter 契约、执行顺序、预扣结算 | 设计（M2+） |
 | 07 | [缓存与内容安全](07-cache-guard.md) | 语义缓存、流式检测、MCP 托管 | 设计（M4+） |
 | 08 | [运行时](08-runtime.md) | 配置、可观测、部署、安全、信创 | 部分实现 |

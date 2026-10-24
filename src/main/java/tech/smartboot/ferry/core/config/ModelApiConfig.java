@@ -32,11 +32,6 @@ public final class ModelApiConfig {
     private final String name;
     private final String protocol;
     /**
-     * 首包超时（毫秒）：流式第一个字节的最大等待，超时视为本次尝试失败走降级。
-     * 0 = 不启用。阿里云同款语义。
-     */
-    private final int firstTokenTimeoutMs;
-    /**
      * 消费者 apiKey 白名单。空 = 该入口不鉴权（M1 默认）；非空则请求必须携带
      * {@code Authorization: Bearer <key>} 且命中其中之一。校验在头阶段完成（见
      * {@code ApiRoute#onHeaderComplete}），不合法的请求连 body 都不收。
@@ -45,12 +40,11 @@ public final class ModelApiConfig {
     private final List<ModelConfig> models;
     private final List<FallbackConfig> fallback;
 
-    public ModelApiConfig(String name, String protocol, String basePath, int firstTokenTimeoutMs,
+    public ModelApiConfig(String name, String protocol, String basePath,
                           List<String> apiKeys, List<ModelConfig> models, List<FallbackConfig> fallback) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = normalize(basePath);
-        this.firstTokenTimeoutMs = firstTokenTimeoutMs;
         this.apiKeys = Collections.unmodifiableList(new ArrayList<String>(apiKeys));
         this.models = Collections.unmodifiableList(new ArrayList<ModelConfig>(models));
         this.fallback = Collections.unmodifiableList(new ArrayList<FallbackConfig>(fallback));
@@ -98,10 +92,6 @@ public final class ModelApiConfig {
      */
     public String basePath() {
         return basePath;
-    }
-
-    public int firstTokenTimeoutMs() {
-        return firstTokenTimeoutMs;
     }
 
     /**

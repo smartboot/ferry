@@ -25,7 +25,6 @@
 model-apis:
   - name: chat                 # API 名
     base-path: /               # 入口路径（根）
-    first-token-timeout: 60s   # 首包超时，0 = 不启用
     models:
       - name: qwen-plus
         providers:             # 变体池：按 weight 分流，失败自动切池内下一个
@@ -64,9 +63,6 @@ model-apis:
 降级链 = 变体池降级序 + `fallback` 逐条解析（最多 3 跳，同候选去重）。
 `fallback` 的 `model` 省略 = 沿用请求命中的模型名。每个候选只试一次，
 全部失败回 502，`message` 带最后一个上游的错误。
-
-**首包超时**（`first-token-timeout`）也走这条降级链：流式第一个字节
-（非流式取响应到达）超过时限即视为本次尝试失败。已提交响应头的请求不打断。
 
 ## 5.4 熔断与健康检查（未实现）
 

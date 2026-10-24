@@ -224,12 +224,4 @@ public class ConfigLoaderTest {
             Assert.assertTrue(e.getMessage().contains("重复"));
         }
     }
-
-    @Test
-    public void firstTokenTimeoutParsesDuration() {
-        String yaml = MINIMAL.replace("  - name: chat\n", "  - name: chat\n    first-token-timeout: 1500ms\n");
-        ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
-        Assert.assertEquals(1500, api.firstTokenTimeoutMs());
-        Assert.assertEquals("不配置时首包超时不启用", 0, ConfigLoader.load(MINIMAL).modelApis().get(0).firstTokenTimeoutMs());
-    }
 }

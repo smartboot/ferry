@@ -21,7 +21,7 @@ M1 只在启动时加载一次。
 | 段 | 生效字段 |
 |---|---|
 | `services[]` | `name`、`protocol`、`base-url`、`api-key`、`timeout`、`max-concurrency` |
-| `model-apis[]` | `name`、`protocol`、`base-path`、`first-token-timeout`、`fallback`、`models`（`name`、`providers`：`service` / `model` / `weight`） |
+| `model-apis[]` | `name`、`protocol`、`base-path`、`api-keys`、`fallback`、`models`（`name`、`providers`：`service` / `model` / `weight`） |
 
 监听参数（`port` / `host`）属于框架配置，在 `src/main/resources/feat.yaml` 的 `server` 段设置，
 编译期由 feat-cloud-aot 烘进 `FeatApplication`。请求体大小上限固定 8MB（`ChatProxy#MAX_BODY_SIZE`），

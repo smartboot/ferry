@@ -30,7 +30,6 @@ M1 最初的配置是 provider 视角：provider 声明自己的模型清单 + �
   - `models[].providers[]` 是变体池：`service + model + weight`，`model` 省略 = 与条目同名
     （透传语义）。**一个模型名关联多个服务**，按权重分流、失败自动切换；
   - `fallback`：池子全挂后按序尝试（引用 `service + model`，最多 3 跳，可复用同一服务）；
-  - `first-token-timeout`：首包超时（阿里云同款语义），超时走降级链；
 - 语义模型名（auto 之类）是普通模型条目，不再有硬编码别名集合。
 
 价格字段与 cost-first 策略**不引入**：价格是 M3 计量的一部分。

@@ -36,12 +36,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -69,20 +63,6 @@ public final class ChatProxy {
     private static final String SSE_END = "\n\n";
 
     /**
-     * 首包超时的计时器（阿里云 first-token-timeout 语义）。单线程守护线程就够——
-     * 到点只做一次判断与一次异步降级，不承载数据面吞吐。
-     */
-    private static final ScheduledExecutorService FIRST_BYTE_TIMER = Executors.newSingleThreadScheduledExecutor(
-            new ThreadFactory() {
-                @Override
-                public Thread newThread(Runnable r) {
-                    Thread thread = new Thread(r, "ferry-first-byte-timer");
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            });
-
-    /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}，
      * 靠这张表把"客户端跑了"翻译成"停止写回"。
      */
@@ -94,7 +74,7 @@ public final class ChatProxy {
     /**
      * 转发一条已完成选路的请求。
      *
-     * @param api      命中的模型 API（首包超时、路由头信息）
+     * @param api      命中的模型 API（路由头信息）
      * @param decision 选路结论：候选链 + 客户端请求的模型名
      * @param payload  客户端原始请求体（从这里取 messages / stream 与透传参数）
      */
@@ -109,7 +89,7 @@ public final class ChatProxy {
         extra.remove("stream");
         extra.remove("messages");
 
-        Ctx ctx = new Ctx(request, api.name(), api.firstTokenTimeoutMs(), model, stream, messages, extra, decision, future);
+        Ctx ctx = new Ctx(request, api.name(), model, stream, messages, extra, decision, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -132,7 +112,6 @@ public final class ChatProxy {
         final int attemptId = ++ctx.attemptId;
         ctx.candidate = candidate;
         ctx.provider = candidate.service().name();
-        cancelFirstByteTimer(ctx);
 
         final ChatModel model;
         try {
@@ -168,12 +147,10 @@ public final class ChatProxy {
      * 非流式：{@code ChatModel#chat} 返回聚合后的 {@link ChatResponse}，网关按 OpenAI 结构写回。
      */
     private void startChat(final Ctx ctx, ChatModel model, final int attemptId) {
-        scheduleFirstByteTimer(ctx, attemptId);
         model.chat(ctx.messages, null).whenComplete((response, throwable) -> {
             if (ctx.attemptId != attemptId || ctx.finished.get()) {
                 return;
             }
-            cancelFirstByteTimer(ctx);
             if (throwable != null) {
                 onAttemptFailure(ctx, attemptId, throwable);
                 return;
@@ -232,12 +209,10 @@ public final class ChatProxy {
             }
         };
 
-        scheduleFirstByteTimer(ctx, attemptId);
         model.chatStream(ctx.messages, null, listener).whenComplete((response, throwable) -> {
             if (ctx.attemptId != attemptId || ctx.finished.get()) {
                 return;
             }
-            cancelFirstByteTimer(ctx);
             if (throwable != null) {
                 onAttemptFailure(ctx, attemptId, throwable);
                 return;
@@ -245,36 +220,6 @@ public final class ChatProxy {
             // 正常路径下 onCompletion 已经收尾；这里兜住"没有终止标记但流已结束"的情况。
             finishStream(ctx, response);
         });
-    }
-
-    // ------------------------------------------------------------------ 首包超时
-
-    /**
-     * 阿里云 first-token-timeout 语义：候选开始调用后，若在时限内没有向客户端写出第一个字节
-     * （流式）或拿到响应（非流式），视为本次尝试失败走降级。已提交响应头的不打断。
-     */
-    private void scheduleFirstByteTimer(final Ctx ctx, final int attemptId) {
-        if (ctx.firstTokenTimeoutMs <= 0) {
-            return;
-        }
-        final long timeoutMs = ctx.firstTokenTimeoutMs;
-        ctx.firstByteTimer = FIRST_BYTE_TIMER.schedule(new Runnable() {
-            @Override
-            public void run() {
-                if (ctx.attemptId == attemptId && !ctx.finished.get() && !ctx.committed) {
-                    onAttemptFailure(ctx, attemptId,
-                            new TimeoutException("首包超时(" + timeoutMs + "ms, " + ctx.provider + ")"));
-                }
-            }
-        }, timeoutMs, TimeUnit.MILLISECONDS);
-    }
-
-    private static void cancelFirstByteTimer(Ctx ctx) {
-        ScheduledFuture<?> timer = ctx.firstByteTimer;
-        if (timer != null) {
-            timer.cancel(false);
-            ctx.firstByteTimer = null;
-        }
     }
 
     /**
@@ -322,7 +267,6 @@ public final class ChatProxy {
         if (!ensureStreamCommitted(ctx)) {
             return;
         }
-        cancelFirstByteTimer(ctx);
         JSONObject delta = new JSONObject();
         delta.put(field, value);
         JSONObject choice = new JSONObject();
@@ -346,7 +290,6 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        cancelFirstByteTimer(ctx);
         if (!ensureStreamCommitted(ctx)) {
             detach(ctx);
             return;
@@ -508,7 +451,6 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        cancelFirstByteTimer(ctx);
         detach(ctx);
         finishFuture(ctx);
     }
@@ -527,7 +469,6 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        cancelFirstByteTimer(ctx);
         detach(ctx);
         LOGGER.debug("客户端断开，已停止写回 api={} model={} provider={}", ctx.api, ctx.model, ctx.provider);
     }
@@ -629,7 +570,6 @@ public final class ChatProxy {
     private static final class Ctx {
         private final HttpRequest request;
         private final String api;
-        private final int firstTokenTimeoutMs;
         private final String model;
         private final boolean stream;
         /**
@@ -658,17 +598,12 @@ public final class ChatProxy {
         private volatile String provider;
         private volatile boolean committed;
         private volatile String lastError;
-        /**
-         * 首包超时计时器；到点或首字节已写就取消。
-         */
-        private volatile ScheduledFuture<?> firstByteTimer;
 
-        private Ctx(HttpRequest request, String api, int firstTokenTimeoutMs, String model, boolean stream,
+        private Ctx(HttpRequest request, String api, String model, boolean stream,
                     List<Message> messages, JSONObject extra, RouteDecision decision,
                     CompletableFuture<Void> future) {
             this.request = request;
             this.api = api;
-            this.firstTokenTimeoutMs = firstTokenTimeoutMs;
             this.model = model;
             this.stream = stream;
             this.messages = messages;

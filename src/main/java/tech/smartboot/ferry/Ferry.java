@@ -148,8 +148,7 @@ public final class Ferry {
         System.out.println("  model-apis: " + config.modelApis().size());
         for (ModelApiConfig api : config.modelApis()) {
             System.out.println("    " + api.name() + "  base-path="
-                    + (api.basePath().isEmpty() ? "/" : api.basePath())
-                    + (api.firstTokenTimeoutMs() > 0 ? "  first-token-timeout=" + api.firstTokenTimeoutMs() + "ms" : ""));
+                    + (api.basePath().isEmpty() ? "/" : api.basePath()));
             for (ModelConfig model : api.models()) {
                 StringBuilder variants = new StringBuilder();
                 for (VariantConfig variant : model.variants()) {
