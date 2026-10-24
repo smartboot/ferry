@@ -17,7 +17,7 @@ import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
-import tech.smartboot.ferry.core.config.VariantConfig;
+import tech.smartboot.ferry.core.config.ModelRouteStrategy;
 import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.controller.proxy.ChatProxy;
 
@@ -249,7 +249,7 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         List<Candidate> candidates = new ArrayList<Candidate>();
-        for (VariantConfig variant : model.variants()) {
+        for (ModelRouteStrategy variant : model.variants()) {
             candidates.add(new Candidate(variant.service(), variant.upstreamModel(), variant.weight()));
         }
 

@@ -7,14 +7,14 @@
 package tech.smartboot.ferry.core.route;
 
 import tech.smartboot.ferry.core.config.ServiceConfig;
-import tech.smartboot.ferry.core.config.VariantConfig;
+import tech.smartboot.ferry.core.config.ModelRouteStrategy;
 
 /**
  * 一个可执行的选路结果：把请求打到哪个服务的哪个真实模型上。
  * <p>
  * 客户端请求的 {@code model} 与这里发给上游的 {@code upstreamModel} 可以不同——
  * 这正是"业务只认模型名、网关认厂商"的落点。权重来自变体声明
- * （{@link VariantConfig}），选路时直接读候选，不再回头查服务。
+ * （{@link ModelRouteStrategy}），选路时直接读候选，不再回头查服务。
  */
 public final class Candidate {
     private final ServiceConfig service;

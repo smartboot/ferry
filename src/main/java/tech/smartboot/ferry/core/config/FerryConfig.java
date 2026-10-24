@@ -148,7 +148,7 @@ public final class FerryConfig {
                     + (api.basePath().isEmpty() ? "/" : api.basePath()));
             for (ModelConfig model : api.models()) {
                 StringBuilder variants = new StringBuilder();
-                for (VariantConfig variant : model.variants()) {
+                for (ModelRouteStrategy variant : model.variants()) {
                     if (variants.length() > 0) {
                         variants.append(", ");
                     }

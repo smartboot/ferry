@@ -15,9 +15,9 @@ import java.util.List;
  */
 public final class ModelConfig {
     private final String name;
-    private final List<VariantConfig> variants;
+    private final List<ModelRouteStrategy> variants;
 
-    public ModelConfig(String name, List<VariantConfig> variants) {
+    public ModelConfig(String name, List<ModelRouteStrategy> variants) {
         this.name = name;
         this.variants = Collections.unmodifiableList(variants);
     }
@@ -26,7 +26,7 @@ public final class ModelConfig {
         return name;
     }
 
-    public List<VariantConfig> variants() {
+    public List<ModelRouteStrategy> variants() {
         return variants;
     }
 
