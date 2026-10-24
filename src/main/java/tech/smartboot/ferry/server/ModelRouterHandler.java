@@ -16,7 +16,7 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.core.config.ConfigStore;
+import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
 
@@ -36,8 +36,14 @@ import java.util.concurrent.CompletableFuture;
  * 那是"客户端放弃 → 取消上游 → 停止计费"的唯一触发点（见 ADR-0002）。
  * <p>
  * 生命周期（feat-cloud-aot 编译期生成、按阶段执行）：容器实例化 ->
- * {@code @Autowired} 注入外部 Bean（{@link ConfigStore}，携带运行时配置快照） ->
- * {@code @PostConstruct} 组装数据面对象链 -> {@code router} 注册为路由处理器。
+ * {@code @Autowired} 注入配置快照 Bean（{@link FerryConfig} 自身即 {@code @Bean("config")}
+ * 的实例，此时是尚未装载的引用） -> {@code @PostConstruct} 阶段按 order 依次执行：
+ * FerryConfig（order=0）先装载快照，本类（默认 order）再 buildRouter ->
+ * {@code router} 注册为路由处理器。
+ * <p>
+ * 配置快照只在 {@code @PostConstruct} 读一次，请求期读的是派生对象图（各
+ * {@link ApiRoute} 持有的模型 API 配置）。因此 M2 热加载不走"换引用"，而是
+ * 拿新快照重新 build Router（替换 {@link #router}）并重建 ChatProxy 的连接池。
  */
 @Bean
 public final class ModelRouterHandler implements RouterHandler {
@@ -51,10 +57,10 @@ public final class ModelRouterHandler implements RouterHandler {
     };
 
     /**
-     * 运行时配置快照，来自 {@code Ferry.start} 的外部 Bean 注册。
+     * 配置快照 Bean（{@code FerryConfig} 自带 {@code @Bean("config")}，不可变，见 ADR-0001）。
      */
     @Autowired
-    private ConfigStore configStore;
+    private FerryConfig config;
 
     /**
      * 转发引擎。跨路由表存活：连接断开等在途状态不属于任何一代路由表。
@@ -69,7 +75,7 @@ public final class ModelRouterHandler implements RouterHandler {
 
 
     /**
-     * 组装数据面并注册路由。字段注入完成之后才会执行，所以这里能安全使用 {@code configStore}。
+     * 组装数据面并注册路由。字段注入完成之后才会执行，所以这里能安全使用 {@code config}。
      */
     @PostConstruct
     public void init() {
@@ -78,7 +84,7 @@ public final class ModelRouterHandler implements RouterHandler {
 
     private Router buildRouter() {
         Router router = new Router();
-        for (ModelApiConfig api : configStore.current().modelApis()) {
+        for (ModelApiConfig api : config.modelApis()) {
             ApiRoute route = new ApiRoute(proxy, api);
             String prefix = api.basePath();
             for (String endpoint : OPENAI_ENDPOINTS) {
@@ -135,8 +141,8 @@ public final class ModelRouterHandler implements RouterHandler {
         }
     }
 
-    public void setConfigStore(ConfigStore configStore) {
-        this.configStore = configStore;
+    public void setConfig(FerryConfig config) {
+        this.config = config;
     }
 
     public void setProxy(ChatProxy proxy) {

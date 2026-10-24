@@ -1,7 +1,7 @@
 /*
  *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
  *
- *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
+ *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
 package tech.smartboot.ferry;
@@ -12,24 +12,16 @@ import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpServer;
 import tech.smartboot.ferry.core.config.ConfigException;
-import tech.smartboot.ferry.core.config.ConfigLoader;
-import tech.smartboot.ferry.core.config.ConfigStore;
-import tech.smartboot.ferry.core.config.FerryConfig;
-import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.config.ModelConfig;
-import tech.smartboot.ferry.core.config.ServiceConfig;
-import tech.smartboot.ferry.core.config.VariantConfig;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.function.Consumer;
 
 /**
  * 启动入口。M1 只有一条主链路：<b>数据面转发 + 模型路由</b>。
  * <p>
  * 鉴权 / 配额 / 缓存 / 内容安全 / 审计 / 管理面全部留空，等主链路跑通再接。
- * 装配分三块，别混在一起：
+ * 配置装载已下沉到数据面（{@code FerryConfigFactory} 的方法级 Bean，路径见 feat.yaml
+ * 的 {@code ferry.config}），main 只负责进程级生命周期：起服务、退码语义（配置错误
+ * exit 2）、优雅关停。装配分三块，别混在一起：
  * <ul>
  *   <li>{@code server.*}：路由与控制器（Feat Cloud 负责进程、路由、Bean）；</li>
  *   <li>{@code core.*}：配置快照与选路决策，纯内存、可裸测；</li>
@@ -39,27 +31,21 @@ import java.util.function.Consumer;
 public final class Ferry {
     private static final Logger LOGGER = LoggerFactory.getLogger(Ferry.class);
 
-    private final FerryConfig config;
     private final HttpServer server;
 
-    private Ferry(FerryConfig config, HttpServer server) {
-        this.config = config;
+    private Ferry(HttpServer server) {
         this.server = server;
     }
 
     public static void main(String[] args) {
-        Path configPath = resolveConfigPath(args);
-        if (!Files.exists(configPath)) {
-            System.err.println("[ferry] 配置文件不存在: " + configPath.toAbsolutePath());
-            System.exit(2);
-        }
         try {
-            Ferry ferry = start(ConfigLoader.loadFile(configPath));
-            ferry.printSummary(configPath);
-        } catch (ConfigException e) {
-            System.err.println("[ferry] 配置错误: " + e.getMessage());
-            System.exit(2);
+            start();
         } catch (Throwable t) {
+            ConfigException configError = asConfigException(t);
+            if (configError != null) {
+                System.err.println("[ferry] 配置错误: " + configError.getMessage());
+                System.exit(2);
+            }
             System.err.println("[ferry] 启动失败: " + t.getMessage());
             t.printStackTrace();
             System.exit(1);
@@ -69,23 +55,20 @@ public final class Ferry {
     /**
      * 供测试复用：同一份装配逻辑，测的就是线上跑的东西。监听地址由 feat.yaml 决定。
      */
-    public static Ferry start(FerryConfig config) throws Exception {
-        return start(config, -1);
+    public static Ferry start() throws Exception {
+        return start(-1);
     }
 
     /**
      * 测试需要避开 feat.yaml 里的常驻端口（8080），在这里注入。
+     * 配置路径由系统属性 {@code ferry.config} 指向测试各自的临时文件
+     * （见各测试 setUp——配置装载在容器里，测试用 sysprop 是唯一可变的运行期通道）。
      */
-    static Ferry start(FerryConfig config, int port) throws Exception {
-        final ConfigStore store = new ConfigStore(config);
-
+    static Ferry start(int port) throws Exception {
         HttpServer server = FeatCloud.cloudServer(new Consumer<CloudOptions>() {
             @Override
             public void accept(CloudOptions opt) {
                 opt.setPackages("tech.smartboot.ferry");
-                // 运行时配置快照只能外部注入：数据面 Bean（ChatRoute）从这里取，
-                // 在 @PostConstruct 里组装对象链并注册路由
-                opt.registerBean("configStore", store);
             }
         });
 
@@ -109,7 +92,8 @@ public final class Ferry {
             server.options().port(port);
         }
         server.listen();
-        return new Ferry(config, server);
+        System.out.println("  listen   : http://" + server.options().getHost() + ":" + server.options().getPort() + "/");
+        return new Ferry(server);
     }
 
     public void stop() {
@@ -120,51 +104,17 @@ public final class Ferry {
         }
     }
 
-    private static Path resolveConfigPath(String[] args) {
-        // 两种写法都收：java -jar ferry.jar conf/ferry.yaml / --config conf/ferry.yaml
-        if (args.length > 1 && "--config".equals(args[0])) {
-            return Paths.get(args[1]);
-        }
-        if (args.length > 0 && !args[0].startsWith("-")) {
-            return Paths.get(args[0]);
-        }
-        String env = System.getenv("FERRY_CONFIG");
-        return Paths.get(env == null || env.isEmpty() ? "conf/ferry.yaml" : env);
-    }
-
     /**
-     * 启动时把"谁会被路由到哪里"直接打出来。
-     * 路由错配是这类网关最常见的事故，让它在启动日志里就能被看见。
+     * 配置装载在容器里（FerryConfigFactory），{@code ConfigException} 会被 FeatCloud
+     * 包进 {@code FeatException("application start exception")}——沿 cause 链找回来，
+     * 保住"配置错误 -> exit 2 + 指路信息"的退码语义。
      */
-    private void printSummary(Path configPath) {
-        System.out.println();
-        System.out.println("  Ferry 0.1.0  (data plane, feat-cloud " + featVersion() + ")");
-        System.out.println("  config   : " + configPath.toAbsolutePath());
-        System.out.println("  listen   : http://" + server.options().getHost() + ":" + server.options().getPort());
-        System.out.println("  services : " + config.services().size());
-        for (ServiceConfig service : config.services().values()) {
-            System.out.println("    " + service.name() + "  " + service.baseUrl());
-        }
-        System.out.println("  model-apis: " + config.modelApis().size());
-        for (ModelApiConfig api : config.modelApis()) {
-            System.out.println("    " + api.name() + "  base-path="
-                    + (api.basePath().isEmpty() ? "/" : api.basePath()));
-            for (ModelConfig model : api.models()) {
-                StringBuilder variants = new StringBuilder();
-                for (VariantConfig variant : model.variants()) {
-                    if (variants.length() > 0) {
-                        variants.append(", ");
-                    }
-                    variants.append(variant);
-                }
-                System.out.println("      " + model.name() + "  <- " + variants);
+    private static ConfigException asConfigException(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            if (c instanceof ConfigException) {
+                return (ConfigException) c;
             }
         }
-        System.out.println();
-    }
-
-    private static String featVersion() {
-        String v = tech.smartboot.feat.Feat.VERSION;
-        return v == null ? "dev" : v;
+        return null;
     }
 }

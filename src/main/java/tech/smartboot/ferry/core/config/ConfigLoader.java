@@ -125,7 +125,9 @@ public final class ConfigLoader {
             throw new ConfigException(sb.toString());
         }
 
-        return new FerryConfig(services, modelApis);
+        FerryConfig config = new FerryConfig();
+        config.populate(services, modelApis);
+        return config;
     }
 
     // ------------------------------------------------------------------ 模型 API

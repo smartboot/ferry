@@ -1,5 +1,9 @@
 # Feat 框架自身的配置：编译期由 feat-cloud-aot 的注解处理器读取，运行时由 CloudOptions 应用。
 # 业务配置在 conf/ferry.yaml —— 两者不合并，业务配置只走 ConfigLoader 一个入口。
+ferry:
+  # ferry.yaml 的路径：@Value 编译期烘入 FerryConfig（改这里要重新编译）。
+  # 运行期换路径走系统属性 ferry.config 或环境变量 FERRY_CONFIG（优先级更高，不用重编译）
+  config: conf/ferry.yaml
 server:
   # 监听参数烘进 FeatApplication（只支持 ServerOptions 的 int/String 字段）
   port: 8080

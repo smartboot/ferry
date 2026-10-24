@@ -11,8 +11,6 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import tech.smartboot.feat.core.server.HttpServer;
-import tech.smartboot.ferry.core.config.ConfigLoader;
-import tech.smartboot.ferry.core.config.FerryConfig;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,6 +19,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -86,8 +86,11 @@ public class GatewayE2ETest {
     public static void setUp() throws Exception {
         cheap = MockUpstream.start(CHEAP_PORT, "cheap", false);
         strong = MockUpstream.start(STRONG_PORT, "strong", false);
-        FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config, GATEWAY_PORT);
+        // 配置装载在容器里（FerryConfigFactory），测试用系统属性指向各自的临时配置文件
+        Path config = Files.createTempFile("ferry-e2e-", ".yaml");
+        Files.write(config, CONFIG.getBytes(UTF8));
+        System.setProperty("ferry.config", config.toString());
+        ferry = Ferry.start(GATEWAY_PORT);
     }
 
     @AfterClass

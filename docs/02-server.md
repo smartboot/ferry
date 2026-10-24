@@ -11,25 +11,28 @@ Ferry 的进程、路由、Bean 全部交给 [Feat Cloud](https://gitee.com/smar
 `Ferry.start(config)` 是唯一的装配入口，测试也走它——测的就是线上跑的东西。
 
 ```java
-ConfigStore store = new ConfigStore(config);   // 运行时配置快照
-
 HttpServer server = FeatCloud.cloudServer(opt -> {
     opt.setPackages("tech.smartboot.ferry");   // 扫描 @Controller / @Bean
-    opt.registerBean("configStore", store);    // 运行时数据只能外部注入
 });
 
 server.listen();                                // 监听地址来自 feat.yaml 的 server 段
 ```
 
-数据面对象链（`ChatProxy` → 路由表）在 `ChatRoute` 自己身上组装：
-类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置与转发引擎，`@PostConstruct` 组装并注册路由
+配置快照不走外部注入：`FerryConfig` 自身就是 `@Bean(value = "config", order = 0)`，路径由
+`@Value` 从 feat.yaml 的 `ferry.config` 编译期烘入（默认 `conf/ferry.yaml`），运行期可用系统属性
+`ferry.config` 或环境变量 `FERRY_CONFIG` 覆盖。装载在 `@PostConstruct` 里完成——`order=0`
+先于数据面（默认 order=127）的 `@PostConstruct`，所以 buildRouter 读到的一定是已装载的快照
+（顺序错了也不会静默：getter 有未装载守卫，直接启动失败）。
+
+数据面对象链（`ChatProxy` → 路由表）在 `ModelRouterHandler` 自己身上组装：
+类级 `@Bean` 声明 Bean，`@Autowired` 注入配置快照与转发引擎，`@PostConstruct` 组装并注册路由
 （见 §2.2）。监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），
-编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，
-避开 feat.yaml 的常驻端口。
+编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(port)` 注入端口
+（避开 feat.yaml 的常驻端口），配置各自写临时文件后用系统属性 `ferry.config` 指过去。
 
 两条硬规则：
 
-1. `@Autowired` 按**字段名**注入，`registerBean` 的 key 必须和字段名一致；
+1. `@Autowired` 按**字段名**注入，Bean 名（`@Bean` 的 value / 方法名）必须和字段名一致；
 2. `FeatCloud.cloudServer()` 内部已经调过 `server.httpHandler(router)`，**不能再包一层 handler**。
 
 关停钩子只做追加，不覆盖 FeatCloud 自己注册的 `application.destroy()`——覆盖了就不会释放容器。
@@ -41,7 +44,7 @@ server.listen();                                // 监听地址来自 feat.yaml 
 public final class ChatRoute implements RouterHandler {
 
     @Autowired
-    private ConfigStore configStore;           // 外部 Bean：运行时配置快照
+    private FerryConfig config;                // 配置快照 Bean：FerryConfig 自带 @Bean("config")
 
     @Autowired
     private ChatProxy proxy;                   // @Bean 单例：跨路由表存活
@@ -54,7 +57,7 @@ public final class ChatRoute implements RouterHandler {
 
     private Router buildRouter() {
         Router router = new Router();
-        for (ModelApiConfig api : configStore.current().modelApis()) {
+        for (ModelApiConfig api : config.modelApis()) {
             ApiRoute route = new ApiRoute(proxy, api);     // 一个模型 API 一个子路由
             String prefix = api.basePath();                 // "" 或 "/internal"
             for (String endpoint : OPENAI_ENDPOINTS) {      // /v1/chat/completions 等

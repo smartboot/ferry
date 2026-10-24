@@ -11,8 +11,6 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import tech.smartboot.feat.core.server.HttpServer;
-import tech.smartboot.ferry.core.config.ConfigLoader;
-import tech.smartboot.ferry.core.config.FerryConfig;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,6 +19,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * 上游返回 HTTP 500（而不是连接失败）时必须降级，且错误要能被客户端看见。
@@ -64,8 +64,11 @@ public class UpstreamHttpErrorTest {
     public static void setUp() throws Exception {
         failing = MockUpstream.start(FAILING_PORT, "failing", true);
         good = MockUpstream.start(GOOD_PORT, "good", false);
-        FerryConfig config = ConfigLoader.load(CONFIG);
-        ferry = Ferry.start(config, GATEWAY_PORT);
+        // 配置装载在容器里（FerryConfigFactory），测试用系统属性指向各自的临时配置文件
+        Path config = Files.createTempFile("ferry-upstream-", ".yaml");
+        Files.write(config, CONFIG.getBytes(UTF8));
+        System.setProperty("ferry.config", config.toString());
+        ferry = Ferry.start(GATEWAY_PORT);
     }
 
     @AfterClass

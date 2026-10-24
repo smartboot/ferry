@@ -10,11 +10,17 @@
 
 ### 快照模型
 
-配置解析后构建**不可变快照** `FerryConfig`，由 `ConfigStore` 持有一个 `AtomicReference`，
-请求每次 `current()` 拿引用，全程无锁。为什么整份替换而不是增量命令，见 [ADR-0001](adr/0001-config-snapshot.md)。
+配置解析后构建**不可变快照** `FerryConfig`（ADR-0001 铁律：路由层与转发层只读）。
+快照本身就是容器 Bean（`@Bean("config", order = 0)`）：路径从 feat.yaml 的 `ferry.config` 经
+`@Value` 编译期烘入（默认 `conf/ferry.yaml`），运行期优先级为系统属性 `ferry.config`
+> 环境变量 `FERRY_CONFIG` > 烘入值。装载在 `@PostConstruct`（order=0，先于数据面的
+默认 order）完成；请求期真正被读的是由它派生的对象图——各 `ApiRoute`
+持有的模型 API 配置、`ChatProxy` 按 service 池化的连接。
 
-热加载（M2）：重新 `ConfigLoader.load`，校验通过后 `ref.set(next)`，失败就保留旧快照继续服务。
-M1 只在启动时加载一次。
+热加载（M2）因此不走"换引用"：派生对象图不会跟着一个 `AtomicReference` 自动换代，
+换掉引用只会静默失效。正确形态是显式重载——重新 `ConfigLoader.load`、校验通过后
+拿新快照 rebuild Router（替换 `volatile router`）并重建 `ChatProxy` 连接池，失败保留旧代
+继续服务。M1 只在启动时加载一次。
 
 ### 生效字段（M1）
 
