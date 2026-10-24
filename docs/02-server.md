@@ -21,8 +21,8 @@ HttpServer server = FeatCloud.cloudServer(opt -> {
 server.listen();                                // 监听地址来自 feat.yaml 的 server 段
 ```
 
-数据面对象链（`ModelRouter` → `ChatProxy` → `ChatRoute`）在 `ChatRoute` 自己身上组装：
-**类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置，`@PostConstruct` 组装对象链**
+数据面对象链（`ModelRouter` → `ChatProxy` → 路由表）在 `ChatRoute` 自己身上组装：
+类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置，`@PostConstruct` 组装并注册路由
 （见 §2.2）。监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），
 编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，
 避开 feat.yaml 的常驻端口。
@@ -34,7 +34,7 @@ server.listen();                                // 监听地址来自 feat.yaml 
 
 关停钩子只做追加，不覆盖 FeatCloud 自己注册的 `application.destroy()`——覆盖了就不会释放容器。
 
-## 2.2 数据面入口：`@Bean` 类 + `/*` 返回 RouterHandler
+## 2.2 数据面入口：`@Bean` 类 + 内部路由表
 
 ```java
 @Bean
@@ -43,14 +43,37 @@ public final class ChatRoute implements RouterHandler {
     @Autowired
     private ConfigStore configStore;           // 外部 Bean：运行时配置快照
 
-    private ChatProxy proxy;
+    private final ChatProxy proxy = new ChatProxy();   // 跨路由表存活
+    private volatile Router router;            // 内部路由表，变更时整表替换
 
     @PostConstruct
-    void init() {                              // 字段注入完成后组装对象链
-        this.proxy = new ChatProxy(configStore, new ModelRouter());
+    void init() {                              // 字段注入完成后注册路由
+        this.router = buildRouter();
     }
 
-    // onHeaderComplete / handle / onClose ...
+    private Router buildRouter() {
+        Router router = new Router();
+        for (ModelApiConfig api : configStore.current().modelApis()) {
+            ApiRoute route = new ApiRoute(new ModelRouter(), proxy, api);  // 一个模型 API 一个子路由
+            String prefix = api.basePath();                 // "" 或 "/internal"
+            for (String endpoint : OPENAI_ENDPOINTS) {      // /v1/chat/completions 等
+                router.route(prefix + endpoint, route);
+            }
+        }
+        router.route("/*", UnknownRoute.INSTANCE);          // 兜底：OpenAI 风格 404
+        return router;
+    }
+
+    // ChatRoute 只是 Router 的代理包装：Router 内部 match 并分发，这里原样转交
+    @Override
+    public void handle(Context ctx, CompletableFuture<Void> future) {
+        router.handle(ctx, future);
+    }
+
+    @Override
+    public void onClose(HttpEndpoint request) {
+        proxy.onConnectionClose(request);      // 连接级的，不走路由表
+    }
 }
 
 @Controller
@@ -66,25 +89,25 @@ public class GatewayController {
 }
 ```
 
-容器的阶段顺序（feat-cloud-aot 编译期生成）：实例化 Bean → `autowired` 字段注入 →
-`postConstruct` 初始化 → `router` 注册路由。所以 `dataPlane()` 被调用时 `chatRoute`
-一定完成了 `@PostConstruct`——这也是把对象链组装放进 `init()` 而不是构造器的原因：
-构造器执行时 `@Autowired` 字段还没注入。
+要点：
 
-`feat-cloud-aot` 在编译期把 `dataPlane()` 的返回值直接注册成路由处理器
-（`router.route("/*", bean.dataPlane())`），`ChatRoute` 因此成为 `serverHandler`，
-`onHeaderComplete` / `handle` / `onClose` 全派发到它。返回 `void` / `String` 时框架生成
-只实现 `handle()` 的匿名处理器，`onClose` 走默认空实现，"客户端断开 → 停止写回"直接失效。
-完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
-
-由此产生两条硬约束：
-
-1. **工厂方法不能有参数**——注册阶段只执行一次，此时没有 `Context` 可传，带参编译失败；
-2. **返回的必须是单例**——一次实例化、所有连接共享。模型、租户、流式开关一律在
-   `handle()` 里按请求算。
-
-`/*` 兜住所有路径，`ChatProxy` 按 base-path 命中模型 API 后自己分发端点
-（chat / models / 501 / 404）——模型列表是**按入口**变化的，精确路由表达不了。
+1. **三层职责切分**：`ChatRoute` 是内部 Router 的**代理包装**——每个回调转交给
+   Router，由它内部 match 并分发，自身零业务逻辑；`ApiRoute` 是模型 API 内的路由逻辑
+   （端点分发 + 请求体 model 精确匹配，选好候选链）；`ChatProxy` 是纯转发引擎
+   （上游调用、写回、失败降级、首包超时）；
+2. base-path 在装配期注册成 Router 的精确路由，尾挂一条 `/*` 兜底
+   （打错的 URL 回 OpenAI 风格 404，而不是框架默认 404 页）。
+   **路由变更（M2 热加载）时重新 build 一个 Router 替换 `volatile router` 即可**——
+   在途请求持着旧子路由的引用自然收尾；`ChatProxy`（连接级在途状态）跨路由表存活，不受换代影响；
+3. `feat-cloud-aot` 在编译期把 `dataPlane()` 的返回值注册成路由处理器
+   （`router.route("/*", bean.dataPlane())`），`ChatRoute` 因此成为 `serverHandler`，
+   `onHeaderComplete` / `handle` / `onClose` 全派发到它——返回普通方法的控制器只有
+   `handle()`，"客户端断开 → 停止写回"直接失效。完整分析见
+   [ADR-0002](adr/0002-data-plane-router.md)；
+4. 容器的阶段顺序（编译期生成）：实例化 Bean → `autowired` 字段注入 →
+   `postConstruct` 初始化 → `router` 注册路由——所以 `dataPlane()` 被调用时
+   `chatRoute` 一定完成了 `@PostConstruct`，这也是对象链组装放进 `init()`
+   而不是构造器的原因（构造器执行时 `@Autowired` 字段还没注入）。
 
 ## 2.3 异步响应生命周期
 

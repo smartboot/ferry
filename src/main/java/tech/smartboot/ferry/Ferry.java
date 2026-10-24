@@ -83,8 +83,8 @@ public final class Ferry {
             @Override
             public void accept(CloudOptions opt) {
                 opt.setPackages("tech.smartboot.ferry");
-                // 运行时配置快照只能外部注入：数据面对象链（ChatRoute/ChatProxy/ModelRouter）
-                // 在 GatewayController 的 @Bean 工厂方法里组装，参数从这里取
+                // 运行时配置快照只能外部注入：数据面 Bean（ChatRoute）从这里取，
+                // 在 @PostConstruct 里组装对象链并注册路由
                 opt.registerBean("configStore", store);
             }
         });

@@ -6,7 +6,6 @@
 
 package tech.smartboot.ferry.server.proxy;
 
-import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
@@ -17,24 +16,18 @@ import tech.smartboot.feat.ai.chat.entity.ChatResponse;
 import tech.smartboot.feat.ai.chat.entity.Message;
 import tech.smartboot.feat.ai.chat.entity.ToolCall;
 import tech.smartboot.feat.ai.chat.entity.Usage;
-import tech.smartboot.feat.core.common.io.BodyInputStream;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.ferry.core.config.ConfigStore;
-import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RouteDecision;
 import tech.smartboot.ferry.provider.UpstreamIo;
 import tech.smartboot.ferry.server.Responder;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,15 +45,14 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 数据面的转发核心：解析 -> 选路 -> {@code FeatAI.chatModel} 调用 -> 写回客户端 -> 失败降级。
+ * 数据面的转发引擎：调用上游 -> 写回客户端 -> 失败降级。**不做路由决策**——
+ * 端点分发与模型匹配在 {@code ApiRoute}（模型 API 内的路由逻辑）里完成，
+ * 这里拿到的是已经选好的候选链。
  * <p>
  * 上游统一走 {@link ChatModel#chat} / {@link ChatModel#chatStream}，URL、鉴权、超时、SSE 切帧都由 feat-ai 负责，
  * Ferry 不拼上游 HTTP、不解析上游 SSE。消息只搬文本（字符串或 {@code {type:text}} 数组），
  * {@code tool_calls} 与多模态不参与；usage 拿不到（流式丢帧、非流式不解析）、断连取消不了上游——
  * 这些边界都记在 docs/09 §9.4。
- * <p>
- * 入口按阿里云 Model API 的语义组织：请求 URI 先按 base-path 命中模型 API，
- * 请求体 {@code model} 与条目精确匹配，候选是变体池 + fallback 链。
  * <p>
  * 四条不能妥协的约束：
  * <ol>
@@ -73,18 +65,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ChatProxy {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatProxy.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    /** openai 协议的默认路由（挂在 base-path 之后） */
-    private static final String EP_CHAT = "/v1/chat/completions";
-    private static final String EP_COMPLETIONS = "/v1/completions";
-    private static final String EP_EMBEDDINGS = "/v1/embeddings";
-    private static final String EP_MODELS = "/v1/models";
     private static final String SSE_DATA = "data: ";
     private static final String SSE_END = "\n\n";
-    /**
-     * 请求体大小上限。以前是 ferry.yaml 的 server.max-body-size，
-     * server 段归 feat.yaml 后不再可配；需要可配时应在 feat.yaml 支持 long 字段。
-     */
-    private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
 
     /**
      * 首包超时的计时器（阿里云 first-token-timeout 语义）。单线程守护线程就够——
@@ -100,102 +82,25 @@ public final class ChatProxy {
                 }
             });
 
-    private final ConfigStore store;
-    private final ModelRouter router;
-
     /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}，
      * 靠这张表把"客户端跑了"翻译成"停止写回"。
      */
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
-    public ChatProxy(ConfigStore store, ModelRouter router) {
-        this.store = store;
-        this.router = router;
+    public ChatProxy() {
     }
 
-    public void handle(HttpRequest request, CompletableFuture<Void> future) {
-        // 1. 按 base-path 命中模型 API（最长前缀优先），得到入口内的端点路径
-        FerryConfig config = store.current();
-        ModelApiConfig api = config.matchApi(request.getRequestURI());
-        String endpoint = api == null ? request.getRequestURI() : api.strip(request.getRequestURI());
-        if (api == null || !endpoint.startsWith("/")) {
-            // /* 兜住了所有路径，这里必须显式收口：打错的 URL 回 404，
-            // 不该被当成 JSON 解析失败回 400。
-            Responder.error(request, 404, "unknown endpoint: " + request.getRequestURI(),
-                    "invalid_request_error", "unknown_endpoint");
-            future.complete(null);
-            return;
-        }
-
-        // 2. 端点分发：models 列表 / chat 主链路 / 已规划未实现的端点
-        if (EP_MODELS.equals(endpoint)) {
-            if (!"GET".equalsIgnoreCase(request.getMethod())) {
-                Responder.error(request, 405, "method not allowed: " + request.getMethod(),
-                        "invalid_request_error", "method_not_allowed");
-            } else {
-                Responder.json(request, 200, api.modelsJson());
-            }
-            future.complete(null);
-            return;
-        }
-        boolean known = EP_CHAT.equals(endpoint) || EP_COMPLETIONS.equals(endpoint) || EP_EMBEDDINGS.equals(endpoint);
-        if (!known) {
-            Responder.error(request, 404, "unknown endpoint: " + endpoint,
-                    "invalid_request_error", "unknown_endpoint");
-            future.complete(null);
-            return;
-        }
-        if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            Responder.error(request, 405, "method not allowed: " + request.getMethod(),
-                    "invalid_request_error", "method_not_allowed");
-            future.complete(null);
-            return;
-        }
-        if (!EP_CHAT.equals(endpoint)) {
-            // 已规划但 M1 不做的端点回 501，不该被当成 JSON 解析失败回 400
-            Responder.error(request, 501, "端点尚未实现: " + endpoint,
-                    "invalid_request_error", "not_implemented");
-            future.complete(null);
-            return;
-        }
-
-        // 3. 请求体解析
-        JSONObject payload;
-        try {
-            byte[] raw = readBody(request);
-            payload = JSON.parseObject(new String(raw, UTF8));
-            if (payload == null) {
-                throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
-            }
-        } catch (IllegalArgumentException e) {
-            Responder.error(request, 400, e.getMessage(), "invalid_request_error", "invalid_json");
-            future.complete(null);
-            return;
-        } catch (IOException e) {
-            Responder.error(request, 400, "读取请求体失败: " + e.getMessage(),
-                    "invalid_request_error", "body_read_error");
-            future.complete(null);
-            return;
-        }
-
-        String model = payload.getString("model");
-        if (model == null || model.isEmpty()) {
-            Responder.error(request, 400, "缺少 model 字段", "invalid_request_error", "missing_model");
-            future.complete(null);
-            return;
-        }
-
-        // 4. 选路：model 与入口的模型条目精确匹配
-        RouteDecision decision = router.decide(api, model);
-        if (decision.isEmpty()) {
-            Responder.error(request, 404,
-                    "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
-                    "invalid_request_error", "model_not_found");
-            future.complete(null);
-            return;
-        }
-
+    /**
+     * 转发一条已完成选路的请求。
+     *
+     * @param api      命中的模型 API（首包超时、路由头信息）
+     * @param decision 选路结论：候选链 + 客户端请求的模型名
+     * @param payload  客户端原始请求体（从这里取 messages / stream 与透传参数）
+     */
+    public void forward(HttpRequest request, CompletableFuture<Void> future,
+                        ModelApiConfig api, RouteDecision decision, JSONObject payload) {
+        String model = decision.model();
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
         // 消息走 Message 实体；其余参数原样透传给上游，只摘掉由 feat-ai 负责改写的 model / stream。
         List<Message> messages = toMessages(payload.getJSONArray("messages"));
@@ -726,42 +631,6 @@ public final class ChatProxy {
             return sb.length() == 0 ? null : sb.toString();
         }
         return null;
-    }
-
-    private byte[] readBody(HttpRequest request) throws IOException {
-        int max = MAX_BODY_SIZE;
-        long contentLength = request.getContentLength();
-        BodyInputStream in = request.getInputStream();
-        if (contentLength > max) {
-            throw new IllegalArgumentException("请求体过大: " + contentLength + " bytes，上限 " + max);
-        }
-        if (contentLength > 0) {
-            byte[] buf = new byte[(int) contentLength];
-            int offset = 0;
-            while (offset < buf.length) {
-                int read = in.read(buf, offset, buf.length - offset);
-                if (read < 0) {
-                    break;
-                }
-                offset += read;
-            }
-            if (offset == buf.length) {
-                return buf;
-            }
-            byte[] smaller = new byte[offset];
-            System.arraycopy(buf, 0, smaller, 0, offset);
-            return smaller;
-        }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
-        byte[] buf = new byte[4096];
-        int read;
-        while ((read = in.read(buf)) > 0) {
-            out.write(buf, 0, read);
-            if (out.size() > max) {
-                throw new IllegalArgumentException("请求体过大");
-            }
-        }
-        return out.toByteArray();
     }
 
     /**

@@ -39,27 +39,7 @@ public class ConfigLoaderTest {
                 "m1", api.model("m1").variants().get(0).upstreamModel());
     }
 
-    // ------------------------------------------------------------------ 入口匹配
-
-    @Test
-    public void matchApiPrefersLongestBasePath() {
-        String yaml = MINIMAL + ""
-                + "  - name: internal\n"
-                + "    base-path: /internal\n"
-                + "    models:\n"
-                + "      - name: m2\n"
-                + "        providers:\n"
-                + "          - service: only\n";
-        FerryConfig config = ConfigLoader.load(yaml);
-        Assert.assertEquals("根入口", "chat", config.matchApi("/v1/chat/completions").name());
-        Assert.assertEquals("最长前缀优先，内网入口不能被根入口吞掉",
-                "internal", config.matchApi("/internal/v1/chat/completions").name());
-        Assert.assertEquals("/internal/v1/models", "internal", config.matchApi("/internal/v1/models").name());
-
-        // 没有根入口的配置：根路径下的请求无处可去
-        String internalOnly = MINIMAL.replace("  - name: chat\n", "  - name: internal\n    base-path: /internal\n");
-        Assert.assertNull("入口之外没有匹配", ConfigLoader.load(internalOnly).matchApi("/v1/chat/completions"));
-    }
+    // ------------------------------------------------------------------ 路径唯一性
 
     @Test
     public void duplicateBasePathFailsFast() {

@@ -64,17 +64,9 @@ public final class ModelApiConfig {
     }
 
     /**
-     * 请求 URI 是否命中这个入口：URI 去掉 base-path 前缀后必须还是以 {@code /} 开头的路径。
-     * 前缀匹配是刻意的选择——入口按"最长 base-path 优先"选择，见 {@code FerryConfig#matchApi}。
-     */
-    public boolean matches(String uri) {
-        String suffix = strip(uri);
-        return suffix != null && suffix.startsWith("/");
-    }
-
-    /**
      * 去掉 base-path 前缀后的端点路径（如 {@code /v1/chat/completions}）；
-     * 不是本入口的 URI 返回 null。
+     * 不是本入口的 URI 返回 null。路由注册在装配期完成（见 {@code Routes}），
+     * 数据面拿到 {@code api} 时路径必然属于它。
      */
     public String strip(String uri) {
         if (basePath.isEmpty()) {

@@ -23,7 +23,9 @@ M1 最初的配置是 provider 视角：provider 声明自己的模型清单 + �
 - `services[]`（阿里云"创建服务"）只管"怎么连"：`protocol` / `base-url` / `api-key` / `timeout`；
 - `model-apis[]`（阿里云 Model API）是客户端的调用入口：
   - **路由 URL** = `base-path` + 协议默认路由（openai → `{base-path}/v1/chat/completions` 等）；
-    同一 `base-path + 路径`只能归属一个模型 API（路径唯一性），URI 按**最长 base-path** 命中入口；
+    同一 `base-path + 路径`只能归属一个模型 API（路径唯一性）。路由在装配期注册进
+    `ChatRoute` 的内部 Router（一个模型 API 一个 `ApiRoute` 子路由，`Router#match` 分发），
+    数据面不做路径前缀匹配——配置变更时重新 build 一张路由表整表替换；
   - `models[]`：请求体 `model` 与条目名**精确匹配**；
   - `models[].providers[]` 是变体池：`service + model + weight`，`model` 省略 = 与条目同名
     （透传语义）。**一个模型名关联多个服务**，按权重分流、失败自动切换；

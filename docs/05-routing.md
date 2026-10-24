@@ -14,8 +14,8 @@
 - **路由 URL** = `base-path` + 协议默认路由。openai 协议下是
   `{base-path}/v1/chat/completions`、`{base-path}/v1/completions`、`{base-path}/v1/models`；
 - 同一 `base-path + 路径`只能归属一个模型 API（**路径唯一性**，配置加载时校验）；
-- 请求 URI 按**最长 base-path 优先**命中入口（`/` 与 `/internal` 并存时，`/internal/...`
-  归内网入口，不会被根入口吞掉）；
+- 路由在装配期注册进 `ChatRoute` 的**内部 Router**（一个模型 API 一个 `ApiRoute` 子路由，
+  请求进来时 `Router#match` 直接命中，见 [02 §2.2](02-server.md)）——数据面不做路径前缀匹配；
 - 命中入口后，请求体的 `model` 与 `models[].name` **精确匹配**——未声明的名字回 404
   （错误信息列出该入口可用模型），不静默改路；
 - 命中条目的**变体池**就是候选链：`service + model + weight`，`model` 省略则与条目同名

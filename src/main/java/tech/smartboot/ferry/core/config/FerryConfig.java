@@ -44,23 +44,4 @@ public final class FerryConfig {
     public List<ModelApiConfig> modelApis() {
         return modelApis;
     }
-
-    /**
-     * 请求 URI 命中的模型 API：**最长 base-path 优先**。
-     * {@code /} 与 {@code /internal} 并存时，{@code /internal/v1/chat/completions}
-     * 必须归 {@code /internal}，否则"内网入口"会被根入口吞掉。
-     * 没有任何入口匹配返回 null。
-     */
-    public ModelApiConfig matchApi(String uri) {
-        ModelApiConfig best = null;
-        for (ModelApiConfig api : modelApis) {
-            if (!api.matches(uri)) {
-                continue;
-            }
-            if (best == null || api.basePath().length() > best.basePath().length()) {
-                best = api;
-            }
-        }
-        return best;
-    }
 }
