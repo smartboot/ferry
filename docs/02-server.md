@@ -21,8 +21,8 @@ HttpServer server = FeatCloud.cloudServer(opt -> {
 server.listen();                                // 监听地址来自 feat.yaml 的 server 段
 ```
 
-数据面对象链（`ModelRouter` → `ChatProxy` → 路由表）在 `ChatRoute` 自己身上组装：
-类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置，`@PostConstruct` 组装并注册路由
+数据面对象链（`ChatProxy` → 路由表）在 `ChatRoute` 自己身上组装：
+类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置与转发引擎，`@PostConstruct` 组装并注册路由
 （见 §2.2）。监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），
 编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，
 避开 feat.yaml 的常驻端口。
@@ -43,7 +43,8 @@ public final class ChatRoute implements RouterHandler {
     @Autowired
     private ConfigStore configStore;           // 外部 Bean：运行时配置快照
 
-    private final ChatProxy proxy = new ChatProxy();   // 跨路由表存活
+    @Autowired
+    private ChatProxy proxy;                   // @Bean 单例：跨路由表存活
     private volatile Router router;            // 内部路由表，变更时整表替换
 
     @PostConstruct
@@ -54,7 +55,7 @@ public final class ChatRoute implements RouterHandler {
     private Router buildRouter() {
         Router router = new Router();
         for (ModelApiConfig api : configStore.current().modelApis()) {
-            ApiRoute route = new ApiRoute(new ModelRouter(), proxy, api);  // 一个模型 API 一个子路由
+            ApiRoute route = new ApiRoute(proxy, api);     // 一个模型 API 一个子路由
             String prefix = api.basePath();                 // "" 或 "/internal"
             for (String endpoint : OPENAI_ENDPOINTS) {      // /v1/chat/completions 等
                 router.route(prefix + endpoint, route);

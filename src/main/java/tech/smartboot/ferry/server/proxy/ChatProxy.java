@@ -9,6 +9,7 @@ package tech.smartboot.ferry.server.proxy;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import io.github.smartboot.socket.transport.AioSession;
+import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.core.client.Header;
 import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpPost;
@@ -21,12 +22,12 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.core.route.RouteDecision;
 import tech.smartboot.ferry.provider.UpstreamIo;
 import tech.smartboot.ferry.server.Responder;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,7 +53,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   <li>每条终止路径都必须 {@code complete} 掉 future（客户端断连除外，见 {@link #onClientGone}）；</li>
  *   <li>降级后旧候选的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
  * </ol>
+ * <p>
+ * Bean 名必须是 "proxy"：ChatRoute 按字段名 @Autowired 注入（registerBean 的 key
+ * 与字段名一致的硬规则），不显式命名会退回类名推导的 "chatProxy"，装配期报
+ * bean[proxy] not ready。
  */
+@Bean("proxy")
 public final class ChatProxy {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatProxy.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -98,33 +104,34 @@ public final class ChatProxy {
     /**
      * 转发一条已完成选路的请求。
      *
-     * @param api      命中的模型 API（路由头信息）
-     * @param decision 选路结论：候选链 + 客户端请求的模型名
-     * @param payload  客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
+     * @param api        命中的模型 API（路由头信息）
+     * @param model      客户端请求的模型名（日志与 X-Ferry-Route 头用）
+     * @param candidates 选路结论：按序尝试的候选链（首个成功即返回）
+     * @param payload    客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
-                        ModelApiConfig api, RouteDecision decision, JSONObject payload) {
+                        ModelApiConfig api, String model, List<Candidate> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        Ctx ctx = new Ctx(request, api.name(), decision, payload, stream, future);
+        Ctx ctx = new Ctx(request, api.name(), model, candidates, payload, stream, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
         // 每请求打一条 INFO 会在高并发下变成 stdout 串行点，排障信息用 DEBUG 就够
-        LOGGER.debug("route {} -> {}", decision.model(), decision.describe());
+        LOGGER.debug("route {} -> {}", model, describe(ctx.api, model, candidates));
         attempt(ctx);
     }
 
     // ------------------------------------------------------------------ 调用
 
     private void attempt(final Ctx ctx) {
-        if (ctx.index >= ctx.decision.candidates().size()) {
+        if (ctx.index >= ctx.candidates.size()) {
             String reason = ctx.lastError == null ? "所有上游均不可用" : ctx.lastError;
             Responder.error(ctx.request, 502, reason, "upstream_error", "no_available_provider");
             finish(ctx);
             return;
         }
 
-        final Candidate candidate = ctx.decision.candidates().get(ctx.index);
+        final Candidate candidate = ctx.candidates.get(ctx.index);
         final int attemptId = ++ctx.attemptId;
         ctx.candidate = candidate;
         ctx.provider = candidate.service().name();
@@ -275,7 +282,7 @@ public final class ChatProxy {
         ctx.lastError = message;
         LOGGER.debug("上游失败 api={} model={}: {}", ctx.api, ctx.model, message);
 
-        if (!ctx.committed && ctx.index + 1 < ctx.decision.candidates().size()) {
+        if (!ctx.committed && ctx.index + 1 < ctx.candidates.size()) {
             ctx.index++;
             attempt(ctx);
             return;
@@ -360,10 +367,29 @@ public final class ChatProxy {
         HttpResponse out = ctx.request.getResponse();
         out.setHeader("X-Ferry-Provider", ctx.provider);
         out.setHeader("X-Ferry-Model", ctx.candidate.upstreamModel());
-        String trace = ctx.decision.describe();
+        String trace = describe(ctx.api, ctx.model, ctx.candidates);
         if (isAscii(trace)) {
             out.setHeader("X-Ferry-Route", trace);
         }
+    }
+
+    /**
+     * 形如 {@code api=chat model=qwen-plus chain=qwen/qwen-plus>private/qwen2-72b-instruct}，
+     * 前 3 跳足够定位问题，不把整条链塞进响应头。
+     */
+    private static String describe(String api, String model, List<Candidate> candidates) {
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("api=").append(api)
+                .append(" model=").append(model)
+                .append(" chain=");
+        int limit = Math.min(candidates.size(), 3);
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append('>');
+            }
+            sb.append(candidates.get(i));
+        }
+        return sb.toString();
     }
 
     private boolean writeRaw(Ctx ctx, byte[] bytes) {
@@ -489,6 +515,10 @@ public final class ChatProxy {
         private final String api;
         private final String model;
         /**
+         * 选路结论：按序尝试的候选链（不可变，{@code ApiRoute#decide} 的返回值）
+         */
+        private final List<Candidate> candidates;
+        /**
          * 客户端原始请求体，每个候选克隆后改写 model 转发
          */
         private final JSONObject payload;
@@ -496,7 +526,6 @@ public final class ChatProxy {
          * 客户端是否要流式响应（决定上游响应是逐 chunk 透传还是缓冲）
          */
         private final boolean stream;
-        private final RouteDecision decision;
         private final CompletableFuture<Void> future;
         private final AtomicBoolean finished = new AtomicBoolean();
         /**
@@ -521,12 +550,12 @@ public final class ChatProxy {
         private volatile boolean committed;
         private volatile String lastError;
 
-        private Ctx(HttpRequest request, String api, RouteDecision decision, JSONObject payload,
-                    boolean stream, CompletableFuture<Void> future) {
+        private Ctx(HttpRequest request, String api, String model, List<Candidate> candidates,
+                    JSONObject payload, boolean stream, CompletableFuture<Void> future) {
             this.request = request;
             this.api = api;
-            this.model = decision.model();
-            this.decision = decision;
+            this.model = model;
+            this.candidates = candidates;
             this.payload = payload;
             this.stream = stream;
             this.future = future;

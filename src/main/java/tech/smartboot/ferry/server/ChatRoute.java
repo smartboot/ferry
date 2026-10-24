@@ -18,7 +18,6 @@ import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.core.config.ConfigStore;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
 
 import java.io.IOException;
@@ -60,15 +59,14 @@ public final class ChatRoute implements RouterHandler {
     /**
      * 转发引擎。跨路由表存活：连接断开等在途状态不属于任何一代路由表。
      */
-    private final ChatProxy proxy = new ChatProxy();
+    @Autowired
+    private ChatProxy proxy;
     /**
      * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ApiRoute}，尾挂一条 {@code /*}
      * 兜底。{@code volatile}：路由变更时重新 build 一个 Router 替换，在途请求持旧引用收尾。
      */
     private volatile Router router;
 
-    public ChatRoute() {
-    }
 
     /**
      * 组装数据面并注册路由。字段注入完成之后才会执行，所以这里能安全使用 {@code configStore}。
@@ -80,9 +78,8 @@ public final class ChatRoute implements RouterHandler {
 
     private Router buildRouter() {
         Router router = new Router();
-        ModelRouter modelRouter = new ModelRouter();
         for (ModelApiConfig api : configStore.current().modelApis()) {
-            ApiRoute route = new ApiRoute(modelRouter, proxy, api);
+            ApiRoute route = new ApiRoute(proxy, api);
             String prefix = api.basePath();
             for (String endpoint : OPENAI_ENDPOINTS) {
                 router.route(prefix + endpoint, route);
@@ -136,5 +133,13 @@ public final class ChatRoute implements RouterHandler {
                     "invalid_request_error", "unknown_endpoint");
             future.complete(null);
         }
+    }
+
+    public void setConfigStore(ConfigStore configStore) {
+        this.configStore = configStore;
+    }
+
+    public void setProxy(ChatProxy proxy) {
+        this.proxy = proxy;
     }
 }

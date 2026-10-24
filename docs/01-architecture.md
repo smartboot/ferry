@@ -55,7 +55,7 @@ Ferry 自己只写"选路 + 转发 + 治理"，框架已有的能力不重写；
 | 层 | 技术 | 职责 | 详见 |
 |---|---|---|---|
 | 接入层 | **Feat Cloud**（`FeatCloud.cloudServer` + `/*` 返回 `RouterHandler`） | 进程、路由、Bean、异步响应 | [02](02-server.md) |
-| 治理层 | Ferry `core`（已实现：模型路由） | 选路；鉴权 / 配额 / 缓存 / 内容安全 / 审计为 M2+ | [05](05-routing.md) |
+| 治理层 | Ferry `core`（配置快照）＋ `ApiRoute` 的选路（`decide` 纯函数） | 选路；鉴权 / 配额 / 缓存 / 内容安全 / 审计为 M2+ | [05](05-routing.md) |
 | 转发层 | Ferry `server.proxy` | 请求解析、候选降级、透明写回 | [03](03-provider.md)、[04](04-streaming.md) |
 | 上游层 | **feat-core** `HttpClient`（按 service 池化） | 连接、鉴权头、超时；body 原样搬运 | [03](03-provider.md) |
 
@@ -71,8 +71,8 @@ Router（Feat Cloud 装配）
 ChatRoute（RouterHandler，数据面入口）        ← 事件线程，不阻塞
   │  目前不放治理逻辑；鉴权/配额/缓存按 Filter 链在 M2+ 接进来
   ▼
-ChatProxy
-  │  base-path 命中模型 API → model 精确匹配 → ModelRouter 展开变体池 → 按候选转发
+ApiRoute（一个模型 API 一个子路由）
+  │  base-path 命中 → 鉴权/端点裁决（头阶段）→ model 精确匹配 → decide 展开变体池 → 按候选转发
   ▼
 HttpClient.post("/chat/completions")（按 service 池化，连接复用）
   │  请求体只改写 model，其余原样；URL、鉴权头、超时由网关拼装
@@ -105,7 +105,7 @@ ferry/
 │   ├── Ferry.java                # 启动入口：加载配置、装配、listen
 │   ├── core/
 │   │   ├── config/               # ConfigLoader / 快照 / 配置实体
-│   │   └── route/                # ModelRouter / Candidate / RouteDecision
+│   │   └── route/                # Candidate（选路逻辑在 server 的 ApiRoute#decide，返回候选链）
 │   ├── provider/                 # 上游共享 I/O 线程组
 │   └── server/                   # 控制器、RouterHandler、转发与响应
 ├── src/main/resources/feat.yaml  # Feat Cloud 自身配置
@@ -122,7 +122,7 @@ ferry/
 | `provider` | `core`、feat 的 HTTP 客户端 | feat-cloud、`server` |
 | `server` | `core`、`provider`、feat-cloud | — |
 
-`core` 不碰框架，所以选路可以完全脱网单测；`server` 只保留一个 `ChatProxy` 承担转发，
+`core` 不碰框架，配置解析与选路（`ApiRoute#decide` 是纯函数）都能完全脱网单测；`server` 只保留一个 `ChatProxy` 承担转发，
 链路上的可变状态都在它的 `Ctx` 里。
 
 ## 1.8 请求链路

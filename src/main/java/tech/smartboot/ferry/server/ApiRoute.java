@@ -14,16 +14,25 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
+import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.core.route.RouteDecision;
+import tech.smartboot.ferry.core.config.ModelConfig;
+import tech.smartboot.ferry.core.config.VariantConfig;
+import tech.smartboot.ferry.core.route.Candidate;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
@@ -34,6 +43,17 @@ import java.util.concurrent.CompletableFuture;
  * 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
  * body 解析、模型匹配与转发。
+ * <p>
+ * 模型匹配（{@link #decide}）分三步，顺序不能换：
+ * <ol>
+ *   <li><b>解析模型条目</b>：{@code model} 与 {@code models[].name} 精确匹配；
+ *       没有声明的名字回 404，不静默改路——客户端写错模型名比 404 难查得多；</li>
+ *   <li><b>展开变体池</b>：每个变体（服务 × 上游模型名 × 权重）都是一个候选；</li>
+ *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
+ *       逐条解析追加到链尾（最多 3 跳）。</li>
+ * </ol>
+ * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），选路逻辑可以完全脱网单测。
+ * 按观测指标选优（latency-first）属 M2，见 docs/05 §5.4。
  */
 final class ApiRoute implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -53,13 +73,15 @@ final class ApiRoute implements RouterHandler {
      * server 段归 feat.yaml 后不再可配；需要可配时应在 feat.yaml 支持 long 字段。
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
+    /**
+     * fallback 追加的候选最多 3 跳。
+     */
+    private static final int MAX_FALLBACK = 3;
 
-    private final ModelRouter modelRouter;
     private final ChatProxy proxy;
     private final ModelApiConfig api;
 
-    ApiRoute(ModelRouter modelRouter, ChatProxy proxy, ModelApiConfig api) {
-        this.modelRouter = modelRouter;
+    ApiRoute(ChatProxy proxy, ModelApiConfig api) {
         this.proxy = proxy;
         this.api = api;
     }
@@ -203,14 +225,84 @@ final class ApiRoute implements RouterHandler {
         }
 
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
-        RouteDecision decision = modelRouter.decide(api, model);
-        if (decision.isEmpty()) {
+        List<Candidate> candidates = decide(model);
+        if (candidates.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
         }
 
-        proxy.forward(request, future, api, decision, payload);
+        proxy.forward(request, future, api, model, candidates, payload);
+    }
+
+    // ------------------------------------------------------------------ 模型匹配
+
+    /**
+     * 请求体 {@code model} -> 有序候选链，空列表 = 模型未配置。纯函数：只读
+     * {@link #api} 配置，不发请求、不碰线程，选路逻辑可以完全脱网单测（包内可见即为此）。
+     * 三步语义见类注释。返回不可变列表，转发引擎只读。
+     */
+    List<Candidate> decide(String requestModel) {
+        ModelConfig model = api.model(requestModel);
+        if (model == null) {
+            return Collections.emptyList();
+        }
+
+        List<Candidate> candidates = new ArrayList<Candidate>();
+        for (VariantConfig variant : model.variants()) {
+            candidates.add(new Candidate(variant.service(), variant.upstreamModel(), variant.weight()));
+        }
+
+        // 主选按权重加权随机；其余按权重降序，就是降级次序
+        Candidate primary = pickByWeight(candidates);
+        candidates.remove(primary);
+        Collections.sort(candidates, new Comparator<Candidate>() {
+            @Override
+            public int compare(Candidate a, Candidate b) {
+                return Integer.compare(b.weight(), a.weight());
+            }
+        });
+        candidates.add(0, primary);
+
+        // fallback 是"用户显式声明的兜底"：逐条解析，追加在变体池之后；同一个候选只出现一次。
+        // fallback 的 model 省略时沿用客户端请求的模型名（与变体的省略语义一致）。
+        if (!api.fallback().isEmpty()) {
+            Set<String> seen = new HashSet<String>();
+            for (Candidate c : candidates) {
+                seen.add(c.key());
+            }
+            int hops = 0;
+            for (FallbackConfig fallback : api.fallback()) {
+                if (hops >= MAX_FALLBACK) {
+                    break;
+                }
+                String upstreamModel = fallback.model().isEmpty() ? requestModel : fallback.model();
+                Candidate c = new Candidate(fallback.service(), upstreamModel, 0);
+                if (seen.add(c.key())) {
+                    candidates.add(c);
+                    hops++;
+                }
+            }
+        }
+        return Collections.unmodifiableList(candidates);
+    }
+
+    private static Candidate pickByWeight(List<Candidate> candidates) {
+        int total = 0;
+        for (Candidate c : candidates) {
+            total += Math.max(0, c.weight());
+        }
+        if (total <= 0) {
+            return candidates.get(0);
+        }
+        int hit = ThreadLocalRandom.current().nextInt(total);
+        for (Candidate c : candidates) {
+            hit -= Math.max(0, c.weight());
+            if (hit < 0) {
+                return c;
+            }
+        }
+        return candidates.get(0);
     }
 
     /**

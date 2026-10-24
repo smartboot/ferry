@@ -4,7 +4,7 @@
 >
 > 上一篇：[04 流式代理](04-streaming.md) ｜ 下一篇：[06 插件与配额](06-plugins-quota.md)
 
-实现在 `core/route/ModelRouter` 与 `core/config` 的入口匹配，`decide(api, model)` 是纯函数，
+实现在 `server/ApiRoute` 的 `decide`（纯函数，只读该入口的配置）与 `core/config` 的入口匹配，
 所以选路逻辑可以完全脱网单测。配置结构对标阿里云 AI 网关的 Model API（[ADR-0007](adr/0007-model-api-config.md)）。
 
 ## 5.1 模型 API 与变体池

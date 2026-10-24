@@ -4,24 +4,23 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry;
+package tech.smartboot.ferry.server;
 
 import org.junit.Assert;
 import org.junit.Test;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.core.route.RouteDecision;
 
 import java.util.List;
 
 /**
  * 选路逻辑的裸测：不启服务、不发请求。
  * <p>
- * 之所以能这样测，是因为 {@link ModelRouter} 是纯函数——只读模型 API 配置，不碰网络也不碰线程。
+ * 之所以能这样测，是因为 {@code ApiRoute#decide} 是纯函数——只读模型 API 配置，
+ * 不碰网络也不碰线程（转发引擎传 null 即可，decide 不会用到它）。
  */
-public class ModelRouterTest {
+public class ApiRouteTest {
     /**
      * weight 全 0 时主选退化为配置顺序第一个，降级序也保持配置顺序——测试需要确定性时靠它。
      */
@@ -49,17 +48,14 @@ public class ModelRouterTest {
             + "        providers:\n"
             + "          - service: strong\n";
 
-    private static ModelApiConfig api(String yaml) {
-        return ConfigLoader.load(yaml).modelApis().get(0);
+    private static List<Candidate> decide(String yaml, String model) {
+        ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
+        return new ApiRoute(null, api).decide(model);
     }
 
     @Test
     public void modelMatchExpandsVariantPool() {
-        ModelRouter router = new ModelRouter();
-        RouteDecision decision = router.decide(api(BASE_YAML), "auto");
-        Assert.assertEquals("api=chat model=auto",
-                "api=" + decision.api() + " model=" + decision.model());
-        List<Candidate> chain = decision.candidates();
+        List<Candidate> chain = decide(BASE_YAML, "auto");
         Assert.assertEquals(2, chain.size());
         Assert.assertEquals("cheap/small-model", chain.get(0).toString());
         Assert.assertEquals("strong/big-model", chain.get(1).toString());
@@ -70,15 +66,15 @@ public class ModelRouterTest {
      */
     @Test
     public void singleVariantModelGoesToItsService() {
-        RouteDecision decision = new ModelRouter().decide(api(BASE_YAML), "big-model");
-        Assert.assertEquals(1, decision.candidates().size());
-        Assert.assertEquals("strong/big-model", decision.candidates().get(0).toString());
+        List<Candidate> chain = decide(BASE_YAML, "big-model");
+        Assert.assertEquals(1, chain.size());
+        Assert.assertEquals("strong/big-model", chain.get(0).toString());
     }
 
     @Test
     public void unknownModelIsEmptyInsteadOfSilentlyRouted() {
-        RouteDecision decision = new ModelRouter().decide(api(BASE_YAML), "no-such-model");
-        Assert.assertTrue(decision.isEmpty());
+        List<Candidate> chain = decide(BASE_YAML, "no-such-model");
+        Assert.assertTrue(chain.isEmpty());
     }
 
     /**
@@ -86,8 +82,8 @@ public class ModelRouterTest {
      */
     @Test
     public void fallbackIsDedupedAgainstVariants() {
-        RouteDecision decision = new ModelRouter().decide(api(BASE_YAML), "auto");
-        Assert.assertEquals(2, decision.candidates().size());
+        List<Candidate> chain = decide(BASE_YAML, "auto");
+        Assert.assertEquals(2, chain.size());
     }
 
     @Test
@@ -106,9 +102,9 @@ public class ModelRouterTest {
                 + "      - name: m\n"
                 + "        providers:\n"
                 + "          - service: a\n";
-        RouteDecision decision = new ModelRouter().decide(api(yaml), "m");
+        List<Candidate> chain = decide(yaml, "m");
         Assert.assertEquals("fallback 省略 model = 沿用请求的模型名",
-                "b/m", decision.candidates().get(1).toString());
+                "b/m", chain.get(1).toString());
     }
 
     /**
@@ -137,25 +133,24 @@ public class ModelRouterTest {
                 + "      - name: entry\n"
                 + "        providers:\n"
                 + "          - service: p1\n";
-        RouteDecision decision = new ModelRouter().decide(api(yaml), "entry");
+        List<Candidate> chain = decide(yaml, "entry");
         // entry 自身 1 个变体 + fallback 最多追加 3 跳 = 4；p1/entry 已在池里也被 p1 兜底去重
-        Assert.assertEquals(4, decision.candidates().size());
-        Assert.assertEquals("p1/entry", decision.candidates().get(0).toString());
-        Assert.assertEquals("p2/entry", decision.candidates().get(1).toString());
-        Assert.assertEquals("p3/entry", decision.candidates().get(2).toString());
-        Assert.assertEquals("p4/entry", decision.candidates().get(3).toString());
+        Assert.assertEquals(4, chain.size());
+        Assert.assertEquals("p1/entry", chain.get(0).toString());
+        Assert.assertEquals("p2/entry", chain.get(1).toString());
+        Assert.assertEquals("p3/entry", chain.get(2).toString());
+        Assert.assertEquals("p4/entry", chain.get(3).toString());
     }
 
     @Test
     public void weightedPrimaryIsAlwaysFromThePool() {
         String yaml = BASE_YAML.replace("weight: 0", "weight: 100");
-        ModelRouter router = new ModelRouter();
         for (int i = 0; i < 20; i++) {
-            RouteDecision decision = router.decide(api(yaml), "auto");
-            String primary = decision.candidates().get(0).toString();
+            List<Candidate> chain = decide(yaml, "auto");
+            String primary = chain.get(0).toString();
             Assert.assertTrue("主选必须来自变体池: " + primary,
                     "cheap/small-model".equals(primary) || "strong/big-model".equals(primary));
-            Assert.assertEquals("池里的变体一个都不能丢", 2, decision.candidates().size());
+            Assert.assertEquals("池里的变体一个都不能丢", 2, chain.size());
         }
     }
 }
