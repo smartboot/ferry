@@ -20,16 +20,16 @@ M1 只在启动时加载一次。
 
 | 段 | 生效字段 |
 |---|---|
-| `providers[]` | `name`、`spec`、`base-url`、`api-key`、`timeout`、`max-concurrency` |
-| `models[]` | `name`、`strategy`、`fallback`、`variants`（`provider`、`model`、`weight`） |
+| `services[]` | `name`、`protocol`、`base-url`、`api-key`、`timeout`、`max-concurrency` |
+| `model-apis[]` | `name`、`protocol`、`base-path`、`first-token-timeout`、`fallback`、`models`（`name`、`providers`：`service` / `model` / `weight`） |
 
 监听参数（`port` / `host`）属于框架配置，在 `src/main/resources/feat.yaml` 的 `server` 段设置，
 编译期由 feat-cloud-aot 烘进 `FeatApplication`。请求体大小上限固定 8MB（`ChatProxy#MAX_BODY_SIZE`），
 等 feat.yaml 支持 long 类型字段后再做成可配。
 
 `admin` / `plugins` / `observability` 这些规划段**当前不读取**，示例配置里也不放——
-配了以为生效，是比缺功能更糟的事故。在 ferry.yaml 里写 `server` 段或旧结构的 `routes` 段会
-**直接启动失败**并指路：静默忽略的后果是"改了以为生效"。
+配了以为生效，是比缺功能更糟的事故。在 ferry.yaml 里写 `server`、旧 `routes`、旧 `providers`
+或旧顶层 `models` 段都会**直接启动失败**并指路：静默忽略的后果是"改了以为生效"。
 
 ### 校验
 

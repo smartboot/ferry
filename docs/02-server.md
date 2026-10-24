@@ -11,22 +11,21 @@ Ferry 的进程、路由、Bean 全部交给 [Feat Cloud](https://gitee.com/smar
 `Ferry.start(config)` 是唯一的装配入口，测试也走它——测的就是线上跑的东西。
 
 ```java
-ConfigStore store = new ConfigStore(config);
-LatencyStats latency = new LatencyStats();
-ModelRouter router = new ModelRouter(store, latency);
-ChatProxy proxy = new ChatProxy(router, latency);
+ConfigStore store = new ConfigStore(config);   // 运行时配置快照
 
 HttpServer server = FeatCloud.cloudServer(opt -> {
-    opt.setPackages("tech.smartboot.ferry");   // 扫描 @Controller
-    opt.registerBean("configStore", store);     // 按字段名注入
-    opt.registerBean("chatProxy", proxy);
+    opt.setPackages("tech.smartboot.ferry");   // 扫描 @Controller / @Bean
+    opt.registerBean("configStore", store);    // 运行时数据只能外部注入
 });
 
 server.listen();                                // 监听地址来自 feat.yaml 的 server 段
 ```
 
-监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），编译期由 feat-cloud-aot 烘进
-`FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，避开 feat.yaml 的常驻端口。
+数据面对象链（`ModelRouter` → `ChatProxy` → `ChatRoute`）在 `ChatRoute` 自己身上组装：
+**类级 `@Bean` 声明 Bean，`@Autowired` 注入运行时配置，`@PostConstruct` 组装对象链**
+（见 §2.2）。监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），
+编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(config, port)` 注入端口，
+避开 feat.yaml 的常驻端口。
 
 两条硬规则：
 
@@ -35,40 +34,57 @@ server.listen();                                // 监听地址来自 feat.yaml 
 
 关停钩子只做追加，不覆盖 FeatCloud 自己注册的 `application.destroy()`——覆盖了就不会释放容器。
 
-## 2.2 数据面入口：`/*` 返回 RouterHandler
+## 2.2 数据面入口：`@Bean` 类 + `/*` 返回 RouterHandler
 
 ```java
+@Bean
+public final class ChatRoute implements RouterHandler {
+
+    @Autowired
+    private ConfigStore configStore;           // 外部 Bean：运行时配置快照
+
+    private ChatProxy proxy;
+
+    @PostConstruct
+    void init() {                              // 字段注入完成后组装对象链
+        this.proxy = new ChatProxy(configStore, new ModelRouter());
+    }
+
+    // onHeaderComplete / handle / onClose ...
+}
+
 @Controller
 public class GatewayController {
 
-    /** 元数据端点：普通请求-响应，直接返回字符串 */
-    @RequestMapping(value = "/v1/models", method = RequestMethod.GET)
-    public String models(HttpRequest request) {
-        request.getResponse().setHeader("Content-Type", "application/json;charset=utf-8");
-        return configStore.current().modelsJson();
-    }
+    @Autowired
+    private ChatRoute chatRoute;
 
-    /** 数据面入口：返回 RouterHandler，连接后续交给它 */
     @RequestMapping("/*")
     public RouterHandler dataPlane() {
-        return new ChatRoute(chatProxy);   // 无参工厂 + 单例
+        return chatRoute;
     }
 }
 ```
 
-`feat-cloud-aot` 在编译期把这个返回值直接注册成路由处理器（`router.route("/*", bean.dataPlane())`），
-`ChatRoute` 因此成为 `serverHandler`，`onHeaderComplete` / `handle` / `onClose` 全派发到它。
-返回 `void` / `String` 时框架生成只实现 `handle()` 的匿名处理器，`onClose` 走默认空实现，
-"客户端断开 → 停止写回"直接失效。完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
+容器的阶段顺序（feat-cloud-aot 编译期生成）：实例化 Bean → `autowired` 字段注入 →
+`postConstruct` 初始化 → `router` 注册路由。所以 `dataPlane()` 被调用时 `chatRoute`
+一定完成了 `@PostConstruct`——这也是把对象链组装放进 `init()` 而不是构造器的原因：
+构造器执行时 `@Autowired` 字段还没注入。
+
+`feat-cloud-aot` 在编译期把 `dataPlane()` 的返回值直接注册成路由处理器
+（`router.route("/*", bean.dataPlane())`），`ChatRoute` 因此成为 `serverHandler`，
+`onHeaderComplete` / `handle` / `onClose` 全派发到它。返回 `void` / `String` 时框架生成
+只实现 `handle()` 的匿名处理器，`onClose` 走默认空实现，"客户端断开 → 停止写回"直接失效。
+完整分析见 [ADR-0002](adr/0002-data-plane-router.md)。
 
 由此产生两条硬约束：
 
 1. **工厂方法不能有参数**——注册阶段只执行一次，此时没有 `Context` 可传，带参编译失败；
-2. **返回的必须是单例**——一次实例化、所有连接共享。`ChatRoute` 只持有 `ChatProxy`，
-   模型、租户、流式开关一律在 `handle()` 里按请求算。
+2. **返回的必须是单例**——一次实例化、所有连接共享。模型、租户、流式开关一律在
+   `handle()` 里按请求算。
 
-`/*` 不会吞掉精确端点：`NodePath.match` 先查 `exactPaths`，未命中才遍历 `patternPaths`，
-所以 `/v1/models` 优先于 `/*`。这条由 `GatewayE2ETest` 钉住。
+`/*` 兜住所有路径，`ChatProxy` 按 base-path 命中模型 API 后自己分发端点
+（chat / models / 501 / 404）——模型列表是**按入口**变化的，精确路由表达不了。
 
 ## 2.3 异步响应生命周期
 

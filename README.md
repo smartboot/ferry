@@ -87,7 +87,7 @@ Ferry 不是从零写的：
 |---|---|---|
 | OpenAI 兼容入口 | `/v1/chat/completions`、`/v1/models`（其余端点返 501） | M1 |
 | 流式透传 | SSE 逐事件写回，不整包缓冲；断连即停止写回 | M1 |
-| 模型路由 | 模型 API（一个模型名关联多个 provider 变体）、权重、延迟优先、灰度、priority、fallback | M1 |
+| 模型路由 | 模型 API（base-path 入口 + 模型名精确匹配）、变体池（一个模型名关联多个服务）、加权分流、降级 | M1 |
 | 多上游适配 | OpenAI 协议优先，再扩 Anthropic / Gemini / Ollama | M2 |
 | 熔断与健康检查 | 被动摘除 + 半开恢复 | M2 |
 | 鉴权 | API Key、租户隔离、IP 白名单、Key 级作用域 | M2 |
@@ -102,7 +102,7 @@ Ferry 不是从零写的：
 ## 快速开始
 
 > **当前进度（M1）**：数据面主链路已可运行——`POST /v1/chat/completions` + 模型路由
-> （模型 API / 变体池 / 权重 / 延迟 / 灰度 / 降级），路由结果可从响应头 `X-Ferry-Route` 直接读到。
+> （模型 API / 变体池 / 加权分流 / 降级 / 首包超时），路由结果可从响应头 `X-Ferry-Route` 直接读到。
 > 鉴权、配额、缓存、内容安全、审计、管理面尚未接入；上游只支持 `spec: openai`，转发端点只开 chat completions。
 > 边界与原因见 [03 §3.7](docs/03-provider.md)。
 
@@ -131,16 +131,17 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-`model` 必须是 `models` 里声明的模型名（如 `auto`，按策略在变体池里选）；未声明的名字回 404。
+`model` 必须是入口（模型 API）里声明的模型名；未声明的名字回 404。
 M1 还没有鉴权，`Authorization` 头传了也不会校验。
 
 ## 配置示例
 
-监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（框架配置）；业务配置只有 `providers` 与 `models`——
-结构对标阿里云 AI 网关：模型名（Model API）可以关联多个 provider 变体：
+监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（框架配置）；业务配置只有
+`services` 与 `model-apis`——结构对标阿里云 AI 网关：模型 API 是客户端的调用入口
+（`base-path` + 协议默认路由），一个模型名可以关联多个服务变体：
 
 ```yaml
-providers:                  # 只管"怎么连"
+services:                   # 只管"怎么连"（阿里云：创建服务）
   - name: qwen
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
@@ -150,16 +151,21 @@ providers:                  # 只管"怎么连"
     base-url: https://api.deepseek.com/v1
     api-key: sk-demo-deepseek
 
-models:                     # 客户端调用的模型名，下挂变体池
-  - name: qwen-plus
-    strategy: weight        # weight | latency-first | canary | priority
-    fallback: [deepseek-chat]
-    variants:
-      - provider: qwen
-        weight: 100
-      - provider: deepseek
-        model: deepseek-chat   # 上游真实模型名，省略则与 name 相同
-        weight: 30
+model-apis:                 # 客户端的调用入口
+  - name: chat
+    base-path: /            # 路由 URL = base-path + /v1/chat/completions
+    first-token-timeout: 60s
+    models:                 # 请求体 model 名精确匹配
+      - name: qwen-plus
+        providers:          # 变体池：按 weight 分流，失败自动切
+          - service: qwen
+            weight: 100
+          - service: deepseek
+            model: deepseek-chat   # 上游真实模型名，省略则与 name 相同
+            weight: 30
+    fallback:               # 池子全挂后依次尝试
+      - service: deepseek
+        model: deepseek-chat
 ```
 
 完整字段与校验规则见 [08 运行时](docs/08-runtime.md)，生产可用示例见 [conf/ferry.yaml](conf/ferry.yaml)。

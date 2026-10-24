@@ -1,6 +1,6 @@
-# 03 · Provider 对接：基于 Feat AI
+# 03 · 服务对接：基于 Feat AI
 
-> [Ferry 文档](README.md) › Provider
+> [Ferry 文档](README.md) › 服务对接
 >
 > 上一篇：[02 服务端](02-server.md) ｜ 下一篇：[04 流式代理](04-streaming.md)
 
@@ -11,22 +11,24 @@
 ## 3.1 配置映射
 
 ```yaml
-providers:                      # 只管"怎么连"：连接信息 + 超时
+services:                       # 只管"怎么连"：连接信息 + 超时（对标阿里云"创建服务"）
   - name: qwen
-    spec: openai                 # 当前只支持 openai
+    protocol: openai            # 当前只支持 openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: sk-demo-qwen
     timeout: 60s
     max-concurrency: 500
 
-models:                          # 提供哪些模型由模型条目的变体声明
-  - name: qwen-plus
-    variants:
-      - provider: qwen           # 变体：provider + 上游模型名 + 权重
-        weight: 100
-      - provider: private
-        model: qwen2-72b-instruct
-        weight: 30
+model-apis:                     # 提供哪些模型由模型条目的变体声明
+  - name: chat
+    models:
+      - name: qwen-plus
+        providers:
+          - service: qwen       # 变体：服务 + 上游模型名 + 权重
+            weight: 100
+          - service: private
+            model: qwen2-72b-instruct
+            weight: 30
 ```
 
 `base-url` 写到 `/chat/completions` 之前那一层，feat-ai 会自己拼端点。
@@ -35,17 +37,17 @@ models:                          # 提供哪些模型由模型条目的变体声
 
 ```java
 ChatModel model = FeatAI.chatModel(o -> o
-        .baseUrl(provider.baseUrl())
-        .apiKey(provider.apiKey())
+        .baseUrl(service.baseUrl())
+        .apiKey(service.apiKey())
         .model(candidate.upstreamModel())            // 路由改写后的真实模型名
-        .httpOptions(UpstreamIo.tuning(provider))    // 共享 I/O 线程组 + 超时 + 连接上限
+        .httpOptions(UpstreamIo.tuning(service))    // 共享 I/O 线程组 + 超时 + 连接上限
         .extraBody(body -> body.putAll(extra)));     // messages 之外的参数原样透传
 
 model.chat(messages, null);                          // 非流式
 model.chatStream(messages, null, listener);          // 流式
 ```
 
-## 3.2 Provider 策略
+## 3.2 协议
 
 Feat AI 已内置：
 
@@ -54,8 +56,8 @@ Feat AI 已内置：
 | `OpenAiProvider` | OpenAI Chat Completions | 国内多数厂商兼容此协议，改 `base-url` 即可 |
 | `AnthropicProvider` | Anthropic Messages | system 独立字段、`tool_use` content block、事件化 SSE |
 
-Ferry 当前只放行 `spec: openai`——请求体由 `Message` 按 OpenAI 结构生成，
-Anthropic / Gemini 需要独立的消息体映射，属于 M2。在那之前配了别的 spec 会直接启动失败，
+Ferry 当前只放行 `protocol: openai`——请求体由 `Message` 按 OpenAI 结构生成，
+Anthropic / Gemini 需要独立的消息体映射，属于 M2。在那之前配了别的 protocol 会直接启动失败，
 不会出现"配了以为生效"。
 
 ## 3.3 新增一个厂商
@@ -117,7 +119,7 @@ public class GeminiProvider extends Provider {
 
 | 边界 | 原因 | 何时补 |
 |---|---|---|
-| 只支持 `spec: openai` | `Message` 按 OpenAI 结构生成，Anthropic 需独立消息体映射 | M2 |
+| 只支持 `protocol: openai` | `Message` 按 OpenAI 结构生成，Anthropic 需独立消息体映射 | M2 |
 | 只开 `/v1/chat/completions` | `ChatModel` 只拼 chat 端点，`completions` / `embeddings` 走它会打错地址 | 按需加独立调用 |
 | 流式/非流式都没有 `usage` | 流式丢 `choices: []` 帧；非流式 `parseResponse` 不解析顶层 `usage` | M3 计量；等 Feat 回填 |
 | 断连不取消上游 | `ChatModel` 没有可取消句柄 | 等 Feat；影响成本不影响正确性 |

@@ -19,8 +19,6 @@ import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 import tech.smartboot.ferry.core.config.VariantConfig;
-import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.server.proxy.ChatProxy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -79,17 +77,15 @@ public final class Ferry {
      * 测试需要避开 feat.yaml 里的常驻端口（8080），在这里注入。
      */
     static Ferry start(FerryConfig config, int port) throws Exception {
-        ConfigStore store = new ConfigStore(config);
-        ModelRouter router = new ModelRouter();
-        final ChatProxy proxy = new ChatProxy(store, router);
+        final ConfigStore store = new ConfigStore(config);
 
         HttpServer server = FeatCloud.cloudServer(new Consumer<CloudOptions>() {
             @Override
             public void accept(CloudOptions opt) {
                 opt.setPackages("tech.smartboot.ferry");
-                // 异步对象以外部 Bean 的形式交给容器，@Autowired 按字段名取
+                // 运行时配置快照只能外部注入：数据面对象链（ChatRoute/ChatProxy/ModelRouter）
+                // 在 GatewayController 的 @Bean 工厂方法里组装，参数从这里取
                 opt.registerBean("configStore", store);
-                opt.registerBean("chatProxy", proxy);
             }
         });
 

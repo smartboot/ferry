@@ -55,7 +55,10 @@ public class ConfigLoaderTest {
         Assert.assertEquals("最长前缀优先，内网入口不能被根入口吞掉",
                 "internal", config.matchApi("/internal/v1/chat/completions").name());
         Assert.assertEquals("/internal/v1/models", "internal", config.matchApi("/internal/v1/models").name());
-        Assert.assertNull("不存在的入口路径", config.matchApi("/nope/v1/chat/completions"));
+
+        // 没有根入口的配置：根路径下的请求无处可去
+        String internalOnly = MINIMAL.replace("  - name: chat\n", "  - name: internal\n    base-path: /internal\n");
+        Assert.assertNull("入口之外没有匹配", ConfigLoader.load(internalOnly).matchApi("/v1/chat/completions"));
     }
 
     @Test

@@ -73,15 +73,17 @@ public void onClose(HttpEndpoint endpoint) {
 
 ## 4.6 超时
 
-只有两项真正生效，都来自 `providers[].timeout`：
+三项生效：
 
 | 项 | 取值 | 说明 |
 |---|---|---|
-| connect | `min(timeout, 5s)` | 建连 |
-| idle | `timeout`（默认 60s） | 读空闲上限 |
+| connect | `min(services[].timeout, 5s)` | 建连 |
+| idle | `services[].timeout`（默认 60s） | 读空闲上限 |
+| first-token | `model-apis[].first-token-timeout`（默认 0 = 不启用） | 流式首字节 / 非流式响应到达的最大等待，超时走降级链；已提交响应头不打断 |
 
 `idle` 必须大于上游的最长静默时间，否则长回答会被网关自己掐断——这是配置事故的高发区，
-推理类模型要把 `timeout` 放宽（示例里 deepseek 用 120s）。first-byte / total 超时暂未独立实现。
+推理类模型要把 `timeout` 放宽（示例里 deepseek 用 120s）。total 超时暂未实现。
+计时与切换的实现见 `ChatProxy` 的 `FIRST_BYTE_TIMER`，行为由 `FirstTokenTimeoutTest` 钉住。
 
 ## 4.7 保真：现状与目标
 

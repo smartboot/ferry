@@ -71,7 +71,7 @@ ChatRoute（RouterHandler，数据面入口）        ← 事件线程，不阻�
   │  目前不放治理逻辑；鉴权/配额/缓存按 Filter 链在 M2+ 接进来
   ▼
 ChatProxy
-  │  解析 body → ModelRouter 选路 → 每个候选建一个 ChatModel
+  │  base-path 命中模型 API → model 精确匹配 → ModelRouter 展开变体池 → 每个候选建一个 ChatModel
   ▼
 FeatAI.chatModel(...) → ChatModel#chat / #chatStream
   │  URL、鉴权、超时、SSE 切帧都由 feat-ai 负责
@@ -104,7 +104,7 @@ ferry/
 │   ├── Ferry.java                # 启动入口：加载配置、装配、listen
 │   ├── core/
 │   │   ├── config/               # ConfigLoader / 快照 / 配置实体
-│   │   └── route/                # ModelRouter / Candidate / LatencyStats
+│   │   └── route/                # ModelRouter / Candidate / RouteDecision
 │   ├── provider/                 # 上游共享 I/O 线程组
 │   └── server/                   # 控制器、RouterHandler、转发与响应
 ├── src/main/resources/feat.yaml  # Feat Cloud 自身配置
