@@ -118,16 +118,6 @@ public final class ChatProxy {
         attempt(ctx);
     }
 
-    /**
-     * 由 {@code RouterHandler#onClose} 调用：连接已断，停止后续写回。
-     */
-    public void onConnectionClose(HttpEndpoint endpoint) {
-        Ctx ctx = inflight.remove(endpoint);
-        if (ctx != null) {
-            onClientGone(ctx);
-        }
-    }
-
     // ------------------------------------------------------------------ 调用
 
     private void attempt(final Ctx ctx) {
