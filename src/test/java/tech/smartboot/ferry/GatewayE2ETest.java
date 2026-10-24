@@ -27,9 +27,8 @@ import java.util.Map;
 /**
  * 端到端：真实起一个网关 + 两个假上游，验证"请求进来之后被路由到了哪里"。
  * <p>
- * 配置里故意放了三个 provider，其中 {@code broken} 指向一个没人监听的端口：
- * 它价格最低，cost-first 一定先选它，连接失败后必须自动降级到 {@code cheap}。
- * 这样一条用例同时覆盖了"选路"和"失败降级"。
+ * 变体池里 {@code broken} 指向一个没人监听的端口：它权重独大，一定是主选，
+ * 连接失败后必须自动降级到 {@code cheap}。这样一条用例同时覆盖了"选路"和"失败降级"。
  */
 public class GatewayE2ETest {
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -40,29 +39,35 @@ public class GatewayE2ETest {
     private static final int BROKEN_PORT = 19183;
 
     private static final String CONFIG = ""
-            + "providers:\n"
+            + "services:\n"
             + "  - name: broken\n"
             + "    base-url: http://127.0.0.1:" + BROKEN_PORT + "/v1\n"
             + "  - name: cheap\n"
             + "    base-url: http://127.0.0.1:" + CHEAP_PORT + "/v1\n"
             + "  - name: strong\n"
             + "    base-url: http://127.0.0.1:" + STRONG_PORT + "/v1\n"
-            + "models:\n"
-            + "  - name: auto\n"
-            + "    strategy: priority\n"
-            + "    variants:\n"
-            + "      - provider: broken\n"
-            + "        model: tiny-model\n"
-            + "      - provider: cheap\n"
-            + "        model: small-model\n"
-            + "      - provider: strong\n"
-            + "        model: big-model\n"
-            + "  - name: small-model\n"
-            + "    variants:\n"
-            + "      - provider: cheap\n"
-            + "  - name: big-model\n"
-            + "    variants:\n"
-            + "      - provider: strong\n";
+            + "model-apis:\n"
+            // 根入口：model=auto 的候选链 = broken（主选）> cheap > strong
+            + "  - name: chat\n"
+            + "    models:\n"
+            + "      - name: auto\n"
+            + "        providers:\n"
+            + "          - service: broken\n"
+            + "            model: tiny-model\n"
+            + "            weight: 100\n"
+            + "          - service: cheap\n"
+            + "            model: small-model\n"
+            + "            weight: 0\n"
+            + "          - service: strong\n"
+            + "            model: big-model\n"
+            + "            weight: 0\n"
+            // 内网入口：同名模型只走自建，验证 base-path 路由
+            + "  - name: internal\n"
+            + "    base-path: /internal\n"
+            + "    models:\n"
+            + "      - name: big-model\n"
+            + "        providers:\n"
+            + "          - service: strong\n";
 
     private static HttpServer cheap;
     private static HttpServer strong;
@@ -90,7 +95,7 @@ public class GatewayE2ETest {
     }
 
     @Test
-    public void aliasAutoPicksCheapestVariantAndFallsBackOnConnectFailure() throws Exception {
+    public void autoPicksPrimaryAndFallsBackOnConnectFailure() throws Exception {
         Resp resp = post("/v1/chat/completions", "{\"model\":\"auto\",\"messages\":[]}");
         Assert.assertEquals(200, resp.status);
         Assert.assertEquals("broken 连不上，必须降级到 cheap", "cheap", resp.header("x-ferry-provider"));
@@ -103,12 +108,13 @@ public class GatewayE2ETest {
     }
 
     @Test
-    public void concreteModelGoesToItsProvider() throws Exception {
-        Resp resp = post("/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}");
+    public void basePathRoutesToItsOwnApi() throws Exception {
+        Resp resp = post("/internal/v1/chat/completions", "{\"model\":\"big-model\",\"messages\":[]}");
         Assert.assertEquals(200, resp.status);
         Assert.assertEquals("strong", resp.header("x-ferry-provider"));
         Assert.assertTrue(resp.body.contains("\"model\":\"big-model\""));
-        Assert.assertTrue(resp.header("x-ferry-route").startsWith("model=big-model"));
+        Assert.assertTrue("内网入口的路由头要带自己的 api 名: " + resp.header("x-ferry-route"),
+                resp.header("x-ferry-route").startsWith("api=internal model=big-model"));
     }
 
     @Test
@@ -116,16 +122,35 @@ public class GatewayE2ETest {
         Resp resp = post("/v1/chat/completions", "{\"model\":\"ghost\",\"messages\":[]}");
         Assert.assertEquals(404, resp.status);
         Assert.assertTrue(resp.body.contains("model_not_found"));
+        Assert.assertTrue("错误信息要把该入口可用的模型列出来",
+                resp.body.contains("auto"));
     }
 
     @Test
-    public void modelsEndpointExposesAliasesAndUpstreamModels() throws Exception {
-        Resp resp = get("/v1/models");
-        Assert.assertEquals(200, resp.status);
-        Assert.assertTrue(resp.body.contains("\"auto\""));
-        Assert.assertTrue(resp.body.contains("\"small-model\""));
-        Assert.assertTrue(resp.body.contains("\"big-model\""));
-        Assert.assertFalse("不该把 provider 名当模型暴露", resp.body.contains("\"cheap\""));
+    public void modelsEndpointListsModelsPerApi() throws Exception {
+        Resp root = get("/v1/models");
+        Assert.assertEquals(200, root.status);
+        Assert.assertTrue("根入口只暴露自己的模型", root.body.contains("\"auto\""));
+        Assert.assertFalse("内网入口的模型不该出现在根入口", root.body.contains("\"big-model\""));
+
+        Resp internal = get("/internal/v1/models");
+        Assert.assertEquals(200, internal.status);
+        Assert.assertTrue(internal.body.contains("\"big-model\""));
+        Assert.assertFalse("根入口的模型不该出现在内网入口", internal.body.contains("\"auto\""));
+    }
+
+    @Test
+    public void unknownPathReturns404() throws Exception {
+        Resp resp = get("/nope");
+        Assert.assertEquals(404, resp.status);
+        Assert.assertTrue(resp.body.contains("unknown_endpoint"));
+    }
+
+    @Test
+    public void unimplementedEndpointReturns501() throws Exception {
+        Resp resp = post("/v1/embeddings", "{\"model\":\"auto\"}");
+        Assert.assertEquals(501, resp.status);
+        Assert.assertTrue(resp.body.contains("not_implemented"));
     }
 
     @Test

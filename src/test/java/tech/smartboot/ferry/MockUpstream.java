@@ -33,6 +33,13 @@ final class MockUpstream {
     }
 
     static HttpServer start(final int port, final String name, final boolean fail) {
+        return start(port, name, fail, 0);
+    }
+
+    /**
+     * @param delayMs 响应前先睡这么久：模拟"连上了但首包很慢"的上游，测首包超时降级
+     */
+    static HttpServer start(final int port, final String name, final boolean fail, final long delayMs) {
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
         HttpServer server = Feat.httpServer(options).httpHandler(new HttpHandler() {
@@ -44,6 +51,9 @@ final class MockUpstream {
             @Override
             public void handle(HttpRequest request, CompletableFuture<Void> future) {
                 try {
+                    if (delayMs > 0) {
+                        Thread.sleep(delayMs);
+                    }
                     JSONObject payload = JSON.parseObject(new String(readBody(request), UTF8));
                     if (fail) {
                         writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",

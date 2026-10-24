@@ -7,29 +7,27 @@
 package tech.smartboot.ferry.core.config;
 
 /**
- * 模型 API 的一个变体：这个模型由哪家 provider 用哪个真实模型名提供。
+ * 模型条目的一个变体：这个模型由哪个服务用哪个真实模型名提供、分多少流量。
  * <p>
- * 对标阿里云 AI 网关的"模型 API - 绑定服务"关系。权重天然是变体属性——
+ * 对标阿里云"一个模型名关联多个服务"。权重天然是变体属性——
  * 同一家对同一模型也可以按渠道给不同权重。
- * <p>
- * 价格 / cost-first 策略是 M3 计量的事，M1 主流程不引入（docs/09 §9.1）。
  */
 public final class VariantConfig {
-    private final ProviderConfig provider;
+    private final ServiceConfig service;
     /**
      * 发给上游的真实模型名。请求体里的 {@code model} 会被改写成它。
      */
     private final String upstreamModel;
     private final int weight;
 
-    public VariantConfig(ProviderConfig provider, String upstreamModel, int weight) {
-        this.provider = provider;
+    public VariantConfig(ServiceConfig service, String upstreamModel, int weight) {
+        this.service = service;
         this.upstreamModel = upstreamModel;
         this.weight = weight;
     }
 
-    public ProviderConfig provider() {
-        return provider;
+    public ServiceConfig service() {
+        return service;
     }
 
     public String upstreamModel() {
@@ -42,6 +40,6 @@ public final class VariantConfig {
 
     @Override
     public String toString() {
-        return provider.name() + '/' + upstreamModel;
+        return service.name() + '/' + upstreamModel;
     }
 }

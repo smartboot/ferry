@@ -23,9 +23,11 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.ferry.core.config.ProviderConfig;
+import tech.smartboot.ferry.core.config.ConfigStore;
+import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.core.config.ModelApiConfig;
+import tech.smartboot.ferry.core.config.ServiceConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.core.route.LatencyStats;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RouteDecision;
 import tech.smartboot.ferry.provider.UpstreamIo;
@@ -35,14 +37,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -52,6 +57,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Ferry 不拼上游 HTTP、不解析上游 SSE。消息只搬文本（字符串或 {@code {type:text}} 数组），
  * {@code tool_calls} 与多模态不参与；usage 拿不到（流式丢帧、非流式不解析）、断连取消不了上游——
  * 这些边界都记在 docs/09 §9.4。
+ * <p>
+ * 入口按阿里云 Model API 的语义组织：请求 URI 先按 base-path 命中模型 API，
+ * 请求体 {@code model} 与条目精确匹配，候选是变体池 + fallback 链。
  * <p>
  * 四条不能妥协的约束：
  * <ol>
@@ -64,9 +72,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ChatProxy {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatProxy.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final String PATH_CHAT = "/v1/chat/completions";
-    private static final String PATH_COMPLETIONS = "/v1/completions";
-    private static final String PATH_EMBEDDINGS = "/v1/embeddings";
+    /** openai 协议的默认路由（挂在 base-path 之后） */
+    private static final String EP_CHAT = "/v1/chat/completions";
+    private static final String EP_COMPLETIONS = "/v1/completions";
+    private static final String EP_EMBEDDINGS = "/v1/embeddings";
+    private static final String EP_MODELS = "/v1/models";
     private static final String SSE_DATA = "data: ";
     private static final String SSE_END = "\n\n";
     /**
@@ -75,8 +85,22 @@ public final class ChatProxy {
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
 
+    /**
+     * 首包超时的计时器（阿里云 first-token-timeout 语义）。单线程守护线程就够——
+     * 到点只做一次判断与一次异步降级，不承载数据面吞吐。
+     */
+    private static final ScheduledExecutorService FIRST_BYTE_TIMER = Executors.newSingleThreadScheduledExecutor(
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread thread = new Thread(r, "ferry-first-byte-timer");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
+    private final ConfigStore store;
     private final ModelRouter router;
-    private final LatencyStats latency;
 
     /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}，
@@ -84,20 +108,40 @@ public final class ChatProxy {
      */
     private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
 
-    public ChatProxy(ModelRouter router, LatencyStats latency) {
+    public ChatProxy(ConfigStore store, ModelRouter router) {
+        this.store = store;
         this.router = router;
-        this.latency = latency;
     }
 
     public void handle(HttpRequest request, CompletableFuture<Void> future) {
-        String path = request.getRequestURI();
-        if (!PATH_CHAT.equals(path)) {
-            boolean known = PATH_COMPLETIONS.equals(path) || PATH_EMBEDDINGS.equals(path);
-            // /* 兜住了所有路径，这里必须显式收口：
-            // 已规划但 M1 不做的端点回 501，打错的 URL 回 404，都不该被当成 JSON 解析失败回 400。
-            Responder.error(request, known ? 501 : 404,
-                    known ? "端点尚未实现: " + path : "unknown endpoint: " + path,
-                    "invalid_request_error", known ? "not_implemented" : "unknown_endpoint");
+        // 1. 按 base-path 命中模型 API（最长前缀优先），得到入口内的端点路径
+        FerryConfig config = store.current();
+        ModelApiConfig api = config.matchApi(request.getRequestURI());
+        String endpoint = api == null ? request.getRequestURI() : api.strip(request.getRequestURI());
+        if (api == null || !endpoint.startsWith("/")) {
+            // /* 兜住了所有路径，这里必须显式收口：打错的 URL 回 404，
+            // 不该被当成 JSON 解析失败回 400。
+            Responder.error(request, 404, "unknown endpoint: " + request.getRequestURI(),
+                    "invalid_request_error", "unknown_endpoint");
+            future.complete(null);
+            return;
+        }
+
+        // 2. 端点分发：models 列表 / chat 主链路 / 已规划未实现的端点
+        if (EP_MODELS.equals(endpoint)) {
+            if (!"GET".equalsIgnoreCase(request.getMethod())) {
+                Responder.error(request, 405, "method not allowed: " + request.getMethod(),
+                        "invalid_request_error", "method_not_allowed");
+            } else {
+                Responder.json(request, 200, api.modelsJson());
+            }
+            future.complete(null);
+            return;
+        }
+        boolean known = EP_CHAT.equals(endpoint) || EP_COMPLETIONS.equals(endpoint) || EP_EMBEDDINGS.equals(endpoint);
+        if (!known) {
+            Responder.error(request, 404, "unknown endpoint: " + endpoint,
+                    "invalid_request_error", "unknown_endpoint");
             future.complete(null);
             return;
         }
@@ -107,7 +151,15 @@ public final class ChatProxy {
             future.complete(null);
             return;
         }
+        if (!EP_CHAT.equals(endpoint)) {
+            // 已规划但 M1 不做的端点回 501，不该被当成 JSON 解析失败回 400
+            Responder.error(request, 501, "端点尚未实现: " + endpoint,
+                    "invalid_request_error", "not_implemented");
+            future.complete(null);
+            return;
+        }
 
+        // 3. 请求体解析
         JSONObject payload;
         try {
             byte[] raw = readBody(request);
@@ -133,10 +185,11 @@ public final class ChatProxy {
             return;
         }
 
-        RouteDecision decision = router.decide(model, headers(request));
+        // 4. 选路：model 与入口的模型条目精确匹配
+        RouteDecision decision = router.decide(api, model);
         if (decision.isEmpty()) {
             Responder.error(request, 404,
-                    "模型未配置: " + model + "（模型名必须是 models 里声明的条目）",
+                    "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
                     "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
@@ -150,7 +203,7 @@ public final class ChatProxy {
         extra.remove("stream");
         extra.remove("messages");
 
-        Ctx ctx = new Ctx(request, model, stream, messages, extra, decision, future);
+        Ctx ctx = new Ctx(request, api.name(), api.firstTokenTimeoutMs(), model, stream, messages, extra, decision, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -182,7 +235,8 @@ public final class ChatProxy {
         final Candidate candidate = ctx.decision.candidates().get(ctx.index);
         final int attemptId = ++ctx.attemptId;
         ctx.candidate = candidate;
-        ctx.provider = candidate.provider().name();
+        ctx.provider = candidate.service().name();
+        cancelFirstByteTimer(ctx);
 
         final ChatModel model;
         try {
@@ -205,12 +259,12 @@ public final class ChatProxy {
      * 一次候选 = 一个 {@link ChatModel}。模型名随候选变化，所以不能跨候选复用。
      */
     private static ChatModel createModel(Candidate candidate, JSONObject extra) {
-        final ProviderConfig provider = candidate.provider();
+        final ServiceConfig service = candidate.service();
         return FeatAI.chatModel(o -> o
-                .baseUrl(provider.baseUrl())
-                .apiKey(provider.apiKey())
+                .baseUrl(service.baseUrl())
+                .apiKey(service.apiKey())
                 .model(candidate.upstreamModel())
-                .httpOptions(UpstreamIo.tuning(provider))
+                .httpOptions(UpstreamIo.tuning(service))
                 .extraBody(body -> body.putAll(extra)));
     }
 
@@ -218,10 +272,12 @@ public final class ChatProxy {
      * 非流式：{@code ChatModel#chat} 返回聚合后的 {@link ChatResponse}，网关按 OpenAI 结构写回。
      */
     private void startChat(final Ctx ctx, ChatModel model, final int attemptId) {
+        scheduleFirstByteTimer(ctx, attemptId);
         model.chat(ctx.messages, null).whenComplete((response, throwable) -> {
             if (ctx.attemptId != attemptId || ctx.finished.get()) {
                 return;
             }
+            cancelFirstByteTimer(ctx);
             if (throwable != null) {
                 onAttemptFailure(ctx, attemptId, throwable);
                 return;
@@ -280,10 +336,12 @@ public final class ChatProxy {
             }
         };
 
+        scheduleFirstByteTimer(ctx, attemptId);
         model.chatStream(ctx.messages, null, listener).whenComplete((response, throwable) -> {
             if (ctx.attemptId != attemptId || ctx.finished.get()) {
                 return;
             }
+            cancelFirstByteTimer(ctx);
             if (throwable != null) {
                 onAttemptFailure(ctx, attemptId, throwable);
                 return;
@@ -291,6 +349,36 @@ public final class ChatProxy {
             // 正常路径下 onCompletion 已经收尾；这里兜住"没有终止标记但流已结束"的情况。
             finishStream(ctx, response);
         });
+    }
+
+    // ------------------------------------------------------------------ 首包超时
+
+    /**
+     * 阿里云 first-token-timeout 语义：候选开始调用后，若在时限内没有向客户端写出第一个字节
+     * （流式）或拿到响应（非流式），视为本次尝试失败走降级。已提交响应头的不打断。
+     */
+    private void scheduleFirstByteTimer(final Ctx ctx, final int attemptId) {
+        if (ctx.firstTokenTimeoutMs <= 0) {
+            return;
+        }
+        final long timeoutMs = ctx.firstTokenTimeoutMs;
+        ctx.firstByteTimer = FIRST_BYTE_TIMER.schedule(new Runnable() {
+            @Override
+            public void run() {
+                if (ctx.attemptId == attemptId && !ctx.finished.get() && !ctx.committed) {
+                    onAttemptFailure(ctx, attemptId,
+                            new TimeoutException("首包超时(" + timeoutMs + "ms, " + ctx.provider + ")"));
+                }
+            }
+        }, timeoutMs, TimeUnit.MILLISECONDS);
+    }
+
+    private static void cancelFirstByteTimer(Ctx ctx) {
+        ScheduledFuture<?> timer = ctx.firstByteTimer;
+        if (timer != null) {
+            timer.cancel(false);
+            ctx.firstByteTimer = null;
+        }
     }
 
     /**
@@ -302,7 +390,7 @@ public final class ChatProxy {
         }
         String message = throwable.getMessage() == null ? throwable.toString() : throwable.getMessage();
         ctx.lastError = "上游失败(" + ctx.provider + "): " + message;
-        LOGGER.debug("上游失败 provider={} model={}: {}", ctx.provider, ctx.model, message);
+        LOGGER.debug("上游失败 api={} model={}: {}", ctx.api, ctx.model, message);
 
         if (!ctx.committed && ctx.index + 1 < ctx.decision.candidates().size()) {
             ctx.index++;
@@ -338,6 +426,7 @@ public final class ChatProxy {
         if (!ensureStreamCommitted(ctx)) {
             return;
         }
+        cancelFirstByteTimer(ctx);
         JSONObject delta = new JSONObject();
         delta.put(field, value);
         JSONObject choice = new JSONObject();
@@ -361,6 +450,7 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
+        cancelFirstByteTimer(ctx);
         if (!ensureStreamCommitted(ctx)) {
             detach(ctx);
             return;
@@ -392,9 +482,6 @@ public final class ChatProxy {
         detach(ctx);
         closeQuietly(ctx);
         finishFuture(ctx);
-        if (ctx.firstByteNanos > 0) {
-            latency.observe(ctx.candidate.key(), ctx.firstByteNanos - ctx.startNanos);
-        }
     }
 
     private boolean ensureStreamCommitted(Ctx ctx) {
@@ -415,7 +502,6 @@ public final class ChatProxy {
             // 立刻提交响应头，首字节才能第一时间到客户端
             out.getOutputStream().flush();
             ctx.committed = true;
-            ctx.firstByteNanos = System.nanoTime();
             return true;
         } catch (Throwable t) {
             onClientGone(ctx);
@@ -526,6 +612,7 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
+        cancelFirstByteTimer(ctx);
         detach(ctx);
         finishFuture(ctx);
     }
@@ -544,8 +631,9 @@ public final class ChatProxy {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
+        cancelFirstByteTimer(ctx);
         detach(ctx);
-        LOGGER.debug("客户端断开，已停止写回 model={} provider={}", ctx.model, ctx.provider);
+        LOGGER.debug("客户端断开，已停止写回 api={} model={} provider={}", ctx.api, ctx.model, ctx.provider);
     }
 
     private void detach(Ctx ctx) {
@@ -639,23 +727,6 @@ public final class ChatProxy {
         return null;
     }
 
-    /**
-     * 请求头转小写 map，供路由匹配（header 条件）与 canary 分桶使用。
-     */
-    private static Map<String, String> headers(HttpRequest request) {
-        Map<String, String> map = new HashMap<String, String>();
-        Collection<String> names = request.getHeaderNames();
-        if (names != null) {
-            for (String name : names) {
-                String value = request.getHeader(name);
-                if (value != null) {
-                    map.put(name.toLowerCase(), value);
-                }
-            }
-        }
-        return map;
-    }
-
     private byte[] readBody(HttpRequest request) throws IOException {
         int max = MAX_BODY_SIZE;
         long contentLength = request.getContentLength();
@@ -697,6 +768,8 @@ public final class ChatProxy {
      */
     private static final class Ctx {
         private final HttpRequest request;
+        private final String api;
+        private final int firstTokenTimeoutMs;
         private final String model;
         private final boolean stream;
         /**
@@ -710,7 +783,6 @@ public final class ChatProxy {
         private final RouteDecision decision;
         private final CompletableFuture<Void> future;
         private final AtomicBoolean finished = new AtomicBoolean();
-        private final long startNanos = System.nanoTime();
         /**
          * 响应 id 在整条流里必须一致，SDK 靠它把 chunk 归到同一个 completion
          */
@@ -725,12 +797,18 @@ public final class ChatProxy {
         private volatile Candidate candidate;
         private volatile String provider;
         private volatile boolean committed;
-        private volatile long firstByteNanos;
         private volatile String lastError;
+        /**
+         * 首包超时计时器；到点或首字节已写就取消。
+         */
+        private volatile ScheduledFuture<?> firstByteTimer;
 
-        private Ctx(HttpRequest request, String model, boolean stream, List<Message> messages,
-                    JSONObject extra, RouteDecision decision, CompletableFuture<Void> future) {
+        private Ctx(HttpRequest request, String api, int firstTokenTimeoutMs, String model, boolean stream,
+                    List<Message> messages, JSONObject extra, RouteDecision decision,
+                    CompletableFuture<Void> future) {
             this.request = request;
+            this.api = api;
+            this.firstTokenTimeoutMs = firstTokenTimeoutMs;
             this.model = model;
             this.stream = stream;
             this.messages = messages;

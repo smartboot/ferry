@@ -15,9 +15,10 @@ import tech.smartboot.ferry.core.config.ConfigException;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.ConfigStore;
 import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
-import tech.smartboot.ferry.core.config.ProviderConfig;
-import tech.smartboot.ferry.core.route.LatencyStats;
+import tech.smartboot.ferry.core.config.ServiceConfig;
+import tech.smartboot.ferry.core.config.VariantConfig;
 import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.server.proxy.ChatProxy;
 
@@ -79,9 +80,8 @@ public final class Ferry {
      */
     static Ferry start(FerryConfig config, int port) throws Exception {
         ConfigStore store = new ConfigStore(config);
-        LatencyStats latency = new LatencyStats();
-        ModelRouter router = new ModelRouter(store, latency);
-        final ChatProxy proxy = new ChatProxy(router, latency);
+        ModelRouter router = new ModelRouter();
+        final ChatProxy proxy = new ChatProxy(store, router);
 
         HttpServer server = FeatCloud.cloudServer(new Consumer<CloudOptions>() {
             @Override
@@ -145,15 +145,25 @@ public final class Ferry {
         System.out.println("  Ferry 0.1.0  (data plane, feat-cloud " + featVersion() + ")");
         System.out.println("  config   : " + configPath.toAbsolutePath());
         System.out.println("  listen   : http://" + server.options().getHost() + ":" + server.options().getPort());
-        System.out.println("  providers: " + config.providers().size());
-        for (ProviderConfig provider : config.providers().values()) {
-            System.out.println("    " + provider.name() + "  " + provider.baseUrl());
+        System.out.println("  services : " + config.services().size());
+        for (ServiceConfig service : config.services().values()) {
+            System.out.println("    " + service.name() + "  " + service.baseUrl());
         }
-        System.out.println("  models   : " + config.models().size());
-        for (ModelConfig model : config.models().values()) {
-            System.out.println("    " + model.name() + "  strategy=" + model.strategy()
-                    + "  variants=" + model.variants()
-                    + (model.fallback().isEmpty() ? "" : "  fallback=" + model.fallback()));
+        System.out.println("  model-apis: " + config.modelApis().size());
+        for (ModelApiConfig api : config.modelApis()) {
+            System.out.println("    " + api.name() + "  base-path="
+                    + (api.basePath().isEmpty() ? "/" : api.basePath())
+                    + (api.firstTokenTimeoutMs() > 0 ? "  first-token-timeout=" + api.firstTokenTimeoutMs() + "ms" : ""));
+            for (ModelConfig model : api.models()) {
+                StringBuilder variants = new StringBuilder();
+                for (VariantConfig variant : model.variants()) {
+                    if (variants.length() > 0) {
+                        variants.append(", ");
+                    }
+                    variants.append(variant);
+                }
+                System.out.println("      " + model.name() + "  <- " + variants);
+            }
         }
         System.out.println();
     }

@@ -11,28 +11,70 @@ import org.junit.Test;
 import tech.smartboot.ferry.core.config.ConfigException;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.core.config.ModelApiConfig;
 
 /**
  * 配置加载的底线：**错就启动失败**，不允许带着可疑配置跑起来。
  */
 public class ConfigLoaderTest {
     private static final String MINIMAL = ""
-            + "providers:\n"
+            + "services:\n"
             + "  - name: only\n"
             + "    base-url: http://127.0.0.1:19181/v1\n"
-            + "models:\n"
-            + "  - name: m1\n"
-            + "    variants:\n"
-            + "      - provider: only\n";
+            + "model-apis:\n"
+            + "  - name: chat\n"
+            + "    models:\n"
+            + "      - name: m1\n"
+            + "        providers:\n"
+            + "          - service: only\n";
 
     @Test
     public void minimalConfigLoads() {
         FerryConfig config = ConfigLoader.load(MINIMAL);
-        Assert.assertEquals(1, config.providers().size());
-        Assert.assertEquals(1, config.models().size());
+        Assert.assertEquals(1, config.services().size());
+        Assert.assertEquals(1, config.modelApis().size());
+        ModelApiConfig api = config.modelApis().get(0);
+        Assert.assertEquals("base-path 省略时是根入口 /", "", api.basePath());
         Assert.assertEquals("变体省略 model 时，上游模型名与模型条目同名",
-                "m1", config.model("m1").variants().get(0).upstreamModel());
+                "m1", api.model("m1").variants().get(0).upstreamModel());
     }
+
+    // ------------------------------------------------------------------ 入口匹配
+
+    @Test
+    public void matchApiPrefersLongestBasePath() {
+        String yaml = MINIMAL + ""
+                + "  - name: internal\n"
+                + "    base-path: /internal\n"
+                + "    models:\n"
+                + "      - name: m2\n"
+                + "        providers:\n"
+                + "          - service: only\n";
+        FerryConfig config = ConfigLoader.load(yaml);
+        Assert.assertEquals("根入口", "chat", config.matchApi("/v1/chat/completions").name());
+        Assert.assertEquals("最长前缀优先，内网入口不能被根入口吞掉",
+                "internal", config.matchApi("/internal/v1/chat/completions").name());
+        Assert.assertEquals("/internal/v1/models", "internal", config.matchApi("/internal/v1/models").name());
+        Assert.assertNull("不存在的入口路径", config.matchApi("/nope/v1/chat/completions"));
+    }
+
+    @Test
+    public void duplicateBasePathFailsFast() {
+        String yaml = MINIMAL + ""
+                + "  - name: another\n"
+                + "    models:\n"
+                + "      - name: m2\n"
+                + "        providers:\n"
+                + "          - service: only\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("两个根入口应当报错（路径唯一性）");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("base-path"));
+        }
+    }
+
+    // ------------------------------------------------------------------ 废弃段
 
     @Test
     public void serverSectionBelongsToFeatYaml() {
@@ -46,42 +88,49 @@ public class ConfigLoaderTest {
         }
     }
 
-    /**
-     * 旧结构的 routes 段。路由策略现在配在模型条目上，routes 留着会被静默忽略。
-     */
     @Test
-    public void routesSectionIsRejected() {
-        String yaml = MINIMAL + "routes:\n  - name: legacy\n";
+    public void legacyProvidersSectionIsRejected() {
+        String yaml = MINIMAL.replace("services:", "providers:").replace("service: only", "provider: only");
         try {
             ConfigLoader.load(yaml);
-            Assert.fail("ferry.yaml 出现 routes 段应当导致启动失败");
+            Assert.fail("旧 providers 段应当导致启动失败");
         } catch (ConfigException e) {
-            Assert.assertTrue("错误信息要指向 models: " + e.getMessage(),
-                    e.getMessage().contains("models"));
+            Assert.assertTrue(e.getMessage().contains("services"));
         }
     }
 
+    @Test
+    public void legacyModelsSectionIsRejected() {
+        String yaml = MINIMAL.replace("model-apis:", "models:").replace("name: chat\n", "");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("顶层 models 段应当导致启动失败");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("model-apis"));
+        }
+    }
+
+    // ------------------------------------------------------------------ 字段校验
+
     /**
-     * 字段名拼错必须报错。{@code time-out} 不会被识别成 timeout，
-     * 静默走默认值的结果是"超时配置看起来改了，实际没改"。
+     * 字段名拼错必须报错。静默走默认值的结果是"配置看起来改了，实际没改"。
      */
     @Test
-    public void unknownProviderFieldFailsFast() {
+    public void unknownServiceFieldFailsFast() {
         String yaml = MINIMAL.replace("    base-url: http://127.0.0.1:19181/v1\n",
                 "    base-url: http://127.0.0.1:19181/v1\n    time-out: 5s\n");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("未知字段应当导致启动失败");
         } catch (ConfigException e) {
-            Assert.assertTrue("错误信息要指出是哪个字段: " + e.getMessage(),
-                    e.getMessage().contains("time-out"));
+            Assert.assertTrue(e.getMessage().contains("time-out"));
         }
     }
 
     @Test
     public void unknownVariantFieldFailsFast() {
-        String yaml = MINIMAL.replace("      - provider: only\n",
-                "      - provider: only\n        wight: 50\n");
+        String yaml = MINIMAL.replace("          - service: only\n",
+                "          - service: only\n            wight: 50\n");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("变体里的未知字段应当导致启动失败");
@@ -91,62 +140,82 @@ public class ConfigLoaderTest {
     }
 
     @Test
-    public void variantWithUndefinedProviderFailsFast() {
-        String yaml = MINIMAL.replace("      - provider: only\n", "      - provider: ghost\n");
+    public void variantWithUndefinedServiceFailsFast() {
+        String yaml = MINIMAL.replace("          - service: only\n", "          - service: ghost\n");
         try {
             ConfigLoader.load(yaml);
-            Assert.fail("变体引用未定义的 provider 应当报错");
+            Assert.fail("变体引用未定义的 service 应当报错");
         } catch (ConfigException e) {
             Assert.assertTrue(e.getMessage().contains("ghost"));
         }
     }
 
     @Test
-    public void fallbackToUndefinedModelFailsFast() {
-        String yaml = MINIMAL.replace("  - name: m1\n", "  - name: m1\n    fallback: [ghost]\n");
+    public void fallbackWithUndefinedServiceFailsFast() {
+        String yaml = MINIMAL.replace("  - name: chat\n", "  - name: chat\n    fallback:\n      - service: ghost\n");
         try {
             ConfigLoader.load(yaml);
-            Assert.fail("fallback 指向未定义的模型应当报错");
+            Assert.fail("fallback 引用未定义的 service 应当报错");
         } catch (ConfigException e) {
             Assert.assertTrue(e.getMessage().contains("ghost"));
         }
     }
 
     @Test
-    public void unknownStrategyFailsFast() {
-        String yaml = MINIMAL.replace("  - name: m1\n", "  - name: m1\n    strategy: cost-fist\n");
-        try {
-            ConfigLoader.load(yaml);
-            Assert.fail("拼错的 strategy 应当报错，而不是静默按默认策略跑");
-        } catch (ConfigException e) {
-            Assert.assertTrue(e.getMessage().contains("cost-fist"));
-        }
-    }
-
-    @Test
-    public void emptyVariantsFailsFast() {
-        String yaml = MINIMAL.replace("      - provider: only\n", "");
+    public void emptyProvidersFailsFast() {
+        String yaml = MINIMAL.replace("          - service: only\n", "");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("没有变体的模型应当报错");
         } catch (ConfigException e) {
-            Assert.assertTrue(e.getMessage().contains("variants"));
+            Assert.assertTrue(e.getMessage().contains("providers"));
         }
     }
 
     /**
-     * 同一个 provider 用同一个模型名给一个模型提供两个变体没有意义（选路结果完全相同），
+     * 同一个服务用同一个模型名给一个模型提供两个变体没有意义（选路结果完全相同），
      * 多半是配置复制粘贴错了。
      */
     @Test
     public void duplicateVariantFailsFast() {
-        String yaml = MINIMAL.replace("      - provider: only\n",
-                "      - provider: only\n      - provider: only\n");
+        String yaml = MINIMAL.replace("          - service: only\n",
+                "          - service: only\n          - service: only\n");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("重复变体应当报错");
         } catch (ConfigException e) {
             Assert.assertTrue(e.getMessage().contains("重复"));
         }
+    }
+
+    @Test
+    public void duplicateModelNameFailsFast() {
+        String yaml = ""
+                + "services:\n"
+                + "  - name: only\n"
+                + "    base-url: http://127.0.0.1:19181/v1\n"
+                + "model-apis:\n"
+                + "  - name: chat\n"
+                + "    models:\n"
+                + "      - name: m1\n"
+                + "        providers:\n"
+                + "          - service: only\n"
+                + "      - name: m1\n"
+                + "        providers:\n"
+                + "          - service: only\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("同名模型条目应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("重复"));
+        }
+    }
+
+    @Test
+    public void firstTokenTimeoutParsesDuration() {
+        String yaml = MINIMAL.replace("  - name: chat\n", "  - name: chat\n    first-token-timeout: 1500ms\n");
+        ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
+        Assert.assertEquals(1500, api.firstTokenTimeoutMs());
+        Assert.assertEquals("不配置时首包超时不启用", 0, ConfigLoader.load(MINIMAL).modelApis().get(0).firstTokenTimeoutMs());
     }
 }

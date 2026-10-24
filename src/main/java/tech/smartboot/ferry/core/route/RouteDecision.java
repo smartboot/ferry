@@ -14,25 +14,28 @@ import java.util.List;
  * 既能写进 {@code X-Ferry-Route} 响应头，也能在排障时直接看日志。
  */
 public final class RouteDecision {
+    private final String api;
     private final String model;
-    private final String strategy;
     private final List<Candidate> candidates;
 
-    RouteDecision(String model, String strategy, List<Candidate> candidates) {
+    RouteDecision(String api, String model, List<Candidate> candidates) {
+        this.api = api;
         this.model = model;
-        this.strategy = strategy;
         this.candidates = Collections.unmodifiableList(candidates);
     }
 
     /**
-     * 客户端请求的模型名（模型条目名）。
+     * 命中的模型 API 名（入口标识）。
+     */
+    public String api() {
+        return api;
+    }
+
+    /**
+     * 客户端请求的模型名。
      */
     public String model() {
         return model;
-    }
-
-    public String strategy() {
-        return strategy;
     }
 
     public List<Candidate> candidates() {
@@ -44,13 +47,13 @@ public final class RouteDecision {
     }
 
     /**
-     * 形如 {@code model=qwen-plus strategy=weight chain=qwen/qwen-plus>deepseek/deepseek-chat}，
+     * 形如 {@code api=chat model=qwen-plus chain=qwen/qwen-plus>private/qwen2-72b-instruct}，
      * 前 3 跳足够定位问题，不把整条链塞进响应头。
      */
     public String describe() {
         StringBuilder sb = new StringBuilder(96);
-        sb.append("model=").append(model)
-                .append(" strategy=").append(strategy)
+        sb.append("api=").append(api)
+                .append(" model=").append(model)
                 .append(" chain=");
         int limit = Math.min(candidates.size(), 3);
         for (int i = 0; i < limit; i++) {

@@ -7,13 +7,13 @@
 package tech.smartboot.ferry.core.config;
 
 /**
- * 一个上游模型服务商（对标阿里云 AI 网关的"服务"）。不可变对象：
- * 只描述"怎么连"，不持有任何连接。提供哪些模型、什么价格由模型条目的变体声明
- * （{@link VariantConfig}），provider 自己不再声明模型清单。
+ * 一个上游服务（对标阿里云 AI 网关的"创建服务"）。不可变对象：
+ * 只描述"怎么连"，不持有任何连接。提供哪些模型、什么权重由模型 API 的
+ * 变体声明（{@link VariantConfig}），服务自己不声明模型清单。
  */
-public final class ProviderConfig {
+public final class ServiceConfig {
     private final String name;
-    private final String spec;
+    private final String protocol;
     /**
      * 上游根地址，必须写到 {@code /chat/completions} 之前那一层，例如
      * {@code https://api.deepseek.com/v1} 或 {@code https://dashscope.aliyuncs.com/compatible-mode/v1}。
@@ -24,10 +24,10 @@ public final class ProviderConfig {
     private final int timeoutMs;
     private final int maxConcurrency;
 
-    public ProviderConfig(String name, String spec, String baseUrl, String apiKey,
-                          int timeoutMs, int maxConcurrency) {
+    public ServiceConfig(String name, String protocol, String baseUrl, String apiKey,
+                         int timeoutMs, int maxConcurrency) {
         this.name = name;
-        this.spec = spec;
+        this.protocol = protocol;
         this.baseUrl = trimTrailingSlash(baseUrl);
         this.apiKey = apiKey == null ? "" : apiKey;
         this.timeoutMs = timeoutMs;
@@ -49,8 +49,8 @@ public final class ProviderConfig {
         return name;
     }
 
-    public String spec() {
-        return spec;
+    public String protocol() {
+        return protocol;
     }
 
     public String baseUrl() {

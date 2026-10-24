@@ -7,7 +7,7 @@
 package tech.smartboot.ferry.provider;
 
 import tech.smartboot.feat.core.client.HttpOptions;
-import tech.smartboot.ferry.core.config.ProviderConfig;
+import tech.smartboot.ferry.core.config.ServiceConfig;
 
 import java.io.IOException;
 import java.nio.channels.AsynchronousChannelGroup;
@@ -53,16 +53,16 @@ public final class UpstreamIo {
     }
 
     /**
-     * 把 provider 的连接参数翻译成 HttpOptions：共享线程组 + 超时 + 单客户端连接上限。
+     * 把服务的连接参数翻译成 HttpOptions：共享线程组 + 超时 + 单客户端连接上限。
      */
-    public static Consumer<HttpOptions> tuning(final ProviderConfig provider) {
+    public static Consumer<HttpOptions> tuning(final ServiceConfig service) {
         return new Consumer<HttpOptions>() {
             @Override
             public void accept(HttpOptions options) {
                 options.group(GROUP);
-                options.connectTimeout(Math.min(provider.timeoutMs(), 5000));
-                options.idleTimeout(provider.timeoutMs());
-                options.maxConnections(provider.maxConcurrency());
+                options.connectTimeout(Math.min(service.timeoutMs(), 5000));
+                options.idleTimeout(service.timeoutMs());
+                options.maxConnections(service.maxConcurrency());
             }
         };
     }

@@ -36,22 +36,25 @@ public class UpstreamHttpErrorTest {
     private static final int GOOD_PORT = 19292;
 
     private static final String CONFIG = ""
-            + "providers:\n"
+            + "services:\n"
             + "  - name: failing\n"
             + "    base-url: http://127.0.0.1:" + FAILING_PORT + "/v1\n"
             + "  - name: good\n"
             + "    base-url: http://127.0.0.1:" + GOOD_PORT + "/v1\n"
-            + "models:\n"
-            + "  - name: auto\n"
-            + "    strategy: priority\n"
-            + "    variants:\n"
-            + "      - provider: failing\n"
-            + "        model: bad-model\n"
-            + "      - provider: good\n"
-            + "        model: ok-model\n"
-            + "  - name: bad-model\n"
-            + "    variants:\n"
-            + "      - provider: failing\n";
+            + "model-apis:\n"
+            + "  - name: chat\n"
+            + "    models:\n"
+            + "      - name: auto\n"
+            + "        providers:\n"
+            + "          - service: failing\n"
+            + "            model: bad-model\n"
+            + "            weight: 100\n"
+            + "          - service: good\n"
+            + "            model: ok-model\n"
+            + "            weight: 0\n"
+            + "      - name: bad-model\n"
+            + "        providers:\n"
+            + "          - service: failing\n";
 
     private static HttpServer failing;
     private static HttpServer good;
@@ -82,7 +85,7 @@ public class UpstreamHttpErrorTest {
     public void httpErrorFallsBackToNextCandidate() throws Exception {
         Resp resp = post("{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         Assert.assertEquals("500 必须降级，不能原样回给客户端", 200, resp.status);
-        Assert.assertEquals("good", resp.header("x-ferry-provider"));
+        Assert.assertEquals("good", resp.provider);
         Assert.assertTrue(resp.body.contains("\"content\":\"ok\""));
     }
 
@@ -93,6 +96,8 @@ public class UpstreamHttpErrorTest {
         Assert.assertTrue("上游错误信息要透出来，不能只回一句 upstream_unavailable: " + resp.body,
                 resp.body.contains("mock upstream failing is down"));
     }
+
+    // ------------------------------------------------------------------ HTTP
 
     private static Resp post(String body) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(
@@ -133,9 +138,5 @@ public class UpstreamHttpErrorTest {
         private int status;
         private String body;
         private String provider;
-
-        private String header(String name) {
-            return "x-ferry-provider".equalsIgnoreCase(name) ? provider : null;
-        }
     }
 }
