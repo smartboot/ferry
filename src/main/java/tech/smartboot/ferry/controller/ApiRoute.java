@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.server;
+package tech.smartboot.ferry.controller;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -19,7 +19,7 @@ import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
 import tech.smartboot.ferry.core.config.VariantConfig;
 import tech.smartboot.ferry.core.route.Candidate;
-import tech.smartboot.ferry.server.proxy.ChatProxy;
+import tech.smartboot.ferry.controller.proxy.ChatProxy;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
