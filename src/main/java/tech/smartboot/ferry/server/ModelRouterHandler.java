@@ -40,8 +40,8 @@ import java.util.concurrent.CompletableFuture;
  * {@code @PostConstruct} 组装数据面对象链 -> {@code router} 注册为路由处理器。
  */
 @Bean
-public final class ChatRoute implements RouterHandler {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ChatRoute.class);
+public final class ModelRouterHandler implements RouterHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ModelRouterHandler.class);
 
     /**
      * openai 协议的默认路由（挂在 base-path 之后），与 {@link ApiRoute} 的端点分发一致。

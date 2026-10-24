@@ -12,7 +12,7 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.router.RouterHandler;
 
 /**
- * 数据面入口：{@code /*} 返回注入的 {@link ChatRoute} Bean（Feat 2.4.3 对
+ * 数据面入口：{@code /*} 返回注入的 {@link ModelRouterHandler} Bean（Feat 2.4.3 对
  * "返回 RouterHandler 的控制器方法"的硬约束：无参 + 单例）。
  * <p>
  * 之前 {@code GET /v1/models} 是控制器里的普通方法，但模型列表是**按模型 API 入口**变化的
@@ -22,13 +22,13 @@ import tech.smartboot.feat.router.RouterHandler;
 public class GatewayController {
 
     @Autowired
-    private ChatRoute chatRoute;
+    private ModelRouterHandler modelRouterHandler;
 
     /**
      * 数据面入口：返回注入的 RouterHandler 单例。注册阶段只执行一次，所有连接共享。
      */
     @RequestMapping("/*")
     public RouterHandler dataPlane() {
-        return chatRoute;
+        return modelRouterHandler;
     }
 }

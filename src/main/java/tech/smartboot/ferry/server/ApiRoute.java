@@ -38,7 +38,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
  * {@link ChatProxy}（纯转发引擎）。
  * <p>
- * 一个模型 API 一个实例，挂在 {@link ChatRoute} 的内部路由表上——
+ * 一个模型 API 一个实例，挂在 {@link ModelRouterHandler} 的内部路由表上——
  * 路由变更时随 Router 一起重建。职责边界：这里决定"打到哪"，{@code ChatProxy}
  * 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
