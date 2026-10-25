@@ -23,11 +23,14 @@ public final class RouteStrategy {
         this.weight = weight;
     }
 
-    public String getProvider() {
+    public String provider() {
         return provider;
     }
 
-    public String getModel() {
+    /**
+     * 发给上游的真实模型名；空 = 沿用请求命中的模型条目名
+     */
+    public String upstreamModel() {
         return model;
     }
 

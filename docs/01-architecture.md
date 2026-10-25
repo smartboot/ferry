@@ -122,7 +122,7 @@ ferry/
 | `provider` | `core`、feat 的 HTTP 客户端 | feat-cloud、`server` |
 | `server` | `core`、`provider`、feat-cloud | — |
 
-`core` 不碰框架，配置解析与选路（`ApiRoute#decide` 是纯函数）都能完全脱网单测；`server` 只保留一个 `ChatProxy` 承担转发，
+`core` 不碰框架，配置解析与选路（`ApiRoute#decide` 是纯函数）都能完全脱网单测；`server` 只保留一个 `Forwarder` 承担转发，
 链路上的可变状态都在它的 `Ctx` 里。
 
 ## 1.8 请求链路
@@ -130,14 +130,14 @@ ferry/
 ### 非流式
 
 ```
-Client → Router → ChatRoute → ChatProxy → HttpClient#post
+Client → Router → ModelApiHandler → Forwarder → HttpClient#post
        → 上游响应缓冲完整 → 原样写回 + X-Ferry-* → future.complete(null)
 ```
 
 ### 流式
 
 ```
-Client → Router → ChatRoute → ChatProxy → HttpClient#post
+Client → Router → ModelApiHandler → Forwarder → HttpClient#post
        → onResponseBody 逐 chunk → 原样写 + flush（首个 chunk 时提交响应头）
        → 上游 [DONE] 透传 → future.complete(null)
 ```

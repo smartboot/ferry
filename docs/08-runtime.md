@@ -15,11 +15,11 @@
 `@Value` 编译期烘入（默认 `conf/ferry.yaml`），运行期优先级为系统属性 `ferry.config`
 > 环境变量 `FERRY_CONFIG` > 烘入值。装载在 `@PostConstruct`（order=0，先于数据面的
 默认 order）完成；请求期真正被读的是由它派生的对象图——各 `ApiRoute`
-持有的模型 API 配置、`ChatProxy` 按 service 池化的连接。
+持有的模型 API 配置、`Forwarder` 按 service 池化的连接。
 
 热加载（M2）因此不走"换引用"：派生对象图不会跟着一个 `AtomicReference` 自动换代，
 换掉引用只会静默失效。正确形态是显式重载——重新 `ConfigLoader.load`、校验通过后
-拿新快照 rebuild Router（替换 `volatile router`）并重建 `ChatProxy` 连接池，失败保留旧代
+拿新快照 rebuild Router（替换 `volatile router`）并重建 `Forwarder` 连接池，失败保留旧代
 继续服务。M1 只在启动时加载一次。
 
 ### 生效字段（M1）
@@ -30,7 +30,7 @@
 | `model-apis[]` | `name`、`protocol`、`base-path`、`api-keys`、`fallback`、`models`（`name`、`providers`：`service` / `model` / `weight`） |
 
 监听参数（`port` / `host`）属于框架配置，在 `src/main/resources/feat.yaml` 的 `server` 段设置，
-编译期由 feat-cloud-aot 烘进 `FeatApplication`。请求体大小上限固定 8MB（`ChatProxy#MAX_BODY_SIZE`），
+编译期由 feat-cloud-aot 烘进 `FeatApplication`。请求体大小上限固定 8MB（`ModelApiHandler#MAX_BODY_SIZE`），
 等 feat.yaml 支持 long 类型字段后再做成可配。
 
 `admin` / `plugins` / `observability` 这些规划段**当前不读取**，示例配置里也不放——

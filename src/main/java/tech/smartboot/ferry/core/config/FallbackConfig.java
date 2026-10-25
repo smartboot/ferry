@@ -24,11 +24,14 @@ public final class FallbackConfig {
         this.model = model == null ? "" : model;
     }
 
-    public String getProvider() {
+    public String provider() {
         return provider;
     }
 
-    public String getModel() {
+    /**
+     * 发给上游的真实模型名；空串 = 沿用请求命中的模型条目名
+     */
+    public String model() {
         return model;
     }
 

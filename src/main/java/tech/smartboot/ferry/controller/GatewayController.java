@@ -18,7 +18,7 @@ import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.controller.proxy.ChatProxy;
+import tech.smartboot.ferry.controller.forward.Forwarder;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
@@ -43,7 +43,7 @@ public class GatewayController {
      * 转发引擎。跨路由表存活：连接断开等在途状态不属于任何一代路由表。
      */
     @Autowired
-    private ChatProxy proxy;
+    private Forwarder forwarder;
     /**
      * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ModelApiHandler}，尾挂一条 {@code /*}
      * 兜底。{@code volatile}：路由变更时重新 build 一个 Router 替换，在途请求持旧引用收尾。
@@ -62,10 +62,10 @@ public class GatewayController {
     private Router buildRouter() {
         Router router = new Router();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler route = new ModelApiHandler(proxy, api);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api);
             String prefix = api.basePath();
             for (String endpoint : OPENAI_ENDPOINTS) {
-                router.route(prefix + endpoint, route);
+                router.route(prefix + endpoint, handler);
             }
         }
         return router;
@@ -113,7 +113,7 @@ public class GatewayController {
         this.config = config;
     }
 
-    public void setProxy(ChatProxy proxy) {
-        this.proxy = proxy;
+    public void setForwarder(Forwarder forwarder) {
+        this.forwarder = forwarder;
     }
 }

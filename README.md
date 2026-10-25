@@ -186,7 +186,7 @@ ferry/
 ```
 
 只有一个模块，分层靠包路径：`core` 不依赖 Feat，`server` 依赖 `core` + `provider`，
-所以选路逻辑可以脱网单测，转发逻辑只碰一个 `ChatProxy`。
+所以选路逻辑可以脱网单测，转发逻辑只碰一个 `Forwarder`。
 
 ## 文档
 

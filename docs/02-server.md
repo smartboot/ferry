@@ -24,7 +24,7 @@ server.listen();                                // 监听地址来自 feat.yaml 
 先于数据面（默认 order=127）的 `@PostConstruct`，所以 buildRouter 读到的一定是已装载的快照
 （顺序错了也不会静默：getter 有未装载守卫，直接启动失败）。
 
-数据面对象链（`ChatProxy` → 路由表）在 `ModelRouterHandler` 自己身上组装：
+数据面对象链（`Forwarder` → 路由表）在 `GatewayController` 自己身上组装：
 类级 `@Bean` 声明 Bean，`@Autowired` 注入配置快照与转发引擎，`@PostConstruct` 组装并注册路由
 （见 §2.2）。监听参数在 feat.yaml 的 `server` 段配置（`port` / `host`），
 编译期由 feat-cloud-aot 烘进 `FeatApplication`；测试用 `Ferry.start(port)` 注入端口
@@ -47,7 +47,7 @@ public final class ChatRoute implements RouterHandler {
     private FerryConfig config;                // 配置快照 Bean：FerryConfig 自带 @Bean("config")
 
     @Autowired
-    private ChatProxy proxy;                   // @Bean 单例：跨路由表存活
+    private Forwarder forwarder;                   // @Bean 单例：跨路由表存活
     private volatile Router router;            // 内部路由表，变更时整表替换
 
     @PostConstruct
@@ -98,14 +98,14 @@ public class GatewayController {
 1. **三层职责切分**：`ChatRoute` 是内部 Router 的**代理包装**——每个回调转交给
    Router，由它内部 match 并分发，自身零业务逻辑；`ApiRoute` 是模型 API 内的路由逻辑
    （消费者 apiKey 鉴权 + 端点分发 + 请求体 model 精确匹配，选好候选链）；
-   `ChatProxy` 是纯转发引擎（上游调用、写回、失败降级）；
+   `Forwarder` 是纯转发引擎（上游调用、写回、失败降级）；
    `ApiRoute` 内部又分两段时序：**只看请求头的校验（鉴权 / 端点 / 方法）全部在
    `onHeaderComplete` 裁决**——在这里写响应并 close 的话框架就不会再读 body、
    也不会回调 `handle`，非法请求连 body 都不收；`handle` 只做 body 解析与转发；
 2. base-path 在装配期注册成 Router 的精确路由，尾挂一条 `/*` 兜底
    （打错的 URL 回 OpenAI 风格 404，而不是框架默认 404 页）。
    **路由变更（M2 热加载）时重新 build 一个 Router 替换 `volatile router` 即可**——
-   在途请求持着旧子路由的引用自然收尾；`ChatProxy`（连接级在途状态）跨路由表存活，不受换代影响；
+   在途请求持着旧子路由的引用自然收尾；`Forwarder`（连接级在途状态）跨路由表存活，不受换代影响；
 3. `feat-cloud-aot` 在编译期把 `dataPlane()` 的返回值注册成路由处理器
    （`router.route("/*", bean.dataPlane())`），`ChatRoute` 因此成为 `serverHandler`，
    `onHeaderComplete` / `handle` / `onClose` 全派发到它——返回普通方法的控制器只有

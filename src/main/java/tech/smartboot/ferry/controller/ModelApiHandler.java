@@ -14,7 +14,7 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.controller.proxy.ChatProxy;
+import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
@@ -34,10 +34,10 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
- * {@link ChatProxy}（纯转发引擎）。
+ * {@link Forwarder}（纯转发引擎）。
  * <p>
- * 一个模型 API 一个实例，挂在 {@link ModelRouterHandler} 的内部路由表上——
- * 路由变更时随 Router 一起重建。职责边界：这里决定"打到哪"，{@code ChatProxy}
+ * 一个模型 API 一个实例，挂在 {@link GatewayController} 的内部路由表上——
+ * 路由变更时随 Router 一起重建。职责边界：这里决定"打到哪"，{@code Forwarder}
  * 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
  * body 解析、模型匹配与转发。
@@ -72,11 +72,11 @@ final class ModelApiHandler implements RouterHandler {
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
 
-    private final ChatProxy proxy;
+    private final Forwarder forwarder;
     private final ModelApiConfig api;
 
-    ModelApiHandler(ChatProxy proxy, ModelApiConfig api) {
-        this.proxy = proxy;
+    ModelApiHandler(Forwarder forwarder, ModelApiConfig api) {
+        this.forwarder = forwarder;
         this.api = api;
     }
 
@@ -176,13 +176,13 @@ final class ModelApiHandler implements RouterHandler {
     }
 
     /**
-     * 连接断开 = 客户端不要这个回答了。转发给 {@code ChatProxy} 取消上游请求，
+     * 连接断开 = 客户端不要这个回答了。转发给 {@code Forwarder} 取消上游请求，
      * 不让上游把没人要的生成继续跑完（ADR-0002 的"断连即取消"钩子，此前只有
      * {@code onClose} 分发链路、没人接）。
      */
     @Override
     public void onClose(HttpEndpoint request) {
-        proxy.onConnectionClosed(request);
+        forwarder.onConnectionClosed(request);
     }
 
     /**
@@ -226,7 +226,7 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        proxy.forward(ctx, future, candidates, payload);
+        forwarder.forward(ctx, future, candidates, payload);
     }
 
     // ------------------------------------------------------------------ 模型匹配
@@ -242,7 +242,7 @@ final class ModelApiHandler implements RouterHandler {
             return Collections.emptyList();
         }
 
-        List<RouteStrategy> candidates = new LinkedList<>(model.getStrategies());
+        List<RouteStrategy> candidates = new LinkedList<>(model.variants());
 
         // 主选按权重加权随机；其余按权重降序，就是降级次序
         RouteStrategy primary = pickByWeight(candidates);
@@ -255,14 +255,14 @@ final class ModelApiHandler implements RouterHandler {
         if (!api.fallback().isEmpty()) {
             Set<String> seen = new HashSet<String>();
             for (RouteStrategy c : candidates) {
-                seen.add(c.getProvider() + " " + c.getModel());
+                seen.add(c.provider() + " " + c.upstreamModel());
             }
             int hops = 0;
             for (FallbackConfig fallback : api.fallback()) {
-                if (seen.contains(fallback.getProvider() + " " + fallback.getModel())) {
+                if (seen.contains(fallback.provider() + " " + fallback.model())) {
                     continue;
                 }
-                candidates.add(new RouteStrategy(fallback.getProvider(), fallback.getModel(), 0));
+                candidates.add(new RouteStrategy(fallback.provider(), fallback.model(), 0));
             }
         }
         return candidates;

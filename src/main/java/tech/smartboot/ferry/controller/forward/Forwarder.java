@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.controller.proxy;
+package tech.smartboot.ferry.controller.forward;
 
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 数据面的转发引擎：调用上游 -> 写回客户端 -> 失败降级。**不做路由决策**——
- * 端点分发与模型匹配在 {@code ApiRoute}（模型 API 内的路由逻辑）里完成，
+ * 端点分发与模型匹配在 {@code ModelApiHandler}（模型 API 内的路由逻辑）里完成，
  * 这里拿到的是已经选好的候选链。
  * <p>
  * 协议同构（客户端与上游都说 OpenAI 协议）是这条链路的前提，因此转发走
@@ -49,13 +49,13 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>降级后旧候选的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
  * </ol>
  * <p>
- * Bean 名必须是 "proxy"：ChatRoute 按字段名 @Autowired 注入（registerBean 的 key
- * 与字段名一致的硬规则），不显式命名会退回类名推导的 "chatProxy"，装配期报
- * bean[proxy] not ready。
+ * Bean 名必须是 "forwarder"：GatewayController 按字段名 @Autowired 注入
+ * （registerBean 的 key 与字段名一致的硬规则），不显式命名会退回类名推导的
+ * "forwarder"，与字段名恰好一致，这里显式声明只为锁死约定、防字段改名后被牵连。
  */
-@Bean("proxy")
-public final class ChatProxy {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ChatProxy.class);
+@Bean("forwarder")
+public final class Forwarder {
+    private static final Logger LOGGER = LoggerFactory.getLogger(Forwarder.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /**
      * 客户端要流式响应时，上游收尾失败要补发的 SSE 终止事件。
@@ -86,10 +86,10 @@ public final class ChatProxy {
     private ProviderRegistry serviceRegistry;
 
     /**
-     * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ApiRoute} 转发），
+     * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ModelApiHandler} 转发），
      * 靠这张表把"客户端跑了"翻译成"取消上游"。
      */
-    private final Map<HttpRequest, ProxyContext> inflight = new ConcurrentHashMap<HttpRequest, ProxyContext>();
+    private final Map<HttpRequest, ForwardContext> inflight = new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
 
     /**
@@ -107,17 +107,17 @@ public final class ChatProxy {
      */
     public void forward(Context ctx, CompletableFuture<Void> future, List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        ProxyContext proxyContext = new ProxyContext(ctx, payload, stream, future);
-        inflight.put(ctx.Request, proxyContext);
-        proxyContext.candidate = candidates.removeFirst();
-        attempt(proxyContext, candidates);
+        ForwardContext forwardContext = new ForwardContext(ctx, payload, stream, future);
+        inflight.put(ctx.Request, forwardContext);
+        forwardContext.candidate = candidates.removeFirst();
+        attempt(forwardContext, candidates);
     }
 
     // ------------------------------------------------------------------ 调用
 
-    private void attempt(final ProxyContext ctx, List<RouteStrategy> candidates) {
+    private void attempt(final ForwardContext ctx, List<RouteStrategy> candidates) {
         RouteStrategy routeStrategy = ctx.candidate;
-        ProviderConnection connection = serviceRegistry.connection(routeStrategy.getProvider());
+        ProviderConnection connection = serviceRegistry.connection(routeStrategy.provider());
         if (connection == null) {
             if (candidates.isEmpty()) {
 //                Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
@@ -152,11 +152,11 @@ public final class ChatProxy {
 
 
     /**
-     * 连接断开（{@code ApiRoute#onClose} 转发过来）：客户端不要这个回答了，
+     * 连接断开（{@code ModelApiHandler#onClose} 转发过来）：客户端不要这个回答了，
      * 立刻关掉上游连接——上游的生成被打断，不再继续烧 token。
      */
     public void onConnectionClosed(HttpEndpoint request) {
-        ProxyContext ctx = inflight.remove(request);
+        ForwardContext ctx = inflight.remove(request);
         if (ctx == null) {
             return;
         }
@@ -170,7 +170,7 @@ public final class ChatProxy {
      * keepConnection -> finishResponse -> 关闭已关闭的 writeBuffer，刷一屏 SEVERE。
      * 用户关页面是正常事件，不该在日志里长成故障的样子。
      */
-    private void onClientGone(ProxyContext ctx) {
+    private void onClientGone(ForwardContext ctx) {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }

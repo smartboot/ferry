@@ -55,7 +55,7 @@ public void onClose(HttpEndpoint endpoint) {
 ```
 
 断连即取消：`HttpRest#close()` 直接关掉上游连接，上游的生成被打断，费用不再照付。
-ADR-0002 承诺的这条钩子此前只有分发链路、`ChatProxy` 没接（`inflight` 表只写不读），
+ADR-0002 承诺的这条钩子此前只有分发链路、`Forwarder` 没接（`inflight` 表只写不读），
 改走 HttpClient 后一并接通。
 
 注意 [02 §2.3](02-server.md) 的细节：**断开这条路径不要 `complete()` future**。

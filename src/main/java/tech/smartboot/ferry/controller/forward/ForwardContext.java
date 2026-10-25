@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.controller.proxy;
+package tech.smartboot.ferry.controller.forward;
 
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.core.client.HttpRest;
@@ -17,9 +17,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 一次代理请求的全部可变状态。所有回调都在 I/O 线程上跑，字段用 volatile 保护跨回调可见性。
- * 字段为包内可见，仅供 {@link ChatProxy} 直接读写。
+ * 字段为包内可见，仅供 {@link Forwarder} 直接读写。
  */
-public final class ProxyContext {
+public final class ForwardContext {
     final Context ctx;
     /**
      * 客户端原始请求体，每个候选克隆后改写 model 转发
@@ -46,7 +46,7 @@ public final class ProxyContext {
     volatile RouteStrategy candidate;
     volatile boolean committed;
 
-    public ProxyContext(Context ctx, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
+    public ForwardContext(Context ctx, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
         this.ctx = ctx;
         this.payload = payload;
         this.stream = stream;

@@ -22,11 +22,14 @@ public final class ModelConfig {
         this.strategies = Collections.unmodifiableList(strategies);
     }
 
-    public String getName() {
+    public String name() {
         return name;
     }
 
-    public List<RouteStrategy> getStrategies() {
+    /**
+     * 变体池：一个模型名可由多个服务提供，每条是一个候选
+     */
+    public List<RouteStrategy> variants() {
         return strategies;
     }
 }
