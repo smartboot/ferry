@@ -17,7 +17,6 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.controller.Responder;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
@@ -107,7 +106,7 @@ public final class Forwarder {
      */
     public void forward(Context ctx, CompletableFuture<Void> future, List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        ForwardContext forwardContext = new ForwardContext(ctx, payload, stream, future);
+        ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
         inflight.put(ctx.Request, forwardContext);
         forwardContext.candidate = candidates.removeFirst();
         attempt(forwardContext, candidates);
@@ -142,11 +141,11 @@ public final class Forwarder {
                         ctx.candidate = candidates.removeFirst();
                         attempt(ctx, candidates);
                     } else {
-
+                        //将 provider 的响应 header 反馈给客户端
                     }
                 })
                 .onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
-
+                        //将 provider 的响应 body 反馈给客户端
                 }).submit();
     }
 

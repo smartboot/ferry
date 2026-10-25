@@ -11,7 +11,6 @@ import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 
-import java.io.ByteArrayOutputStream;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -25,31 +24,17 @@ public final class ForwardContext {
      * 客户端原始请求体，每个候选克隆后改写 model 转发
      */
     final JSONObject payload;
-    /**
-     * 客户端是否要流式响应（决定上游响应是逐 chunk 透传还是缓冲）
-     */
-    final boolean stream;
     final CompletableFuture<Void> future;
     final AtomicBoolean finished = new AtomicBoolean();
-    /**
-     * 非流式响应的缓冲区（读完才提交，期间仍可降级）
-     */
-    final ByteArrayOutputStream buffer = new ByteArrayOutputStream(1024);
-    /**
-     * 非 200 响应的错误体累积（提取 error.message 用）
-     */
-    final StringBuilder errorBody = new StringBuilder(256);
     /**
      * 当前候选的未完成上游请求，断连时 close 它以取消上游
      */
     volatile HttpRest rest;
     volatile RouteStrategy candidate;
-    volatile boolean committed;
 
-    public ForwardContext(Context ctx, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
+    public ForwardContext(Context ctx, JSONObject payload, CompletableFuture<Void> future) {
         this.ctx = ctx;
         this.payload = payload;
-        this.stream = stream;
         this.future = future;
     }
 }
