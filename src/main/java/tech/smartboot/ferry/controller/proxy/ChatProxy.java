@@ -24,13 +24,11 @@ import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ServiceConnection;
 import tech.smartboot.ferry.provider.ServiceRegistry;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 数据面的转发引擎：调用上游 -> 写回客户端 -> 失败降级。**不做路由决策**——
@@ -93,7 +91,7 @@ public final class ChatProxy {
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ApiRoute} 转发），
      * 靠这张表把"客户端跑了"翻译成"取消上游"。
      */
-    private final Map<HttpEndpoint, Ctx> inflight = new ConcurrentHashMap<HttpEndpoint, Ctx>();
+    private final Map<HttpEndpoint, ProxyContext> inflight = new ConcurrentHashMap<HttpEndpoint, ProxyContext>();
 
     public ChatProxy() {
     }
@@ -113,7 +111,7 @@ public final class ChatProxy {
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future, List<RouteStrategy> candidates, JSONObject payload) {
         boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        Ctx ctx = new Ctx(request, candidates, payload, stream, future);
+        ProxyContext ctx = new ProxyContext(request, candidates, payload, stream, future);
         if (request instanceof HttpEndpoint) {
             inflight.put((HttpEndpoint) request, ctx);
         }
@@ -122,7 +120,7 @@ public final class ChatProxy {
 
     // ------------------------------------------------------------------ 调用
 
-    private void attempt(final Ctx ctx) {
+    private void attempt(final ProxyContext ctx) {
         RouteStrategy strategy = ctx.candidates.removeFirst();
         if (strategy == null) {
             String reason = ctx.lastError == null ? "所有上游均不可用" : ctx.lastError;
@@ -176,7 +174,7 @@ public final class ChatProxy {
      * 上游响应体的每个 chunk。200 且流式：逐 chunk 写回（首个 chunk 时提交响应头）；
      * 200 且非流式：缓冲到收完再一次性写回；非 200：攒错误体，收完统一走失败/降级。
      */
-    private void onUpstreamBody(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) {
+    private void onUpstreamBody(ProxyContext ctx, tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) {
         if (resp.statusCode() != 200) {
             if (bytes.length > 0 && ctx.errorBody.length() < MAX_ERROR_BODY) {
                 ctx.errorBody.append(new String(bytes, UTF8));
@@ -216,7 +214,7 @@ public final class ChatProxy {
     /**
      * 非流式收尾：一次性写回缓冲的完整响应体，Content-Type 透传上游的。
      */
-    private void writeBuffered(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
+    private void writeBuffered(ProxyContext ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
         if (clientGone(ctx)) {
             onClientGone(ctx);
             return;
@@ -245,7 +243,7 @@ public final class ChatProxy {
     /**
      * 一次候选失败：还没提交响应头就换下一个，否则按已提交处理。
      */
-    private void failAttempt(Ctx ctx, String message) {
+    private void failAttempt(ProxyContext ctx, String message) {
         if (ctx.finished.get()) {
             return;
         }
@@ -271,7 +269,7 @@ public final class ChatProxy {
      * 从上游的非 200 响应体里提取 OpenAI 的 {@code error.message}；提不出来就截原文。
      * 消息里带上状态码与 provider，客户端排障不用猜是哪一跳挂了。
      */
-    private static String upstreamError(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse resp, String body) {
+    private static String upstreamError(ProxyContext ctx, tech.smartboot.feat.core.client.HttpResponse resp, String body) {
         String message = null;
         if (body != null && !body.isEmpty()) {
             try {
@@ -295,7 +293,7 @@ public final class ChatProxy {
      * 流式：首个 chunk 到达时提交响应头。Content-Type 透传上游的，
      * 拿不到才退回事件流的默认值。
      */
-    private boolean ensureStreamCommitted(Ctx ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
+    private boolean ensureStreamCommitted(ProxyContext ctx, tech.smartboot.feat.core.client.HttpResponse upstream) {
         if (ctx.committed) {
             return true;
         }
@@ -321,7 +319,7 @@ public final class ChatProxy {
     }
 
 
-    private boolean writeRaw(Ctx ctx, byte[] bytes) {
+    private boolean writeRaw(ProxyContext ctx, byte[] bytes) {
         try {
             HttpResponse out = ctx.request.getResponse();
             out.write(bytes);
@@ -344,7 +342,7 @@ public final class ChatProxy {
 
     // ------------------------------------------------------------------ 生命周期
 
-    private void finish(Ctx ctx) {
+    private void finish(ProxyContext ctx) {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
@@ -355,7 +353,7 @@ public final class ChatProxy {
     /**
      * 流式正常收尾：上游 [DONE] 已经透传给客户端，这里只负责关闭与收口。
      */
-    private void closeAndFinish(Ctx ctx) {
+    private void closeAndFinish(ProxyContext ctx) {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
@@ -369,7 +367,7 @@ public final class ChatProxy {
      * 立刻关掉上游连接——上游的生成被打断，不再继续烧 token。
      */
     public void onConnectionClosed(HttpEndpoint request) {
-        Ctx ctx = inflight.remove(request);
+        ProxyContext ctx = inflight.remove(request);
         if (ctx == null) {
             return;
         }
@@ -383,7 +381,7 @@ public final class ChatProxy {
      * keepConnection -> finishResponse -> 关闭已关闭的 writeBuffer，刷一屏 SEVERE。
      * 用户关页面是正常事件，不该在日志里长成故障的样子。
      */
-    private void onClientGone(Ctx ctx) {
+    private void onClientGone(ProxyContext ctx) {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
@@ -398,17 +396,17 @@ public final class ChatProxy {
         }
     }
 
-    private void detach(Ctx ctx) {
+    private void detach(ProxyContext ctx) {
         if (ctx.request instanceof HttpEndpoint) {
             inflight.remove((HttpEndpoint) ctx.request);
         }
     }
 
-    private static void finishFuture(Ctx ctx) {
+    private static void finishFuture(ProxyContext ctx) {
         ctx.future.complete(null);
     }
 
-    private static void closeQuietly(Ctx ctx) {
+    private static void closeQuietly(ProxyContext ctx) {
         try {
             ctx.request.getResponse().close();
         } catch (Throwable ignored) {
@@ -416,58 +414,11 @@ public final class ChatProxy {
         }
     }
 
-    private static boolean clientGone(Ctx ctx) {
+    private static boolean clientGone(ProxyContext ctx) {
         if (ctx.request instanceof HttpEndpoint) {
             AioSession session = ((HttpEndpoint) ctx.request).getAioSession();
             return session == null || session.isInvalid();
         }
         return false;
-    }
-
-
-    // ------------------------------------------------------------------ 请求转发
-
-    /**
-     * 一次请求的全部可变状态。所有回调都在 I/O 线程上跑，字段用 volatile 保护跨回调可见性。
-     */
-    private static final class Ctx {
-        private final HttpRequest request;
-        /**
-         * 选路结论：按序尝试的候选链（不可变，{@code ApiRoute#decide} 的返回值）
-         */
-        private final List<RouteStrategy> candidates;
-        /**
-         * 客户端原始请求体，每个候选克隆后改写 model 转发
-         */
-        private final JSONObject payload;
-        /**
-         * 客户端是否要流式响应（决定上游响应是逐 chunk 透传还是缓冲）
-         */
-        private final boolean stream;
-        private final CompletableFuture<Void> future;
-        private final AtomicBoolean finished = new AtomicBoolean();
-        /**
-         * 非流式响应的缓冲区（读完才提交，期间仍可降级）
-         */
-        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream(1024);
-        /**
-         * 非 200 响应的错误体累积（提取 error.message 用）
-         */
-        private final StringBuilder errorBody = new StringBuilder(256);
-        /**
-         * 当前候选的未完成上游请求，断连时 close 它以取消上游
-         */
-        private volatile HttpRest rest;
-        private volatile RouteStrategy candidate;
-        private volatile boolean committed;
-        private volatile String lastError;
-
-        private Ctx(HttpRequest request, List<RouteStrategy> candidates, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
-            this.request = request;
-            this.candidates = candidates;
-            this.payload = payload;
-            this.stream = stream;
-            this.future = future;
-        }
     }
 }
