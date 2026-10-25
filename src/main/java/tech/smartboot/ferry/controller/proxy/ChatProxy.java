@@ -21,8 +21,8 @@ import tech.smartboot.feat.core.server.HttpResponse;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.controller.Responder;
 import tech.smartboot.ferry.core.config.RouteStrategy;
-import tech.smartboot.ferry.provider.ServiceConnection;
-import tech.smartboot.ferry.provider.ServiceRegistry;
+import tech.smartboot.ferry.provider.ProviderConnection;
+import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.nio.charset.Charset;
 import java.util.List;
@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 其余字段原样送上游；上游响应按网络 chunk 原样写回，SSE 不切帧、不重组——
  * usage 帧、{@code tool_calls} 增量、logprobs 等此前经实体中转会丢的字段全部存活。
  * 上游统一走 feat-core 的 {@link HttpClient}（每 service 一个池化实例，由
- * {@link ServiceRegistry} 集中持有，见 ADR-0008），URL、鉴权头由网关自己拼装。
+ * {@link ProviderRegistry} 集中持有，见 ADR-0008），URL、鉴权头由网关自己拼装。
  * <p>
  * 四条不能妥协的约束（与 docs/04 §4.1 一致）：
  * <ol>
@@ -85,7 +85,7 @@ public final class ChatProxy {
      * M2 的换代退役都归它，这里只取用。Bean 名 "serviceRegistry" 与字段名一致（注入硬规则）。
      */
     @Autowired
-    private ServiceRegistry serviceRegistry;
+    private ProviderRegistry serviceRegistry;
 
     /**
      * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ApiRoute} 转发），
@@ -99,7 +99,7 @@ public final class ChatProxy {
     /**
      * feat-cloud 的 @Autowired 注入点。
      */
-    public void setServiceRegistry(ServiceRegistry serviceRegistry) {
+    public void setServiceRegistry(ProviderRegistry serviceRegistry) {
         this.serviceRegistry = serviceRegistry;
     }
 
@@ -130,7 +130,7 @@ public final class ChatProxy {
         }
 
         ctx.candidate = strategy;
-        ServiceConnection connection = serviceRegistry.connection(strategy.getProvider());
+        ProviderConnection connection = serviceRegistry.connection(strategy.getProvider());
         if (connection == null) {
             ctx.lastError = "创建上游请求失败(" + strategy.getProvider() + ")";
             attempt(ctx);

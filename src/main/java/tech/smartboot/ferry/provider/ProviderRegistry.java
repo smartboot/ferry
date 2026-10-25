@@ -14,9 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 
 @Bean
-public final class ServiceRegistry {
+public final class ProviderRegistry {
 
-    private final Map<String, ServiceConnection> connections = new ConcurrentHashMap<String, ServiceConnection>();
+    private final Map<String, ProviderConnection> connections = new ConcurrentHashMap<String, ProviderConnection>();
 
     @PostConstruct
     public void init() {
@@ -24,10 +24,10 @@ public final class ServiceRegistry {
     }
 
     /**
-     * 按名取该 service 的连接；首次访问时按配置声明建池化客户端（惰性建池，
+     * 按名取该 provider 的连接；首次访问时按配置声明建池化客户端（惰性建池，
      * 冷启动第一个请求付建连成本；预热属 M2 优化）。
      */
-    public ServiceConnection connection(String provider) {
+    public ProviderConnection connection(String provider) {
         return connections.get(provider);
     }
 }
