@@ -255,12 +255,7 @@ public final class ChatProxy {
             attempt(ctx);
             return;
         }
-
-        if (!ctx.committed) {
-            Responder.error(ctx.request, 502, message, "upstream_error", "upstream_unavailable");
-            finish(ctx);
-            return;
-        }
+        
 
         // 已经向客户端输出过内容：改不了状态码，发一个错误事件再收流，SDK 能识别这是中断而不是正常结束
         if (ctx.finished.compareAndSet(false, true)) {
