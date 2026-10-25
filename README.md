@@ -35,7 +35,7 @@ Ferry 不是从零写的：
 - **上游调用用 Feat AI** —— `FeatAI.chatModel(...)` 统一发起调用，`ChatOptions` 抽象掉 OpenAI / Anthropic 的连接与协议差异。
 
 数据面入口由 Controller 的 `/*` 路由返回 `RouterHandler` 承接——只有它能让框架把连接交给我们的处理器，
-客户端断开时才能第一时间停止写回（上游取消需要 Feat 给 `ChatModel` 一个可取消句柄，见 [09 §9.4](docs/09-roadmap.md)）。
+客户端断开时才能第一时间停止写回（上游取消还需要 Feat 给 `ChatModel` 一个可取消句柄）。
 
 ## 设计目标
 
@@ -104,7 +104,6 @@ Ferry 不是从零写的：
 > **当前进度（M1）**：数据面主链路已可运行——`POST /v1/chat/completions` + 模型路由
 > （模型 API / 变体池 / 加权分流 / 降级 / 首包超时），路由结果可从响应头 `X-Ferry-Route` 直接读到。
 > 鉴权、配额、缓存、内容安全、审计、管理面尚未接入；上游只支持 `spec: openai`，转发端点只开 chat completions。
-> 边界与原因见 [03 §3.7](docs/03-provider.md)。
 
 环境要求：JDK 8+、Maven 3.6+。
 
@@ -168,7 +167,7 @@ model-apis:                 # 客户端的调用入口
         model: deepseek-chat
 ```
 
-完整字段与校验规则见 [08 运行时](docs/08-runtime.md)，生产可用示例见 [conf/ferry.yaml](conf/ferry.yaml)。
+完整示例见 [conf/ferry.yaml](conf/ferry.yaml)，字段校验规则由启动时的 `ConfigLoader` 逐项报出。
 
 ## 模块
 
@@ -181,24 +180,11 @@ ferry/
 │   ├── provider/       # 上游共享 I/O 线程组
 │   └── server/         # Feat Cloud 装配、控制器、RouterHandler、转发
 ├── src/main/resources/feat.yaml
-├── conf/ferry.yaml     # 业务配置示例
-└── docs/               # 设计文档
+└── conf/ferry.yaml     # 业务配置示例
 ```
 
 只有一个模块，分层靠包路径：`core` 不依赖 Feat，`server` 依赖 `core` + `provider`，
 所以选路逻辑可以脱网单测，转发逻辑只碰一个 `Forwarder`。
-
-## 文档
-
-- [文档地图](docs/README.md)
-- [01 总体架构](docs/01-architecture.md)
-- [02 服务端：Feat Cloud](docs/02-server.md)
-- [03 Provider：Feat AI](docs/03-provider.md)
-- [04 流式代理](docs/04-streaming.md)
-- [05 路由与容灾](docs/05-routing.md)
-- [08 运行时](docs/08-runtime.md)
-- [09 路线图与风险](docs/09-roadmap.md)
-- [ADR 决策记录](docs/adr/README.md)
 
 ## 参与贡献
 

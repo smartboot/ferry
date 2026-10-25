@@ -51,7 +51,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *       逐条解析追加到链尾（最多 3 跳）。</li>
  * </ol>
  * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），选路逻辑可以完全脱网单测。
- * 按观测指标选优（latency-first）属 M2，见 docs/05 §5.4。
+ * 按观测指标选优（latency-first）属 M2。
  */
 final class ModelApiHandler implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -177,7 +177,7 @@ final class ModelApiHandler implements RouterHandler {
 
     /**
      * 连接断开 = 客户端不要这个回答了。转发给 {@code Forwarder} 取消上游请求，
-     * 不让上游把没人要的生成继续跑完（ADR-0002 的"断连即取消"钩子，此前只有
+     * 不让上游把没人要的生成继续跑完（"断连即取消"的钩子，此前只有
      * {@code onClose} 分发链路、没人接）。
      */
     @Override

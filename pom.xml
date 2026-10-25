@@ -56,7 +56,7 @@
         </dependency>
 
         <!-- 上游调用走 feat-core 的 HttpClient（feat-cloud 传递引入 feat-core）。
-             此前的直接依赖 feat-ai（ChatModel 数据面）已随 ADR-0008 移除；
+             此前的直接依赖 feat-ai（ChatModel 数据面）已移除；
              feat-ai 仍会经 feat-cloud 传递出现在 classpath，Ferry 代码不再引用它。 -->
 
         <!-- 与 Feat 保持一致，不引入第二套 JSON 栈 -->

@@ -90,7 +90,7 @@ public final class ConfigLoader {
             String protocol = str(node.get("protocol"), "openai");
             if (!"openai".equals(protocol)) {
                 errors.add(at + ".protocol 目前只支持 openai（接 " + protocol
-                        + " 需要先做消息体映射，见 docs/03 §3.2）");
+                        + " 需要先做消息体映射）");
                 continue;
             }
             services.put(name, new ServiceConfig(

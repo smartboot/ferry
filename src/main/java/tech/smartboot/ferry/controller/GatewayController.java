@@ -34,7 +34,7 @@ public class GatewayController {
     private static final String[] OPENAI_ENDPOINTS = {"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/models"};
 
     /**
-     * 配置快照 Bean（{@code FerryConfig} 自带 {@code @Bean("config")}，不可变，见 ADR-0001）。
+     * 配置快照 Bean（{@code FerryConfig} 自带 {@code @Bean("config")}，不可变）。
      */
     @Autowired
     private FerryConfig config;

@@ -20,7 +20,7 @@ import java.util.Map;
 /**
  * 一份完整配置快照，同时是容器里的装配 Bean（{@code @Bean("config")}）。
  * <p>
- * 铁律（见 docs/adr/0001-config-snapshot.md）：路由层与转发层只读这个对象，
+ * 铁律：路由层与转发层只读这个对象，
  * 永远不知道它是从文件、etcd 还是控制面来的。快照构建完即不可变，热加载是"整份替换"。
  * <p>
  * 结构对标阿里云 AI 网关：{@code services} 只管连接，{@code model-apis} 是客户端

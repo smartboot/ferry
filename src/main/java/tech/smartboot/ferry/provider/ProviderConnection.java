@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * 一个 provider 的"配置 + 连接"配对：按 {@link ServiceConfig} 的声明建出池化的
  * {@link HttpClient}（连接跨请求复用，{@code max-concurrency} 即该 provider 的连接数上限，
- * 见 ADR-0008）。构造时注入共享线程组、超时与连接上限。
+ * 连接数上限）。构造时注入共享线程组、超时与连接上限。
  * <p>
  * 职责边界：{@code ServiceConfig} 只描述"怎么连"（不可变快照），本类持有"真的在连"
  * （活资源）——M2 热加载换配置时，替换的是新一代 {@code ProviderConnection}，

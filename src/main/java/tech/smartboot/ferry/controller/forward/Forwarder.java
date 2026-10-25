@@ -37,9 +37,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 其余字段原样送上游；上游响应按网络 chunk 原样写回，SSE 不切帧、不重组——
  * usage 帧、{@code tool_calls} 增量、logprobs 等此前经实体中转会丢的字段全部存活。
  * 上游统一走 feat-core 的 {@link HttpClient}（每 service 一个池化实例，由
- * {@link ProviderRegistry} 集中持有，见 ADR-0008），URL、鉴权头由网关自己拼装。
+ * {@link ProviderRegistry} 集中持有），URL、鉴权头由网关自己拼装。
  * <p>
- * 四条不能妥协的约束（与 docs/04 §4.1 一致）：
+ * 四条不能妥协的约束：
  * <ol>
  *   <li>流式每收到一个 chunk 立刻写给客户端并 flush，绝不聚合成完整响应；</li>
  *   <li>只有在"还没向客户端提交响应头"时才能降级换上游（非流式整个缓冲完才提交，
