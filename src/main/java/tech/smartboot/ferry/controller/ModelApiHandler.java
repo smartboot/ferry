@@ -226,7 +226,7 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        proxy.forward(request, future, candidates, payload);
+        proxy.forward(ctx, future, candidates, payload);
     }
 
     // ------------------------------------------------------------------ 模型匹配

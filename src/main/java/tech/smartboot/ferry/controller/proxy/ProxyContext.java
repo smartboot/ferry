@@ -6,13 +6,12 @@
 
 package tech.smartboot.ferry.controller.proxy;
 
-import tech.smartboot.feat.core.client.HttpRest;
-import tech.smartboot.feat.core.server.HttpRequest;
-import tech.smartboot.ferry.core.config.RouteStrategy;
 import com.alibaba.fastjson2.JSONObject;
+import tech.smartboot.feat.core.client.HttpRest;
+import tech.smartboot.feat.router.Context;
+import tech.smartboot.ferry.core.config.RouteStrategy;
 
 import java.io.ByteArrayOutputStream;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -21,11 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 字段为包内可见，仅供 {@link ChatProxy} 直接读写。
  */
 public final class ProxyContext {
-    final HttpRequest request;
-    /**
-     * 选路结论：按序尝试的候选链（不可变，{@code ApiRoute#decide} 的返回值）
-     */
-    final List<RouteStrategy> candidates;
+    final Context ctx;
     /**
      * 客户端原始请求体，每个候选克隆后改写 model 转发
      */
@@ -50,11 +45,9 @@ public final class ProxyContext {
     volatile HttpRest rest;
     volatile RouteStrategy candidate;
     volatile boolean committed;
-    volatile String lastError;
 
-    public ProxyContext(HttpRequest request, List<RouteStrategy> candidates, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
-        this.request = request;
-        this.candidates = candidates;
+    public ProxyContext(Context ctx, JSONObject payload, boolean stream, CompletableFuture<Void> future) {
+        this.ctx = ctx;
         this.payload = payload;
         this.stream = stream;
         this.future = future;
