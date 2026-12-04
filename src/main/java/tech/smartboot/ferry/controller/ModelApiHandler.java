@@ -197,6 +197,10 @@ final class ModelApiHandler implements RouterHandler {
             if (payload == null) {
                 throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
             }
+        } catch (PayloadTooLargeException e) {
+            Responder.error(request, 413, e.getMessage(), "invalid_request_error", "request_too_large");
+            future.complete(null);
+            return;
         } catch (IllegalArgumentException e) {
             Responder.error(request, 400, e.getMessage(), "invalid_request_error", "invalid_json");
             future.complete(null);
@@ -234,12 +238,18 @@ final class ModelApiHandler implements RouterHandler {
         return endpoint != null && endpoint.startsWith("/") ? endpoint : request.getRequestURI();
     }
 
+    private static final class PayloadTooLargeException extends IllegalArgumentException {
+        private PayloadTooLargeException(String message) {
+            super(message);
+        }
+    }
+
     private static byte[] readBody(HttpRequest request) throws IOException {
         int max = MAX_BODY_SIZE;
         long contentLength = request.getContentLength();
         BodyInputStream in = request.getInputStream();
         if (contentLength > max) {
-            throw new IllegalArgumentException("请求体过大: " + contentLength + " bytes，上限 " + max);
+            throw new PayloadTooLargeException("请求体过大: " + contentLength + " bytes，上限 " + max);
         }
         if (contentLength > 0) {
             byte[] buf = new byte[(int) contentLength];
@@ -264,7 +274,7 @@ final class ModelApiHandler implements RouterHandler {
         while ((read = in.read(buf)) > 0) {
             out.write(buf, 0, read);
             if (out.size() > max) {
-                throw new IllegalArgumentException("请求体过大");
+                throw new PayloadTooLargeException("请求体过大，上限 " + max + " bytes");
             }
         }
         return out.toByteArray();
