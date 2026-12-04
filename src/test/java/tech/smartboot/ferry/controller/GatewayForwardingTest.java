@@ -10,11 +10,11 @@ import org.junit.Test;
 import tech.smartboot.feat.Feat;
 import tech.smartboot.feat.core.server.HttpServer;
 import tech.smartboot.feat.core.server.ServerOptions;
+import tech.smartboot.feat.router.Router;
 import tech.smartboot.ferry.MockUpstream;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.controller.forward.Forwarder;
-import tech.smartboot.ferry.controller.GatewayController;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.ByteArrayOutputStream;
@@ -72,14 +72,16 @@ public class GatewayForwardingTest {
             Forwarder forwarder = new Forwarder();
             forwarder.setProviderRegistry(registry);
             GatewayController controller = new GatewayController();
-            controller.setConfig(config);
-            controller.setForwarder(forwarder);
             controller.setProviderRegistry(registry);
-            controller.init();
+            Router router = new Router();
+            router.route("/healthz", controller.healthHandler(false));
+            router.route("/readyz", controller.healthHandler(true));
+            router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+            router.route("/v1/models", new ModelApiHandler(forwarder, config.modelApis().get(0)));
 
             ServerOptions options = new ServerOptions();
             options.host("127.0.0.1").port(gatewayPort);
-            gateway = Feat.httpServer(options).httpHandler(controller.dataPlane());
+            gateway = Feat.httpServer(options).httpHandler(router);
             gateway.listen();
 
             Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
