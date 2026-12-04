@@ -98,7 +98,7 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | 配额、计量、观测 | 尚未实现 |
 | Anthropic / Gemini 等协议 | 后续阶段 |
 
-当前 Java 8 CI 已覆盖配置校验、路由候选、Provider 初始化，以及真实 HTTP JSON/SSE 转发和 fallback；本轮继续补充请求体边界、健康检查等交付测试。测试通过不等于生产级稳定性验收，更多异常分支仍在补齐。
+当前 Java 8 CI 已通过 22 项测试，覆盖配置校验、路由候选、Provider 生命周期、真实 HTTP JSON/SSE 转发、fallback、消费者鉴权、模型列表、健康/就绪检查、请求体超限和媒体类型校验。测试通过不等于生产级稳定性验收，断连竞争、408/429 等异常分支仍需继续补齐。
 
 ## 快速开始
 
