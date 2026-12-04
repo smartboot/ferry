@@ -17,15 +17,13 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.core.route.RouteCandidate;
-import tech.smartboot.ferry.core.route.RoutePlan;
+import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -61,20 +59,20 @@ public final class Forwarder {
     }
 
     /**
-     * Copies the immutable route plan candidates into request-local execution state.
+     * Executes the ordered provider candidates for this request.
      */
     public void forward(Context ctx, CompletableFuture<Void> future,
-                        RoutePlan plan, JSONObject payload) {
-        if (plan == null || plan.isEmpty()) {
+                        List<RouteStrategy> candidates, JSONObject payload) {
+        if (candidates == null || candidates.isEmpty()) {
             writeGatewayError(ctx.Request, future, 502, "no provider candidates");
             return;
         }
         ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
         inflight.put(ctx.Request, forwardContext);
-        attempt(forwardContext, new ArrayList<RouteCandidate>(plan.candidates()), 0);
+        attempt(forwardContext, candidates, 0);
     }
 
-    private void attempt(final ForwardContext ctx, final List<RouteCandidate> candidates, final int index) {
+    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
         if (ctx.finished.get()) {
             return;
         }
@@ -83,7 +81,7 @@ public final class Forwarder {
             return;
         }
 
-        final RouteCandidate route = candidates.get(index);
+        final RouteStrategy route = candidates.get(index);
         final ProviderConnection connection = serviceRegistry.connection(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
