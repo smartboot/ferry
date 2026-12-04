@@ -54,6 +54,8 @@ public class GatewayForwardingTest {
                     + "    base-url: http://127.0.0.1:" + healthyUpstreamPort + "/v1\n"
                     + "model-apis:\n"
                     + "  - name: chat\n"
+                    + "    api-keys:\n"
+                    + "      - test-client\n"
                     + "    models:\n"
                     + "      - name: public-model\n"
                     + "        providers:\n"
@@ -82,6 +84,10 @@ public class GatewayForwardingTest {
 
             Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
             Assert.assertEquals(200, get(gatewayPort, "/readyz").status);
+            HttpResult models = get(gatewayPort, "/v1/models");
+            Assert.assertEquals(200, models.status);
+            Assert.assertTrue(models.body.contains("public-model"));
+            Assert.assertEquals(401, post(gatewayPort, "{\"model\":\"public-model\"}", null).status);
 
             String jsonRequest = "{\"model\":\"public-model\",\"stream\":false,"
                     + "\"temperature\":0.2,\"vendor_extension\":{\"trace\":\"keep-me\"}}";
@@ -126,6 +132,7 @@ public class GatewayForwardingTest {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 "http://127.0.0.1:" + port + path).openConnection();
         connection.setRequestMethod("GET");
+        connection.setRequestProperty("Authorization", "Bearer test-client");
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(5000);
         int status = connection.getResponseCode();
@@ -146,6 +153,10 @@ public class GatewayForwardingTest {
     }
 
     private static HttpResult post(int port, String payload) throws Exception {
+        return post(port, payload, "test-client");
+    }
+
+    private static HttpResult post(int port, String payload, String apiKey) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 "http://127.0.0.1:" + port + "/v1/chat/completions").openConnection();
         connection.setRequestMethod("POST");
@@ -153,6 +164,9 @@ public class GatewayForwardingTest {
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(15000);
         connection.setRequestProperty("Content-Type", "application/json");
+        if (apiKey != null) {
+            connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+        }
         byte[] request = payload.getBytes(UTF8);
         connection.setFixedLengthStreamingMode(request.length);
         java.io.OutputStream requestStream = connection.getOutputStream();
