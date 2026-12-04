@@ -1,12 +1,13 @@
 # 当前源码映射与架构差距
 
-> 审计基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
+> 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
+> 当前实现复核：`master`，代码提交 `bf8124abaa0385032c33423bf75980e0c8fdb5a2`
 >
-> 本文只记录源码事实与整改建议，不代表已经修改代码。源码变更前应重新确认目标分支 HEAD。
+> 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论
 
-当前仓库是一个单 Maven 模块、单 JVM 的早期数据面实现。配置解析、模型入口、权重候选生成、Provider HTTP Client 和客户端断连回调已有初步代码；但核心转发链路仍未闭合。当前最重要的工作不是增加插件类型，而是厘清请求决策、Provider 运行时和执行状态机的边界，并让一条 OpenAI Chat Completions 请求可靠完成。
+当前仓库是一个单 Maven 模块、单 JVM 的早期数据面实现。配置解析、模型入口、权重候选生成、Provider HTTP Client 和客户端断连回调已有代码。最近一轮已补上 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试和终态收尾的第一版实现；但尚未完成本地 Maven 构建和端到端验收，因此不能宣称 M1 主链路已验证可用。当前最重要的工作是补齐自动化验收，并继续收敛模型决策、Provider Driver 和资源生命周期边界。
 
 现有代码与目标架构的主要偏差：
 
@@ -34,7 +35,7 @@
 | `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析、模型匹配、权重随机和 fallback | API + Gateway | 拆分；入口协议处理留在 API，模型解析与候选计划移入 Gateway |
 | `Responder` | OpenAI 风格 JSON 错误和基础响应输出 | `api/openai` | 保留并限定为协议响应工具；完善状态码、头和响应已提交状态约束 |
 | `ForwardContext` | 单请求可变状态、上游句柄、候选与 future | `gateway/execution` | 保留概念并重构；不暴露 Feat Router Context 作为长期公共契约 |
-| `Forwarder` | 上游请求、候选尝试、取消；响应回调目前为空 | `gateway/execution` | 重构为核心执行器；核心掌握状态机，Driver 负责上游适配 |
+| `Forwarder` | 执行候选链、调用 Provider、回写响应、处理重试与取消；当前仍直接依赖 ProviderConnection | `gateway/execution` | 已有第一版可执行状态机；下一步抽离 Driver 调用契约并补端到端测试 |
 | `ConfigException` | 配置异常 | `config` | 保留 |
 | `ConfigLoader` | YAML 解析、字段/引用校验、创建快照 | `config` | 保留；继续保持无网络副作用、可单测 |
 | `FerryConfig` | Feat Bean 装配配置并暴露不可变快照 | `config/bootstrap` | 保留；明确配置装配与纯配置模型的边界 |
@@ -44,24 +45,24 @@
 | `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` | 作为配置声明保留或改名；不要同时充当运行时决策对象 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
 | `Candidate` | 持有 ServiceConfig、上游模型名、权重 | `gateway/routing` | 当前仓库内未发现引用；确认无外部/生成代码依赖后删除，避免与 RouteStrategy 双轨 |
-| `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，持有共享 I/O 线程组 | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开，补充 close 与共享线程组关闭 |
-| `ProviderRegistry` | 名称到 ProviderConnection 的 Map；init 为空 | `provider/runtime` | 重构；启动阶段依据配置创建并注册连接，校验缺失项，统一关闭 |
+| `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，持有共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开，统一共享线程组关闭 |
+| `ProviderRegistry` | 启动时依据 FerryConfig 创建连接并注册；提供查询和 close | `provider/runtime` | 已完成第一版初始化；仍需验证容器注入顺序与应用退出时的关闭编排 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
 | `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 保留并改为可并行隔离的测试 fixture，避免静态共享状态 |
  
 ## 3. 关键问题与证据
 
-### 3.1 Provider 实例没有装配闭环
+### 3.1 Provider 实例装配已补第一版
 
-`ProviderRegistry` 的 `@PostConstruct init()` 当前为空；`connection(provider)` 仅执行 `connections.get(provider)`。在仓库当前源码中没有找到其他填充该 Map 的调用点。与此同时 `Forwarder` 依赖该查询结果发起请求。
+`ProviderRegistry` 通过 `@Autowired` 注入 `FerryConfig`，在 `@PostConstruct init()` 中遍历 `config.services()` 并创建 `ProviderConnection`；初始化失败会关闭已创建的客户端并使启动失败。`ProviderConnection` 将配置中的 base-url 与 `/chat/completions` 拼接后创建 Feat Core HttpClient，避免请求误发到 API 根路径。新增 `ProviderRegistryTest` 覆盖配置 Provider 的注册和未知名称查询。
 
-**整改方向**：Provider Registry 在启动装配阶段根据不可变 Provider 配置创建连接实例；若某个 Provider 创建失败，应阻止引用它的模型配置对外服务，并确保已创建资源回滚关闭。连接池不得由每个请求创建。
+**尚待验证**：新增测试尚未在本地 Maven 环境执行；需要验证 Feat Cloud 实际 Bean 装配顺序，并在应用退出路径调用 Registry.close。
 
-### 3.2 Forwarder 尚不是可工作的转发状态机
+### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
-`Forwarder` 的 `onResponseHeader` 和 `onResponseBody` 回调为空。Provider 不存在且候选列表耗尽时，代码中的错误响应逻辑被注释；候选链耗尽后没有完整的终态处理。当前响应状态码判断表达式也需要重新明确 2xx、可重试非 2xx 和不可重试错误的规则，避免没有候选时将错误响应误当成功路径。
+`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-此外，`forward()` 对传入候选列表执行 `removeFirst()`，会修改调用方传入的列表；而 `ModelApiHandler.decide()` 的注释声称返回不可变列表，与实际返回的 LinkedList 不一致。执行层应接收不可变 RoutePlan，并在自己的请求状态中维护候选索引/队列副本。
+**尚待验证**：当前只做了源码级 Feat API 核对，没有执行编译和真实 HTTP/SSE 端到端测试。还需要验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
 
 ### 3.3 API Handler 与路由决策耦合
 
@@ -77,21 +78,21 @@
 
 ### 3.5 Provider Driver 尚未形成独立边界
 
-当前 `ServiceConfig.protocol` 只允许 `openai`，`ProviderConnection` 直接创建 HttpClient，`Forwarder` 自己拼接 `/chat/completions` 和 Authorization 头。连接池资源、上游协议适配与核心执行逻辑因此耦合。
+当前 `ServiceConfig.protocol` 只允许 `openai`。`ProviderConnection` 已负责将 base-url 组合为 Chat Completions endpoint 并添加 Bearer 凭证；`Forwarder` 仍直接依赖 `ProviderConnection` 和 Feat HttpPost，协议适配与执行状态机尚未解耦。
 
-**整改方向**：Provider Runtime 管连接池和资源；内置 OpenAI-compatible Driver 负责上游 URL、认证头和请求协议细节；Execution 只依赖 Ferry 定义的 Provider 调用契约。Driver 使用由 Runtime 提供的共享 HTTP 资源，不自行创建连接池。
+**整改方向**：Provider Runtime 管连接池和资源；内置 OpenAI-compatible Driver 负责 endpoint、认证头和上游协议细节；Execution 只依赖 Ferry 定义的 Provider 调用契约。Driver 使用 Runtime 提供的共享 HTTP 资源，不自行创建连接池。先把内置 Driver 边界稳定，再开放 SPI。
 
-### 3.6 资源生命周期不完整
+### 3.6 资源生命周期仍未完全闭合
 
-`ProviderConnection` 使用静态共享 `AsynchronousChannelGroup`，但当前类没有关闭 HttpClient 或共享线程组的生命周期入口。多个 Provider 共享 GROUP，不能简单地在关闭一个 Provider 时关闭整个线程组。
+`ProviderConnection.close()` 已关闭各自的 HttpClient，`ProviderRegistry.close()` 已遍历关闭所有 Provider 客户端；共享 `AsynchronousChannelGroup` 仍是静态进程级资源，且 Registry.close 尚未接入应用退出钩子。不能让单个 ProviderConnection 私自关闭共享线程组。
 
-**整改方向**：由 Provider Runtime/资源管理器统一创建和关闭所有 Provider Client；所有在途请求停止或取消后，再关闭各 Client，最后关闭共享 I/O 线程组。不要让单个 ProviderConnection 私自关闭共享资源。
+**整改方向**：明确 Ferry 进程停止接收请求、等待/取消在途请求、关闭各 Client、最后关闭共享 I/O 线程组的顺序，并接入 Feat Cloud 实际支持的生命周期回调。
 
-### 3.7 Java 运行版本声明存在风险
+### 3.7 Java 运行版本声明仍需实测
 
-`pom.xml` 的 source/target 是 Java 8，但 `Forwarder` 对声明为 `List` 的候选列表调用 `removeFirst()`。该方法并非 Java 8 的 List API。source/target 设置不保证编译时不会引用高版本 JDK API，因此 README 的 Java 8+ 声明不能仅凭编译参数成立。
+此前 `Forwarder` 对 `List` 调用 `removeFirst()` 的 Java 8 兼容问题已随执行层重写消除；当前候选处理使用 `ArrayList` 副本和索引。`pom.xml` 仍声明 source/target 1.8，但这并不能单独证明运行时兼容性。
 
-**整改方向**：先确定真实最低运行 JDK；若继续支持 Java 8，使用 Java 8 可用的 Deque 或索引，不依赖高版本集合 API，并在目标 JDK 上构建/运行测试。
+**整改方向**：继续以 Java 8 为暂定基线，执行实际 JDK 8 编译与运行测试；未验证前不要扩大 README 的兼容承诺。
 
 ### 3.8 配置语义需统一
 
@@ -113,24 +114,24 @@ README 至少有以下过期或不准确内容：
 
 ## 5. 推荐整改顺序
 
-### 阶段 A：核心模型与职责收敛
+### 阶段 A：最小数据面端到端验收
+1. 增加真实 HTTP Mock Upstream 测试，覆盖模型改写、请求字段透传和响应状态/头/体。
+2. 覆盖 SSE 原始 chunk、首包后禁止切换、usage 帧与 `[DONE]`。
+3. 覆盖 408/429/5xx、网络中断、Provider 缺失、候选耗尽和客户端断连。
+4. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏。
+5. 在实际 JDK 基线上执行 Maven test/package。
+
+### 阶段 B：核心模型与职责收敛
 1. 明确 ProviderConfig、ModelDefinition、RouteCandidate、RoutePlan 的最小语义。
 2. 将模型解析/候选生成从 ModelApiHandler 移出。
 3. 确认 Candidate 无引用后删除，避免 RouteStrategy 与 Candidate 双轨。
 4. 明确 API Handler 与 Execution 的输入输出契约。
 
-### 阶段 B：Provider Runtime 闭环
-1. Provider Registry 启动时创建并注册配置中声明的连接。
-2. 明确 Driver 与 Feat HttpClient 的关系。
-3. 统一连接池、共享 I/O 线程组和关闭生命周期。
-4. 对配置引用缺失、创建失败和关闭异常增加测试。
-
-### 阶段 C：执行状态机闭环
-1. 定义请求状态、候选尝试、响应提交、取消和终态。
-2. 完成非流式响应头/体透传与有界缓冲。
-3. 完成 SSE 原始事件透传与首包后禁止切换 Provider。
-4. 完成超时、可重试错误、候选耗尽和客户端断连。
-5. 对每条终止路径验证 future 只完成一次。
+### 阶段 C：Provider Driver 与资源生命周期
+1. 明确 Driver 与 Feat HttpClient 的关系，Execution 不直接依赖 Feat HttpPost。
+2. 统一连接池、共享 I/O 线程组和关闭生命周期。
+3. 对配置引用缺失、创建失败和关闭异常增加测试。
+4. 核心契约稳定后再实现 Provider Driver SPI。
 
 ### 阶段 D：插件契约与文档校准
 1. 在核心接口稳定后确定 Provider Driver SPI。
