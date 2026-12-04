@@ -384,8 +384,11 @@ public final class ConfigLoader {
 
     private static int intVal(Object o, int def) {
         if (o instanceof Number) {
-            long value = ((Number) o).longValue();
-            return value > Integer.MAX_VALUE || value < Integer.MIN_VALUE ? -1 : (int) value;
+            double numeric = ((Number) o).doubleValue();
+            if (numeric != Math.rint(numeric) || numeric > Integer.MAX_VALUE || numeric < Integer.MIN_VALUE) {
+                return -1;
+            }
+            return (int) numeric;
         }
         try {
             return o == null ? def : Integer.parseInt(String.valueOf(o).trim());
