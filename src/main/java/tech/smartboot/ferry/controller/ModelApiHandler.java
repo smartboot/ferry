@@ -15,23 +15,15 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.controller.forward.Forwarder;
-import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.config.ModelConfig;
-import tech.smartboot.ferry.core.config.RouteStrategy;
-import tech.smartboot.ferry.core.route.RouteCandidate;
+import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.route.RoutePlan;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
-import java.util.HashSet;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
@@ -75,10 +67,12 @@ final class ModelApiHandler implements RouterHandler {
 
     private final Forwarder forwarder;
     private final ModelApiConfig api;
+    private final ModelRouter modelRouter;
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api) {
         this.forwarder = forwarder;
         this.api = api;
+        this.modelRouter = new ModelRouter(api);
     }
 
     /**
@@ -220,7 +214,7 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
-        RoutePlan plan = decide(model);
+        RoutePlan plan = modelRouter.plan(model);
         if (plan.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
@@ -228,78 +222,6 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         forwarder.forward(ctx, future, plan, payload);
-    }
-
-    // ------------------------------------------------------------------ 模型匹配
-
-    /**
-     * 请求体 {@code model} -> 不可变 RoutePlan；空计划 = 模型未配置。
-     * 纯函数：只读 {@link #api} 配置，不发请求、不碰线程，选路逻辑可独立单测。
-     * 配置声明 RouteStrategy 在这里被解析为不携带权重的运行时 RouteCandidate。
-     */
-    RoutePlan decide(String requestModel) {
-        ModelConfig model = api.model(requestModel);
-        if (model == null) {
-            return RoutePlan.empty();
-        }
-
-        List<RouteStrategy> candidates = new LinkedList<>(model.variants());
-
-        // 主选按权重加权随机；其余按权重降序，就是降级次序
-        RouteStrategy primary = pickByWeight(candidates);
-        candidates.remove(primary);
-        candidates.sort((a, b) -> Integer.compare(b.weight(), a.weight()));
-        candidates.add(0, primary);
-
-        // fallback 是"用户显式声明的兜底"：逐条解析，追加在变体池之后；同一个候选只出现一次。
-        // fallback 的 model 省略时沿用客户端请求的模型名。
-        if (!api.fallback().isEmpty()) {
-            Set<String> seen = new HashSet<String>();
-            for (RouteStrategy candidate : candidates) {
-                String upstreamModel = candidate.upstreamModel();
-                if (upstreamModel == null || upstreamModel.isEmpty()) {
-                    upstreamModel = requestModel;
-                }
-                seen.add(candidate.provider() + '|' + upstreamModel);
-            }
-            for (FallbackConfig fallback : api.fallback()) {
-                String upstreamModel = fallback.model();
-                if (upstreamModel == null || upstreamModel.isEmpty()) {
-                    upstreamModel = requestModel;
-                }
-                String key = fallback.provider() + '|' + upstreamModel;
-                if (seen.add(key)) {
-                    candidates.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
-                }
-            }
-        }
-        List<RouteCandidate> destinations = new LinkedList<RouteCandidate>();
-        for (RouteStrategy candidate : candidates) {
-            String upstreamModel = candidate.upstreamModel();
-            if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
-                upstreamModel = requestModel;
-            }
-            destinations.add(new RouteCandidate(candidate.provider(), upstreamModel));
-        }
-        return new RoutePlan(destinations);
-    }
-
-    private static RouteStrategy pickByWeight(List<RouteStrategy> candidates) {
-        int total = 0;
-        for (RouteStrategy c : candidates) {
-            total += Math.max(0, c.weight());
-        }
-        if (total <= 0) {
-            return candidates.get(0);
-        }
-        int hit = ThreadLocalRandom.current().nextInt(total);
-        for (RouteStrategy c : candidates) {
-            hit -= Math.max(0, c.weight());
-            if (hit < 0) {
-                return c;
-            }
-        }
-        return candidates.get(0);
     }
 
     /**
