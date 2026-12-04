@@ -32,9 +32,10 @@ public class GatewayForwardingTest {
 
     @Test
     public void forwardsJsonAndSseThroughFallbackProvider() throws Exception {
-        int failedUpstreamPort = freePort();
-        int healthyUpstreamPort = freePort();
-        int gatewayPort = freePort();
+        int[] ports = freePorts(3);
+        int failedUpstreamPort = ports[0];
+        int healthyUpstreamPort = ports[1];
+        int gatewayPort = ports[2];
 
         HttpServer failedUpstream = null;
         HttpServer healthyUpstream = null;
@@ -119,7 +120,9 @@ public class GatewayForwardingTest {
         connection.setRequestProperty("Content-Type", "application/json");
         byte[] request = payload.getBytes(UTF8);
         connection.setFixedLengthStreamingMode(request.length);
-        connection.getOutputStream().write(request);
+        java.io.OutputStream requestStream = connection.getOutputStream();
+        requestStream.write(request);
+        requestStream.close();
         int status = connection.getResponseCode();
         InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -137,12 +140,21 @@ public class GatewayForwardingTest {
         return result;
     }
 
-    private static int freePort() throws Exception {
-        ServerSocket socket = new ServerSocket(0);
+    private static int[] freePorts(int count) throws Exception {
+        ServerSocket[] sockets = new ServerSocket[count];
+        int[] ports = new int[count];
         try {
-            return socket.getLocalPort();
+            for (int i = 0; i < count; i++) {
+                sockets[i] = new ServerSocket(0);
+                ports[i] = sockets[i].getLocalPort();
+            }
+            return ports;
         } finally {
-            socket.close();
+            for (ServerSocket socket : sockets) {
+                if (socket != null) {
+                    socket.close();
+                }
+            }
         }
     }
 
