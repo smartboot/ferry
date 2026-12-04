@@ -1,33 +1,74 @@
 /*
- *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
+ * Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
  *
- *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
+ * Licensed under the Apache License, Version 2.0.
  */
-
 package tech.smartboot.ferry.provider;
 
+import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
+import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.core.config.ServiceConfig;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
-
-@Bean
+/**
+ * Owns the provider connection pool for the lifetime of the application.
+ * Connections are created eagerly from the validated startup configuration so
+ * an invalid or missing provider cannot first appear as a request-time surprise.
+ */
+@Bean("serviceRegistry")
 public final class ProviderRegistry {
+    @Autowired
+    private FerryConfig config;
 
-    private final Map<String, ProviderConnection> connections = new ConcurrentHashMap<String, ProviderConnection>();
+    private volatile Map<String, ProviderConnection> connections = Collections.emptyMap();
 
     @PostConstruct
     public void init() {
+        Map<String, ProviderConnection> initialized = new LinkedHashMap<String, ProviderConnection>();
+        try {
+            for (ServiceConfig service : config.services().values()) {
+                initialized.put(service.name(), new ProviderConnection(service));
+            }
+        } catch (Throwable e) {
+            for (ProviderConnection connection : initialized.values()) {
+                try {
+                    connection.close();
+                } catch (Throwable ignored) {
+                    // Preserve the initialization failure.
+                }
+            }
+            throw new IllegalStateException("初始化 Provider 连接池失败", e);
+        }
+        connections = Collections.unmodifiableMap(initialized);
+    }
 
+    public void setConfig(FerryConfig config) {
+        this.config = config;
     }
 
     /**
-     * 按名取该 provider 的连接；首次访问时按配置声明建池化客户端（惰性建池，
-     * 冷启动第一个请求付建连成本；预热属 M2 优化）。
+     * Returns the startup-created connection, or null for an unknown provider.
      */
     public ProviderConnection connection(String provider) {
         return connections.get(provider);
+    }
+
+    /**
+     * Closes all provider clients. The shared channel group is process-scoped
+     * and is deliberately not closed by an individual provider.
+     */
+    public void close() {
+        for (ProviderConnection connection : connections.values()) {
+            try {
+                connection.close();
+            } catch (Throwable ignored) {
+                // Continue closing the remaining provider clients.
+            }
+        }
     }
 }
