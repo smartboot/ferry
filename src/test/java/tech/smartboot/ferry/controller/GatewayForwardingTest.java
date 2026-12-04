@@ -1,0 +1,162 @@
+/*
+ * Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
+ *
+ * Licensed under the Apache License, Version 2.0.
+ */
+package tech.smartboot.ferry.controller;
+
+import org.junit.Assert;
+import org.junit.Test;
+import tech.smartboot.feat.Feat;
+import tech.smartboot.feat.core.server.HttpServer;
+import tech.smartboot.feat.core.server.ServerOptions;
+import tech.smartboot.feat.router.Router;
+import tech.smartboot.ferry.MockUpstream;
+import tech.smartboot.ferry.core.config.ConfigLoader;
+import tech.smartboot.ferry.core.config.FerryConfig;
+import tech.smartboot.ferry.controller.forward.Forwarder;
+import tech.smartboot.ferry.provider.ProviderRegistry;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.ServerSocket;
+import java.net.URL;
+import java.nio.charset.Charset;
+
+/**
+ * Exercises the actual HTTP request path: downstream -> Ferry -> upstream.
+ */
+public class GatewayForwardingTest {
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+
+    @Test
+    public void forwardsJsonAndSseThroughFallbackProvider() throws Exception {
+        int failedUpstreamPort = freePort();
+        int healthyUpstreamPort = freePort();
+        int gatewayPort = freePort();
+
+        HttpServer failedUpstream = null;
+        HttpServer healthyUpstream = null;
+        HttpServer gateway = null;
+        ProviderRegistry registry = null;
+        try {
+            failedUpstream = MockUpstream.start(failedUpstreamPort, "failed", true);
+            healthyUpstream = MockUpstream.start(healthyUpstreamPort, "healthy", false);
+
+            String yaml = ""
+                    + "services:\n"
+                    + "  - name: unavailable\n"
+                    + "    base-url: http://127.0.0.1:" + failedUpstreamPort + "/v1\n"
+                    + "  - name: backup\n"
+                    + "    base-url: http://127.0.0.1:" + healthyUpstreamPort + "/v1\n"
+                    + "model-apis:\n"
+                    + "  - name: chat\n"
+                    + "    models:\n"
+                    + "      - name: public-model\n"
+                    + "        providers:\n"
+                    + "          - service: unavailable\n"
+                    + "            model: unavailable-model\n"
+                    + "    fallback:\n"
+                    + "      - service: backup\n"
+                    + "        model: upstream-model\n";
+            FerryConfig config = ConfigLoader.load(yaml);
+            registry = new ProviderRegistry();
+            registry.setConfig(config);
+            registry.init();
+
+            Forwarder forwarder = new Forwarder();
+            forwarder.setServiceRegistry(registry);
+            Router router = new Router();
+            router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+
+            ServerOptions options = new ServerOptions();
+            options.host("127.0.0.1").port(gatewayPort);
+            gateway = Feat.httpServer(options).httpHandler(router);
+            gateway.listen();
+
+            String jsonRequest = "{\"model\":\"public-model\",\"stream\":false,"
+                    + "\"temperature\":0.2,\"vendor_extension\":{\"trace\":\"keep-me\"}}";
+            HttpResult json = post(gatewayPort, jsonRequest);
+            Assert.assertEquals(200, json.status);
+            Assert.assertTrue(json.body.contains("\"model\":\"upstream-model\""));
+            Assert.assertEquals("healthy", json.provider);
+            Assert.assertTrue(MockUpstream.lastBody().contains("\"temperature\":0.2"));
+            Assert.assertTrue(MockUpstream.lastBody().contains("\"vendor_extension\""));
+            Assert.assertTrue(MockUpstream.lastBody().contains("keep-me"));
+
+            String sseRequest = "{\"model\":\"public-model\",\"stream\":true,"
+                    + "\"vendor_extension\":{\"trace\":\"sse\"}}";
+            HttpResult sse = post(gatewayPort, sseRequest);
+            Assert.assertEquals(200, sse.status);
+            Assert.assertTrue(sse.contentType.startsWith("text/event-stream"));
+            Assert.assertTrue(sse.body.contains("\"choices\":[]"));
+            Assert.assertTrue(sse.body.contains("data: [DONE]"));
+            Assert.assertTrue(sse.body.contains("\"model\":\"upstream-model\""));
+        } finally {
+            if (gateway != null) {
+                gateway.shutdown();
+            }
+            if (failedUpstream != null) {
+                failedUpstream.shutdown();
+            }
+            if (healthyUpstream != null) {
+                healthyUpstream.shutdown();
+            }
+            if (registry != null) {
+                registry.close();
+            }
+        }
+    }
+
+    private static HttpResult post(int port, String payload) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                "http://127.0.0.1:" + port + "/v1/chat/completions").openConnection();
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(15000);
+        connection.setRequestProperty("Content-Type", "application/json");
+        byte[] request = payload.getBytes(UTF8);
+        connection.setFixedLengthStreamingMode(request.length);
+        connection.getOutputStream().write(request);
+        int status = connection.getResponseCode();
+        InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        if (input != null) {
+            byte[] buffer = new byte[1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            input.close();
+        }
+        HttpResult result = new HttpResult(status, connection.getHeaderField("X-Mock-Provider"),
+                connection.getHeaderField("Content-Type"), new String(output.toByteArray(), UTF8));
+        connection.disconnect();
+        return result;
+    }
+
+    private static int freePort() throws Exception {
+        ServerSocket socket = new ServerSocket(0);
+        try {
+            return socket.getLocalPort();
+        } finally {
+            socket.close();
+        }
+    }
+
+    private static final class HttpResult {
+        private final int status;
+        private final String provider;
+        private final String contentType;
+        private final String body;
+
+        private HttpResult(int status, String provider, String contentType, String body) {
+            this.status = status;
+            this.provider = provider;
+            this.contentType = contentType == null ? "" : contentType;
+            this.body = body;
+        }
+    }
+}
