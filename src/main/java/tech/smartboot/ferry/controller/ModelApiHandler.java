@@ -222,7 +222,7 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        forwarder.forward(ctx, future, candidates, payload);
+        forwarder.forward(request, future, candidates, payload);
     }
 
     /**
