@@ -47,7 +47,7 @@ public final class Forwarder {
     private static final int MAX_RELAY_BODY = 16 * 1024 * 1024;
     private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-                    "te", "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding")));
+                    "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
 
     @Autowired
     private ProviderRegistry serviceRegistry;
@@ -99,8 +99,6 @@ public final class Forwarder {
             upstreamModel = ctx.payload.getString("model");
         }
         outgoing.put("model", upstreamModel);
-        final String providerName = route.provider();
-
         HttpRest rest = post.postJson(outgoing)
                 .onResponseHeader(response -> {
                     if (!ctx.isCurrent(generation)) {
@@ -113,7 +111,6 @@ public final class Forwarder {
                         post.close();
                         return;
                     }
-                    prepareDownstreamResponse(ctx, response);
                 })
                 .onResponseBody((response, bytes, end) -> {
                     if (!ctx.isCurrent(generation)) {
@@ -122,6 +119,7 @@ public final class Forwarder {
                     try {
                         if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
                             if (bytes != null && bytes.length > 0) {
+                                prepareDownstreamResponse(ctx, response);
                                 ctx.ctx.Request.getResponse().write(bytes);
                                 ctx.ctx.Request.getResponse().getOutputStream().flush();
                                 ctx.responseStarted = true;
@@ -139,6 +137,7 @@ public final class Forwarder {
                             buffered.write(bytes);
                         }
                         if (end) {
+                            prepareDownstreamResponse(ctx, response);
                             tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
                             byte[] body = buffered.toByteArray();
                             if (body.length > 0) {
@@ -168,14 +167,37 @@ public final class Forwarder {
         tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
         downstream.setHttpStatus(upstream.statusCode(),
                 upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
+        Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
+        // RFC 9110: Connection may nominate additional hop-by-hop fields.
+        String connection = upstream.getHeader("Connection");
+        if (connection != null) {
+            for (String token : connection.split(",")) {
+                String header = token.trim().toLowerCase(Locale.ROOT);
+                if (!header.isEmpty()) {
+                    excluded.add(header);
+                }
+            }
+        }
         Collection<String> names = upstream.getHeaderNames();
         for (String name : names) {
-            if (name == null || HOP_BY_HOP.contains(name.toLowerCase(Locale.ROOT))) {
+            if (name == null || excluded.contains(name.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            String value = upstream.getHeader(name);
-            if (value != null) {
-                downstream.setHeader(name, value);
+            Collection<String> values = upstream.getHeaders(name);
+            if (values == null || values.isEmpty()) {
+                continue;
+            }
+            boolean first = true;
+            for (String value : values) {
+                if (value == null) {
+                    continue;
+                }
+                if (first) {
+                    downstream.setHeader(name, value);
+                    first = false;
+                } else {
+                    downstream.addHeader(name, value);
+                }
             }
         }
     }
