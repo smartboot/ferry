@@ -92,6 +92,8 @@ public final class Forwarder {
         final int generation = ctx.nextGeneration();
         final boolean streaming = Boolean.TRUE.equals(ctx.payload.getBoolean("stream"));
         final ByteArrayOutputStream buffered = new ByteArrayOutputStream(1024);
+        final java.util.concurrent.atomic.AtomicBoolean responseHeadersPrepared =
+                new java.util.concurrent.atomic.AtomicBoolean();
         final HttpPost post = connection.client();
         final JSONObject outgoing = JSON.parseObject(ctx.payload.toJSONString());
         String upstreamModel = route.upstreamModel();
@@ -119,12 +121,17 @@ public final class Forwarder {
                     try {
                         if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
                             if (bytes != null && bytes.length > 0) {
-                                prepareDownstreamResponse(ctx, response);
+                                if (responseHeadersPrepared.compareAndSet(false, true)) {
+                                    prepareDownstreamResponse(ctx, response);
+                                }
                                 ctx.ctx.Request.getResponse().write(bytes);
                                 ctx.ctx.Request.getResponse().getOutputStream().flush();
                                 ctx.responseStarted = true;
                             }
                             if (end) {
+                                if (responseHeadersPrepared.compareAndSet(false, true)) {
+                                    prepareDownstreamResponse(ctx, response);
+                                }
                                 finish(ctx);
                             }
                             return;
@@ -137,7 +144,9 @@ public final class Forwarder {
                             buffered.write(bytes);
                         }
                         if (end) {
-                            prepareDownstreamResponse(ctx, response);
+                            if (responseHeadersPrepared.compareAndSet(false, true)) {
+                                prepareDownstreamResponse(ctx, response);
+                            }
                             tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
                             byte[] body = buffered.toByteArray();
                             if (body.length > 0) {
