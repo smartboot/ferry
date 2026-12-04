@@ -85,9 +85,9 @@
 
 ### 3.6 资源生命周期仍未完全闭合
 
-`ProviderConnection.close()` 已关闭各自的 HttpClient，`ProviderRegistry.close()` 已遍历关闭所有 Provider 客户端；共享 `AsynchronousChannelGroup` 仍是静态进程级资源，且 Registry.close 尚未接入应用退出钩子。不能让单个 ProviderConnection 私自关闭共享线程组。
+`ProviderConnection.close()` 关闭各自的 HttpClient；`ProviderRegistry` 创建并持有共享 `AsynchronousChannelGroup` 和 ExecutorService，关闭时先关闭所有 Provider Client，再调用 `shutdownNow()` 关闭通道组与执行器，并通过 Feat Cloud 的 `@PreDestroy` 接入 Bean 销毁流程。不能让单个 ProviderConnection 私自关闭共享线程组。
 
-**整改方向**：明确 Ferry 进程停止接收请求、等待/取消在途请求、关闭各 Client、最后关闭共享 I/O 线程组的顺序，并接入 Feat Cloud 实际支持的生命周期回调。
+**尚待验证**：需要在真实 Feat Cloud 关闭流程中验证 `@PreDestroy` 确实执行，并明确关闭时如何等待或取消在途请求。
 
 ### 3.7 Java 运行版本声明仍需实测
 
@@ -108,7 +108,7 @@ README 至少有以下过期或不准确内容：
 - 声称上游调用由 Feat AI ChatModel 承担；当前代码使用 Feat Core HttpClient。
 - 架构图和模块树使用 `server`，实际源码目录为 `controller`。
 - 将 Anthropic/Gemini/Ollama 等适配描述为当前 provider 层结构，但当前 ConfigLoader 只接受 `openai`。
-- 快速开始称数据面主链路已可运行，但 Forwarder 的响应回调仍为空，不能据此宣称请求完整可用。
+- 快速开始/功能列表如果将数据面描述为完整可用，应先经过真实 HTTP/SSE 端到端验收；当前代码已有第一版响应回写，但尚无构建和端到端测试结果。
 - 构建说明提到 Feat AI 直接依赖，但 pom 注释说明代码不再直接引用 Feat AI。
 
 **整改方向**：核心链路通过端到端验收后，再统一更新 README；此前先标注准确的开发状态，避免宣传超过实际能力。
