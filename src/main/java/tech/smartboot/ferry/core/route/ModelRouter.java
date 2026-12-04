@@ -74,14 +74,14 @@ public final class ModelRouter {
     }
 
     private static RouteStrategy pickByWeight(List<RouteStrategy> strategies) {
-        int total = 0;
+        long total = 0;
         for (RouteStrategy strategy : strategies) {
             total += Math.max(0, strategy.weight());
         }
         if (total <= 0) {
             return strategies.get(0);
         }
-        int hit = ThreadLocalRandom.current().nextInt(total);
+        long hit = ThreadLocalRandom.current().nextLong(total);
         for (RouteStrategy strategy : strategies) {
             hit -= Math.max(0, strategy.weight());
             if (hit < 0) {
