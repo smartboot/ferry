@@ -61,7 +61,7 @@ public final class Forwarder {
     }
 
     /**
-     * Copies the route list: execution must never mutate the router's decision.
+     * Copies the immutable route plan candidates into request-local execution state.
      */
     public void forward(Context ctx, CompletableFuture<Void> future,
                         RoutePlan plan, JSONObject payload) {
@@ -170,7 +170,7 @@ public final class Forwarder {
      * and unsupported endpoints are not repaired by sending the same request elsewhere.
      */
     private static boolean retryableStatus(int status) {
-        return status == 408 || status == 429 || status >= 500;
+        return status == 408 || status == 429 || (status >= 500 && status < 600);
     }
 
     private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
