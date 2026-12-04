@@ -200,6 +200,14 @@ public final class Forwarder {
             return;
         }
         inflight.remove(ctx.ctx.Request, ctx);
+        HttpRest activeRest = ctx.rest;
+        if (activeRest != null) {
+            try {
+                activeRest.close();
+            } catch (Throwable ignored) {
+                // The upstream may already have closed.
+            }
+        }
         tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
         try {
             byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
