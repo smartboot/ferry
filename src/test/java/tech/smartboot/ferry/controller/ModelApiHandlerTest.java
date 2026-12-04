@@ -9,10 +9,10 @@ import org.junit.Assert;
 import org.junit.Test;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.FerryConfig;
-import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.core.route.RouteCandidate;
+import tech.smartboot.ferry.core.route.RoutePlan;
 
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 /**
@@ -41,17 +41,17 @@ public class ModelApiHandlerTest {
         FerryConfig config = ConfigLoader.load(yaml);
         ModelApiHandler handler = new ModelApiHandler(null, config.modelApis().get(0));
 
-        List<RouteStrategy> plan = handler.decide("public-model");
+        RoutePlan plan = handler.decide("public-model");
 
-        Assert.assertEquals(2, plan.size());
+        Assert.assertEquals(2, plan.candidates().size());
         Set<String> routes = new HashSet<String>();
-        for (RouteStrategy candidate : plan) {
+        for (RouteCandidate candidate : plan.candidates()) {
             routes.add(candidate.provider() + "/" + candidate.upstreamModel());
         }
         Assert.assertTrue(routes.contains("primary/upstream-model"));
         Assert.assertTrue(routes.contains("backup/public-model"));
         try {
-            plan.add(new RouteStrategy("illegal", "mutation", 0));
+            plan.candidates().add(new RouteCandidate("illegal", "mutation"));
             Assert.fail("route plan must be immutable");
         } catch (UnsupportedOperationException expected) {
             // expected
