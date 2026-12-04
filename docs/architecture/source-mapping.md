@@ -12,9 +12,9 @@
 现有代码与目标架构的主要偏差：
 
 1. `ModelApiHandler` 集中了 API 入口、认证、端点检查、请求体读取、模型解析和候选决策。
-2. `ProviderRegistry.init()` 为空，当前源码没有连接实例注册路径；`connection(name)` 只查 Map。
-3. `Forwarder` 的响应头和响应体回调仍为空，无法形成可用的客户端响应闭环。
-4. Provider 缺失或候选耗尽时，部分路径没有错误响应及 future 完成。
+2. `ProviderRegistry.init()` 已按 `FerryConfig.services()` 创建连接，并通过 `serviceRegistry` 注入执行层。
+3. `Forwarder` 已实现响应头/响应体回写、非流式有界缓冲、SSE chunk 透传、候选切换和错误终态；仍需端到端验证。
+4. Provider 缺失、候选耗尽和执行失败已有 502 终态响应与 future 收尾。
 5. Provider 连接池和共享 I/O 线程组没有完整关闭编排。
 6. 插件 API 尚不存在；现在不应直接将 Controller、Config 或 HttpClient 包装为插件接口。
 7. README 的 Feat AI ChatModel 说明与当前实际 Feat Core HttpClient 代码不一致。
