@@ -125,9 +125,11 @@ public final class Forwarder {
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
                                     prepareDownstreamResponse(ctx, response);
                                 }
+                                // Once a downstream write is attempted, never retry another provider:
+                                // the response may already have committed even if write/flush throws.
+                                ctx.responseStarted = true;
                                 ctx.ctx.Request.getResponse().write(bytes);
                                 ctx.ctx.Request.getResponse().getOutputStream().flush();
-                                ctx.responseStarted = true;
                             }
                             if (end) {
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
@@ -151,8 +153,8 @@ public final class Forwarder {
                             tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
                             byte[] body = buffered.toByteArray();
                             if (body.length > 0) {
-                                downstream.write(body);
                                 ctx.responseStarted = true;
+                                downstream.write(body);
                             }
                             finish(ctx);
                         }
@@ -218,13 +220,16 @@ public final class Forwarder {
             return;
         }
         LOGGER.warn("Provider request failed: " + error);
-        if (streaming && ctx.responseStarted) {
-            try {
-                tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
-                response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
-            } catch (IOException ignored) {
-                // The downstream may have disconnected while the error frame was written.
+        if (ctx.responseStarted) {
+            if (streaming) {
+                try {
+                    tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+                    response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
+                } catch (IOException ignored) {
+                    // The downstream may have disconnected while the error frame was written.
+                }
             }
+            // The downstream response has started; switching providers would corrupt it.
             finish(ctx);
             return;
         }
