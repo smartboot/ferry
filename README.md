@@ -89,7 +89,7 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | OpenAI 兼容入口 | 已支持 `POST /v1/chat/completions`、`GET /v1/models` |
 | 预留端点 | `/v1/completions`、`/v1/embeddings` 当前返回 501 |
 | Provider 协议 | 当前仅支持 OpenAI-compatible 上游 |
-| 模型路由 | 公开模型名精确匹配、变体权重选择、显式 fallback |
+| 模型路由 | 公开模型名精确匹配、变体权重选择（至少一个正权重候选）、显式 fallback |
 | 请求体 | 上限 8 MiB，超限返回 HTTP 413 |
 | 非流式响应 | 有界缓冲后回写，当前上限 16 MiB |
 | SSE | 原始响应 chunk 透传；响应开始后不切换 Provider |
@@ -98,7 +98,7 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | 配额、计量、观测 | 尚未实现 |
 | Anthropic / Gemini 等协议 | 后续阶段 |
 
-当前 Java 8 CI 已通过 22 项测试，覆盖配置校验、路由候选、Provider 生命周期、真实 HTTP JSON/SSE 转发、fallback、消费者鉴权、模型列表、健康/就绪检查、请求体超限和媒体类型校验。测试通过不等于生产级稳定性验收，断连竞争、408/429 等异常分支仍需继续补齐。
+当前 Java 8 CI 已通过 24 项测试，覆盖配置校验、路由候选、Provider 生命周期、真实 HTTP JSON/SSE 转发、fallback、消费者鉴权、模型列表、健康/就绪检查、请求体超限和媒体类型校验。测试通过不等于生产级稳定性验收，断连竞争、408/429 等异常分支仍需继续补齐。
 
 ## 快速开始
 

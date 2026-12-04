@@ -57,6 +57,29 @@ public class ModelRouterTest {
     }
 
     @Test
+    public void zeroWeightProviderIsOnlyUsedAfterPositiveWeightProvider() {
+        FerryConfig config = ConfigLoader.load(""
+                + "services:\n"
+                + "  - name: disabled\n"
+                + "    base-url: http://127.0.0.1:19181/v1\n"
+                + "  - name: primary\n"
+                + "    base-url: http://127.0.0.1:19182/v1\n"
+                + "model-apis:\n"
+                + "  - name: chat\n"
+                + "    models:\n"
+                + "      - name: public-model\n"
+                + "        providers:\n"
+                + "          - service: disabled\n"
+                + "            weight: 0\n"
+                + "          - service: primary\n"
+                + "            weight: 100\n");
+        java.util.List<tech.smartboot.ferry.core.config.RouteStrategy> candidates =
+                new ModelRouter(config.modelApis().get(0)).plan("public-model");
+        Assert.assertEquals("primary", candidates.get(0).provider());
+        Assert.assertEquals("disabled", candidates.get(1).provider());
+    }
+
+    @Test
     public void modelsEndpointEscapesConfiguredModelNames() {
         FerryConfig config = ConfigLoader.load(""
                 + "services:\n"
