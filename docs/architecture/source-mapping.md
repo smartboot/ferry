@@ -35,16 +35,15 @@
 | `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析、模型匹配、权重随机和 fallback | API + Gateway | 拆分；入口协议处理留在 API，模型解析与候选计划移入 Gateway |
 | `Responder` | OpenAI 风格 JSON 错误和基础响应输出 | `api/openai` | 保留并限定为协议响应工具；完善状态码、头和响应已提交状态约束 |
 | `ForwardContext` | 单请求可变状态、上游句柄、候选与 future | `gateway/execution` | 保留概念并重构；不暴露 Feat Router Context 作为长期公共契约 |
-| `Forwarder` | 执行候选链、调用 Provider、回写响应、处理重试与取消；当前仍直接依赖 ProviderConnection | `gateway/execution` | 已有第一版可执行状态机；下一步抽离 Driver 调用契约并补端到端测试 |
+| `Forwarder` | 执行 RoutePlan 中的候选链、调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 已消费独立运行时路由计划；下一步抽离 Driver 调用契约并补端到端测试 |
 | `ConfigException` | 配置异常 | `config` | 保留 |
 | `ConfigLoader` | YAML 解析、字段/引用校验、创建快照 | `config` | 保留；继续保持无网络副作用、可单测 |
 | `FerryConfig` | Feat Bean 装配配置并暴露不可变快照 | `config/bootstrap` | 保留；明确配置装配与纯配置模型的边界 |
 | `ServiceConfig` | Provider 连接配置：URL、凭证、超时、并发 | `provider/config` | 保留并考虑重命名为 `ProviderConfig`；避免 Service 与 Feat Service 概念混淆 |
 | `ModelApiConfig` | 客户端入口、协议、basePath、apiKeys、模型及 fallback | `api/config` 或 `gateway/model` | 拆分配置语义；入口配置与模型目录不应长期混成一个类 |
 | `ModelConfig` | 公开模型名和变体列表 | `gateway/model` | 保留，语义可收敛为 ModelDefinition |
-| `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` | 作为配置声明保留或改名；不要同时充当运行时决策对象 |
+| `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` 配置 | 仅保留为权重/上游映射声明；不再传入执行层 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
-| `Candidate` | 持有 ServiceConfig、上游模型名、权重 | `gateway/routing` | 当前仓库内未发现引用；确认无外部/生成代码依赖后删除，避免与 RouteStrategy 双轨 |
 | `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，使用 Registry 注入的共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开 |
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
@@ -73,9 +72,9 @@
 
 ### 3.4 候选配置与运行时结果重复
 
-`RouteStrategy` 和 `Candidate` 都携带 Provider/上游模型/权重。仓库当前源码中未发现 `Candidate` 的引用；`Forwarder` 实际消费的是 `RouteStrategy`。
+`RouteStrategy` 是配置声明，包含 Provider、上游模型和权重；原 `Candidate` 类在仓库内没有调用点，已删除。现在 `ModelApiHandler` 将配置声明解析成不可变 `RoutePlan`，其中包含不带权重的运行时 `RouteCandidate`；`Forwarder` 只消费 RoutePlan，不再依赖配置权重语义。
 
-**整改方向**：配置声明与运行时决策只保留各自必要的数据模型。建议配置层保留 Provider 引用、上游模型名、权重；路由计算产出不可变 RouteCandidate（Provider 标识、上游模型名及必要路由元数据）。删除未使用的旧类前再次全仓检索引用。
+**后续方向**：继续将 ModelApiHandler 中的模型解析/候选生成迁移到独立 ModelResolver/Router；当前先保持小而明确的 RoutePlan 契约，不引入通用策略引擎。
 
 ### 3.5 Provider Driver 尚未形成独立边界
 
@@ -123,10 +122,10 @@ README 至少有以下过期或不准确内容：
 5. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；在实际 JDK 基线上执行 Maven test/package。
 
 ### 阶段 B：核心模型与职责收敛
-1. 明确 ProviderConfig、ModelDefinition、RouteCandidate、RoutePlan 的最小语义。
-2. 将模型解析/候选生成从 ModelApiHandler 移出。
-3. 确认 Candidate 无引用后删除，避免 RouteStrategy 与 Candidate 双轨。
-4. 明确 API Handler 与 Execution 的输入输出契约。
+1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
+2. 已删除仓库内无引用的旧 Candidate 类。
+3. 下一步将模型解析/候选生成从 ModelApiHandler 移出，形成独立 ModelResolver/Router。
+4. 再明确 ProviderConfig、ModelDefinition 的命名和配置边界，不做无必要的全量类迁移。
 
 ### 阶段 C：Provider Driver 与资源生命周期
 1. 明确 Driver 与 Feat HttpClient 的关系，Execution 不直接依赖 Feat HttpPost。
