@@ -74,7 +74,7 @@ public class GatewayController {
     }
 
 
-    private RouterHandler healthHandler(final boolean readiness) {
+    RouterHandler healthHandler(final boolean readiness) {
         return new RouterHandler() {
             @Override
             public void onHeaderComplete(HttpEndpoint request) throws IOException {
