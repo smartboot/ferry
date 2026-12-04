@@ -34,8 +34,8 @@
 | `GatewayController` | 创建 Feat Router、注册入口路径、分发连接关闭事件 | `api` 接入装配 | 保留并精简；避免承载协议业务逻辑 |
 | `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析；委托 ModelRouter 解析模型与候选计划 | `api/openai` | 已完成第一轮职责拆分；后续可将协议端点处理与通用入口进一步分离 |
 | `Responder` | OpenAI 风格 JSON 错误和基础响应输出 | `api/openai` | 保留并限定为协议响应工具；完善状态码、头和响应已提交状态约束 |
-| `ForwardContext` | 单请求可变状态、上游句柄、候选与 future | `gateway/execution` | 保留概念并重构；不暴露 Feat Router Context 作为长期公共契约 |
-| `Forwarder` | 执行 RoutePlan 中的候选链、调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 已消费独立运行时路由计划；下一步抽离 Driver 调用契约并补端到端测试 |
+| `ForwardContext` | 单请求状态：HttpRequest、请求体、future、活动 HttpRest、generation 和响应状态 | `gateway/execution` | 仅在转发包内部使用，不持有 Feat Router Context |
+| `Forwarder` | 按有序 `List<RouteStrategy>` 调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 直接消费 ModelRouter 的不可变候选列表；暂不增加 Driver 抽象 |
 | `ConfigException` | 配置异常 | `config` | 保留 |
 | `ConfigLoader` | YAML 解析、字段/引用校验、创建快照 | `config` | 保留；继续保持无网络副作用、可单测 |
 | `FerryConfig` | Feat Bean 装配配置并暴露不可变快照 | `config/bootstrap` | 保留；明确配置装配与纯配置模型的边界 |
@@ -43,13 +43,13 @@
 | `ModelApiConfig` | 客户端入口、协议、basePath、apiKeys、模型及 fallback | `api/config` 或 `gateway/model` | 拆分配置语义；入口配置与模型目录不应长期混成一个类 |
 | `ModelConfig` | 公开模型名和变体列表 | `gateway/model` | 保留，语义可收敛为 ModelDefinition |
 | `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` 配置 | 仅保留为权重/上游映射声明；不再传入执行层 |
-| `ModelRouter` | 将公开模型名、权重变体和显式 fallback 解析为 RoutePlan | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
-| `RouteCandidate` / `RoutePlan` | 不含权重的运行时目标及不可变有序候选计划 | `gateway/routing` | 已建立；Forwarder 只消费 RoutePlan |
+| `ModelRouter` | 将公开模型名、权重变体和显式 fallback 解析为不可变 `List<RouteStrategy>` | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
+| `RouteCandidate` / `RoutePlan` | 曾用于包装运行时目标和候选列表 | `gateway/routing` | 已删除；当前直接使用 `RouteStrategy` 列表，避免重复模型 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
 | `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，使用 Registry 注入的共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开 |
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
-| `ModelApiHandlerTest` | 模型路由候选、fallback 去重和不可变计划测试 | 测试 | 保留；后续随着 ModelRouter 抽离迁移测试 |
+| `ModelRouterTest` | 模型路由候选、fallback 去重和不可变列表测试 | 测试 | 已随 ModelRouter 独立测试 |
 | `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 已接入 GatewayForwardingTest；`lastBody` 仍是静态状态，测试需串行或后续改为实例状态 |
  
 ## 3. 关键问题与证据
@@ -62,21 +62,21 @@
 
 ### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
-`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
+`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
 **已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 21 项通过，0 failures / 0 errors / 0 skipped。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、网络中断、断连竞争和 future 只完成一次。
 
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
-`ModelRouter` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `RoutePlan`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 只消费 RoutePlan。
+`ModelRouter` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `List<RouteStrategy>`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 直接消费该列表。
 
 **后续方向**：若新增第二种客户端入口，再把协议无关的 GatewayRequest 与通用入口编排抽离；当前不提前引入通用 Filter 链或第三方 Router SPI。
 
 ### 3.4 候选配置与运行时结果重复
 
-`RouteStrategy` 是配置声明，包含 Provider、上游模型和权重；原 `Candidate` 类在仓库内没有调用点，已删除。现在 `ModelApiHandler` 将配置声明解析成不可变 `RoutePlan`，其中包含不带权重的运行时 `RouteCandidate`；`Forwarder` 只消费 RoutePlan，不再依赖配置权重语义。
+`RouteStrategy` 同时作为配置项和运行时候选，包含 Provider、上游模型和权重。此前额外引入的 `RoutePlan` 与 `RouteCandidate` 没有提供足够独立的业务语义，现已删除；`ModelRouter` 负责归一化模型名并返回不可变列表，`Forwarder` 不使用权重字段。
 
-**后续方向**：继续将 ModelApiHandler 中的模型解析/候选生成迁移到独立 ModelResolver/Router；当前先保持小而明确的 RoutePlan 契约，不引入通用策略引擎。
+**当前约束**：路由算法保持在 ModelRouter 内；只有出现第二种实际运行时表示或明确扩展需求时，才考虑引入独立候选模型，不为类型隔离而增加包装类。
 
 ### 3.5 Provider Driver 尚未形成独立边界
 
@@ -92,7 +92,7 @@
 
 ### 3.7 Java 运行版本声明仍需实测
 
-此前 `Forwarder` 对 `List` 调用 `removeFirst()` 的 Java 8 兼容问题已随执行层重写消除；当前候选处理使用 `ArrayList` 副本和索引。`pom.xml` 仍声明 source/target 1.8，但这并不能单独证明运行时兼容性。
+此前 `Forwarder` 对 `List` 调用 `removeFirst()` 的 Java 8 兼容问题已随执行层重写消除；ModelRouter 使用 `ArrayList` 整理候选，Forwarder 使用索引遍历不可变列表。`pom.xml` 仍声明 source/target 1.8，但这并不能单独证明运行时兼容性。
 
 **整改方向**：继续以 Java 8 为暂定基线，执行实际 JDK 8 编译与运行测试；未验证前不要扩大 README 的兼容承诺。
 
@@ -118,14 +118,14 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 ## 5. 推荐整改顺序
 
 ### 阶段 A：最小数据面端到端验收
-1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelApiHandlerTest` 验证 fallback 去重、默认模型名和不可变候选计划。
+1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelRouterTest` 验证 fallback 去重、默认模型名和不可变候选列表。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
 3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
 4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；21 项测试全部通过。
 5. 继续验证所有终止路径 future 只完成一次，且无请求/连接泄漏；补齐未覆盖的 HTTP/SSE 异常分支。
 
 ### 阶段 B：核心模型与职责收敛
-1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
+1. 当前执行层直接消费 ModelRouter 返回的不可变 RouteStrategy 列表，不再维护重复的候选包装类型。
 2. 已删除仓库内无引用的旧 Candidate 类。
 3. 已将模型匹配、权重选择、fallback 展开从 ModelApiHandler 移入 ModelRouter，并增加独立单测。
 4. 下一步只需评估 ProviderConfig、ModelDefinition 的命名和配置边界，不做无必要的全量类迁移。
