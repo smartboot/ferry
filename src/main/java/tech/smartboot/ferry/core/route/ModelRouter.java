@@ -13,13 +13,12 @@ import tech.smartboot.ferry.core.config.RouteStrategy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Resolves a public model name into an immutable ordered execution plan.
+ * Resolves a public model name into an immutable ordered provider candidates.
  * This class is pure with respect to network and runtime provider resources.
  */
 public final class ModelRouter {
@@ -38,7 +37,7 @@ public final class ModelRouter {
             return Collections.emptyList();
         }
 
-        List<RouteStrategy> strategies = new LinkedList<RouteStrategy>(model.variants());
+        List<RouteStrategy> strategies = new ArrayList<RouteStrategy>(model.variants());
 
         // Choose one weighted primary; order remaining variants by descending weight.
         RouteStrategy primary = pickByWeight(strategies);
