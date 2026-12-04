@@ -1,7 +1,7 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，代码 HEAD `187ac9f7c339f6cad116cd0ece04d130ab9f6fe9`
+> 当前实现复核：`master`，重构提交 `27aa91182de188ee2b79fe070f56af312d1e8ebc`；后续 M1 交付改进见 `release/m1-operational-readiness` 分支。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
@@ -12,7 +12,7 @@
 现有代码与目标架构的主要偏差：
 
 1. `ModelApiHandler` 仍承担 API 认证、端点检查、请求体读取和 JSON 解析；协议层与通用入口边界仍可继续收敛。
-2. `ProviderRegistry.init()` 已按 `FerryConfig.services()` 创建连接，并通过 `serviceRegistry` 注入执行层。
+2. `ProviderRegistry.init()` 已按 `FerryConfig.services()` 创建连接，并通过 `providerRegistry` 注入执行层。
 3. `Forwarder` 已实现响应头/响应体回写、非流式有界缓冲、SSE chunk 透传、候选切换和错误终态；仍需端到端验证。
 4. Provider 缺失、候选耗尽和执行失败已有 502 终态响应与 future 收尾。
 5. Provider 客户端、共享 I/O 线程组已纳入 Registry 生命周期，并通过 Feat `@PreDestroy` 释放；仍需在实际 Cloud 运行时验证销毁回调。
@@ -115,7 +115,11 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 
 后续只在功能和测试发生变化时同步 README，避免文档领先于实现。
 
-## 5. 推荐整改顺序
+## 5. 后续交付改进
+
+当前交付分支补充了 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。以上能力以该分支 CI 结果为准，合并后再更新主分支状态。
+
+## 6. 推荐整改顺序
 
 ### 阶段 A：最小数据面端到端验收
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelRouterTest` 验证 fallback 去重、默认模型名和不可变候选列表。
@@ -143,7 +147,7 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 4. 明确插件元数据和版本校验；首版只加载管理员信任的插件。
 5. 更新 README、配置示例与架构文档，使描述与代码一致。
 
-## 6. 本阶段明确不做
+## 7. 本阶段明确不做
 
 - 不立即创建完整 Plugin Manager、插件市场或热插拔机制。
 - 不引入 Redis、数据库、消息队列、配置中心或微服务。
