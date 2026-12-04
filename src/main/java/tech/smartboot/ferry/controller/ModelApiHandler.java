@@ -26,16 +26,16 @@ import java.security.MessageDigest;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 一个模型 API 内的路由逻辑：鉴权 + 端点分发 + 模型匹配，选好候选链后交给
- * {@link Forwarder}（纯转发引擎）。
+ * 一个模型 API 内的协议入口：鉴权、端点分发和请求体解析；模型路由交给
+ * {@link ModelRouter}，执行与上游转发交给 {@link Forwarder}。
  * <p>
  * 一个模型 API 一个实例，挂在 {@link GatewayController} 的内部路由表上——
- * 路由变更时随 Router 一起重建。职责边界：这里决定"打到哪"，{@code Forwarder}
- * 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
+ * 路由变更时随 Router 一起重建。职责边界：{@link ModelRouter} 决定"打到哪"，
+ * {@code Forwarder} 决定"怎么转发、失败了怎么办"。时序上分两段：{@code onHeaderComplete} 在头阶段
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
  * body 解析、模型匹配与转发。
  * <p>
- * 模型匹配（{@link #decide}）分三步，顺序不能换：
+ * 模型匹配由 {@link ModelRouter} 完成，分三步，顺序不能换：
  * <ol>
  *   <li><b>解析模型条目</b>：{@code model} 与 {@code models[].name} 精确匹配；
  *       没有声明的名字回 404，不静默改路——客户端写错模型名比 404 难查得多；</li>
@@ -43,7 +43,7 @@ import java.util.concurrent.CompletableFuture;
  *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
  *       逐条解析并按配置顺序追加到链尾。</li>
  * </ol>
- * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），返回不可变 RoutePlan。
+ * {@link ModelRouter#plan(String)} 只读模型 API 配置并返回不可变 RoutePlan。
  * 按观测指标选优（latency-first）属 M2。
  */
 final class ModelApiHandler implements RouterHandler {
