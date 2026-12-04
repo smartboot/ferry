@@ -236,7 +236,7 @@ final class ModelApiHandler implements RouterHandler {
      * {@link #api} 配置，不发请求、不碰线程，选路逻辑可以完全脱网单测（包内可见即为此）。
      * 三步语义见类注释。返回不可变列表，转发引擎只读。
      */
-    private List<RouteStrategy> decide(String requestModel) {
+    List<RouteStrategy> decide(String requestModel) {
         ModelConfig model = api.model(requestModel);
         if (model == null) {
             return Collections.emptyList();
