@@ -158,6 +158,11 @@ final class ModelApiHandler implements RouterHandler {
             Responder.error(request, 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
             return false;
         }
+        String contentType = request.getHeader("Content-Type");
+        if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+            Responder.error(request, 415, "Content-Type must be application/json", "invalid_request_error", "unsupported_media_type");
+            return false;
+        }
         if (!EP_CHAT.equals(endpoint)) {
             // 已规划但 M1 不做的端点回 501，不该被当成 JSON 解析失败回 400
             Responder.error(request, 501, "端点尚未实现: " + endpoint, "invalid_request_error", "not_implemented");
@@ -201,7 +206,7 @@ final class ModelApiHandler implements RouterHandler {
             Responder.error(request, 413, e.getMessage(), "invalid_request_error", "request_too_large");
             future.complete(null);
             return;
-        } catch (IllegalArgumentException e) {
+        } catch (RuntimeException e) {
             Responder.error(request, 400, e.getMessage(), "invalid_request_error", "invalid_json");
             future.complete(null);
             return;
