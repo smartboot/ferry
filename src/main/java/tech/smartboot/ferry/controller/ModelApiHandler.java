@@ -234,9 +234,9 @@ final class ModelApiHandler implements RouterHandler {
     // ------------------------------------------------------------------ 模型匹配
 
     /**
-     * 请求体 {@code model} -> 有序候选链，空列表 = 模型未配置。纯函数：只读
-     * {@link #api} 配置，不发请求、不碰线程，选路逻辑可以完全脱网单测（包内可见即为此）。
-     * 三步语义见类注释。返回不可变列表，转发引擎只读。
+     * 请求体 {@code model} -> 不可变 RoutePlan；空计划 = 模型未配置。
+     * 纯函数：只读 {@link #api} 配置，不发请求、不碰线程，选路逻辑可独立单测。
+     * 配置声明 RouteStrategy 在这里被解析为不携带权重的运行时 RouteCandidate。
      */
     RoutePlan decide(String requestModel) {
         ModelConfig model = api.model(requestModel);
