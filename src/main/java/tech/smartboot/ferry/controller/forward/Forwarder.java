@@ -36,7 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Executes an already-resolved route plan. The execution layer owns retries,
+ * Executes an ordered provider candidates. The execution layer owns retries,
  * response relay, cancellation and per-request cleanup; it does not decide routes.
  */
 @Bean("forwarder")
@@ -212,7 +212,7 @@ public final class Forwarder {
         }
     }
 
-    private void failAttempt(ForwardContext ctx, List<RouteCandidate> candidates, int index,
+    private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
                              int generation, boolean streaming, Throwable error) {
         if (!ctx.isCurrent(generation)) {
             return;
