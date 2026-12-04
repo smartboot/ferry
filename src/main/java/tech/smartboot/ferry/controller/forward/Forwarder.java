@@ -16,7 +16,6 @@ import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
@@ -127,7 +126,7 @@ public final class Forwarder {
                                 // the response may already have committed even if write/flush throws.
                                 ctx.responseStarted = true;
                                 ctx.request.getResponse().write(bytes);
-                                ctx.ctx.Request.getResponse().getOutputStream().flush();
+                                ctx.request.getResponse().getOutputStream().flush();
                             }
                             if (end) {
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
@@ -148,7 +147,7 @@ public final class Forwarder {
                             if (responseHeadersPrepared.compareAndSet(false, true)) {
                                 prepareDownstreamResponse(ctx, response);
                             }
-                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
                             byte[] body = buffered.toByteArray();
                             if (body.length > 0) {
                                 ctx.responseStarted = true;
@@ -174,7 +173,7 @@ public final class Forwarder {
     }
 
     private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
-        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
         downstream.setHttpStatus(upstream.statusCode(),
                 upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
         Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
@@ -221,7 +220,7 @@ public final class Forwarder {
         if (ctx.responseStarted) {
             if (streaming) {
                 try {
-                    tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+                    tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
                     response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
                 } catch (IOException ignored) {
                     // The downstream may have disconnected while the error frame was written.
@@ -242,7 +241,7 @@ public final class Forwarder {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        inflight.remove(ctx.ctx.Request, ctx);
+        inflight.remove(ctx.request, ctx);
         HttpRest activeRest = ctx.rest;
         if (activeRest != null) {
             try {
@@ -251,7 +250,7 @@ public final class Forwarder {
                 // The upstream may already have closed.
             }
         }
-        tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+        tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
         try {
             byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
                     + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
@@ -271,8 +270,8 @@ public final class Forwarder {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        inflight.remove(ctx.ctx.Request, ctx);
-        ctx.ctx.Request.getResponse().close();
+        inflight.remove(ctx.request, ctx);
+        ctx.request.getResponse().close();
         ctx.future.complete(null);
     }
 
