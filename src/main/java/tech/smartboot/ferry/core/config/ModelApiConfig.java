@@ -36,7 +36,7 @@ public final class ModelApiConfig {
     /**
      * 消费者 apiKey 白名单。空 = 该入口不鉴权（M1 默认）；非空则请求必须携带
      * {@code Authorization: Bearer <key>} 且命中其中之一。校验在头阶段完成（见
-     * {@code ApiRoute#onHeaderComplete}），不合法的请求连 body 都不收。
+     * {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
      */
     private final List<String> apiKeys;
     private final List<ModelConfig> models;
