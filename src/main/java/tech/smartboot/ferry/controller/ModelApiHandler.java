@@ -36,7 +36,7 @@ import java.util.concurrent.CompletableFuture;
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
  * body 解析、模型匹配与转发。
  * <p>
- * 模型匹配由 {@link ModelRouter} 完成，分三步，顺序不能换：
+ * 模型匹配由 {@link ModelRouter} 完成，先匹配模型，再展开候选并排序：
  * <ol>
  *   <li><b>解析模型条目</b>：{@code model} 与 {@code models[].name} 精确匹配；
  *       没有声明的名字回 404，不静默改路——客户端写错模型名比 404 难查得多；</li>
@@ -44,7 +44,7 @@ import java.util.concurrent.CompletableFuture;
  *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
  *       逐条解析并按配置顺序追加到链尾。</li>
  * </ol>
- * {@link ModelRouter#plan(String)} 只读模型 API 配置并返回不可变 RoutePlan。
+ * {@link ModelRouter#plan(String)} 只读模型 API 配置并返回不可变候选列表。
  * 按观测指标选优（latency-first）属 M2。
  */
 final class ModelApiHandler implements RouterHandler {
