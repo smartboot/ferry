@@ -90,6 +90,7 @@ public class GatewayForwardingTest {
             Assert.assertEquals(200, models.status);
             Assert.assertTrue(models.body.contains("public-model"));
             Assert.assertEquals(401, post(gatewayPort, "{\"model\":\"public-model\"}", null).status);
+            Assert.assertEquals(415, post(gatewayPort, "{\"model\":\"public-model\"}", "test-client", "text/plain").status);
 
             String jsonRequest = "{\"model\":\"public-model\",\"stream\":false,"
                     + "\"temperature\":0.2,\"vendor_extension\":{\"trace\":\"keep-me\"}}";
@@ -159,13 +160,17 @@ public class GatewayForwardingTest {
     }
 
     private static HttpResult post(int port, String payload, String apiKey) throws Exception {
+        return post(port, payload, apiKey, "application/json");
+    }
+
+    private static HttpResult post(int port, String payload, String apiKey, String contentType) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 "http://127.0.0.1:" + port + "/v1/chat/completions").openConnection();
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(15000);
-        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setRequestProperty("Content-Type", contentType);
         if (apiKey != null) {
             connection.setRequestProperty("Authorization", "Bearer " + apiKey);
         }
