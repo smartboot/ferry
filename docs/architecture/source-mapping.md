@@ -120,7 +120,8 @@ README 至少有以下过期或不准确内容：
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelApiHandlerTest` 验证 fallback 去重、默认模型名和不可变候选计划。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
 3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
-4. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；在实际 JDK 基线上执行 Maven test/package。
+4. 已增加 GitHub Actions Maven CI：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；当前尚未观察到该 workflow 的运行结果。
+5. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；根据 CI 结果修正并补齐测试。
 
 ### 阶段 B：核心模型与职责收敛
 1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
