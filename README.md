@@ -92,7 +92,7 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | 模型路由 | 公开模型名精确匹配、变体权重选择、显式 fallback |
 | 非流式响应 | 有界缓冲后回写，当前上限 16 MiB |
 | SSE | 原始响应 chunk 透传；响应开始后不切换 Provider |
-| 失败降级 | 网络异常及 408、429、5xx 可尝试下一个候选；其他 4xx 不自动重试 |
+| 失败降级 | 下游响应尚未开始时，网络异常及 408、429、5xx 可尝试下一个候选；其他 4xx 不自动重试 |
 | 消费者鉴权 | 配置 `api-keys` 后校验 `Authorization: Bearer <key>`；省略或空列表表示不启用 |
 | 配额、计量、观测 | 尚未实现 |
 | Anthropic / Gemini 等协议 | 后续阶段 |
