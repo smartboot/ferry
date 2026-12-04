@@ -115,6 +115,10 @@ public class GatewayForwardingTest {
             Arrays.fill(oversizedBody, (char) 120);
             HttpResult oversized = post(gatewayPort, new String(oversizedBody));
             Assert.assertEquals(413, oversized.status);
+
+            registry.close();
+            Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
+            Assert.assertEquals(503, get(gatewayPort, "/readyz").status);
         } finally {
             if (gateway != null) {
                 gateway.shutdown();
