@@ -93,13 +93,20 @@ public final class ConfigLoader {
                         + " 需要先做消息体映射）");
                 continue;
             }
+            int timeoutMs = durationMs(node.get("timeout"), 60000);
+            int maxConcurrency = intVal(node.get("max-concurrency"), 500);
+            if (timeoutMs <= 0) {
+                errors.add(at + ".timeout 必须是正数（支持 ms / s / m）");
+            }
+            if (maxConcurrency <= 0) {
+                errors.add(at + ".max-concurrency 必须是正整数");
+            }
+            if (timeoutMs <= 0 || maxConcurrency <= 0) {
+                continue;
+            }
             services.put(name, new ServiceConfig(
-                    name,
-                    protocol,
-                    baseUrl,
-                    str(node.get("api-key"), ""),
-                    durationMs(node.get("timeout"), 60000),
-                    intVal(node.get("max-concurrency"), 500)));
+                    name, protocol, baseUrl, str(node.get("api-key"), ""),
+                    timeoutMs, maxConcurrency));
         }
 
         List<ModelApiConfig> modelApis = new ArrayList<ModelApiConfig>();
@@ -312,18 +319,22 @@ public final class ConfigLoader {
         }
         String text = String.valueOf(o).trim().toLowerCase();
         try {
+            double millis;
             if (text.endsWith("ms")) {
-                return Integer.parseInt(text.substring(0, text.length() - 2));
+                millis = Double.parseDouble(text.substring(0, text.length() - 2));
+            } else if (text.endsWith("s")) {
+                millis = Double.parseDouble(text.substring(0, text.length() - 1)) * 1000D;
+            } else if (text.endsWith("m")) {
+                millis = Double.parseDouble(text.substring(0, text.length() - 1)) * 60000D;
+            } else {
+                millis = Double.parseDouble(text);
             }
-            if (text.endsWith("s")) {
-                return (int) (Double.parseDouble(text.substring(0, text.length() - 1)) * 1000);
+            if (millis <= 0 || millis > Integer.MAX_VALUE || millis != millis) {
+                return -1;
             }
-            if (text.endsWith("m")) {
-                return (int) (Double.parseDouble(text.substring(0, text.length() - 1)) * 60000);
-            }
-            return Integer.parseInt(text);
+            return (int) millis;
         } catch (NumberFormatException e) {
-            return def;
+            return -1;
         }
     }
 
@@ -373,12 +384,13 @@ public final class ConfigLoader {
 
     private static int intVal(Object o, int def) {
         if (o instanceof Number) {
-            return ((Number) o).intValue();
+            long value = ((Number) o).longValue();
+            return value > Integer.MAX_VALUE || value < Integer.MIN_VALUE ? -1 : (int) value;
         }
         try {
             return o == null ? def : Integer.parseInt(String.valueOf(o).trim());
         } catch (NumberFormatException e) {
-            return def;
+            return -1;
         }
     }
 }
