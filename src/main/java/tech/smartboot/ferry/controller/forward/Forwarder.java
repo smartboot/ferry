@@ -16,7 +16,7 @@ import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.feat.router.Context;
+
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
@@ -36,7 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Executes an ordered provider candidates. The execution layer owns retries,
+ * Executes an ordered list of provider candidates. The execution layer owns retries,
  * response relay, cancellation and per-request cleanup; it does not decide routes.
  */
 @Bean("forwarder")
@@ -61,14 +61,14 @@ public final class Forwarder {
     /**
      * Executes the ordered provider candidates for this request.
      */
-    public void forward(Context ctx, CompletableFuture<Void> future,
+    public void forward(HttpRequest request, CompletableFuture<Void> future,
                         List<RouteStrategy> candidates, JSONObject payload) {
         if (candidates == null || candidates.isEmpty()) {
-            writeGatewayError(ctx.Request, future, 502, "no provider candidates");
+            writeGatewayError(request, future, 502, "no provider candidates");
             return;
         }
-        ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
-        inflight.put(ctx.Request, forwardContext);
+        ForwardContext forwardContext = new ForwardContext(request, payload, future);
+        inflight.put(request, forwardContext);
         attempt(forwardContext, candidates, 0);
     }
 
@@ -126,7 +126,7 @@ public final class Forwarder {
                                 // Once a downstream write is attempted, never retry another provider:
                                 // the response may already have committed even if write/flush throws.
                                 ctx.responseStarted = true;
-                                ctx.ctx.Request.getResponse().write(bytes);
+                                ctx.request.getResponse().write(bytes);
                                 ctx.ctx.Request.getResponse().getOutputStream().flush();
                             }
                             if (end) {
