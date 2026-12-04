@@ -107,7 +107,7 @@ public final class Forwarder {
                         return;
                     }
                     int status = response.statusCode();
-                    if ((status < 200 || status >= 300) && index + 1 < candidates.size()) {
+                    if (retryableStatus(status) && index + 1 < candidates.size()) {
                         // Starting the next generation invalidates all callbacks from this attempt.
                         attempt(ctx, candidates, index + 1);
                         post.close();
@@ -154,6 +154,14 @@ public final class Forwarder {
                 .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, error));
         ctx.rest = rest;
         rest.submit();
+    }
+
+    /**
+     * Retry only transient upstream statuses. Authentication, malformed requests
+     * and unsupported endpoints are not repaired by sending the same request elsewhere.
+     */
+    private static boolean retryableStatus(int status) {
+        return status == 408 || status == 429 || status >= 500;
     }
 
     private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
