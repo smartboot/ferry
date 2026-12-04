@@ -10,11 +10,11 @@ import org.junit.Test;
 import tech.smartboot.feat.Feat;
 import tech.smartboot.feat.core.server.HttpServer;
 import tech.smartboot.feat.core.server.ServerOptions;
-import tech.smartboot.feat.router.Router;
 import tech.smartboot.ferry.MockUpstream;
 import tech.smartboot.ferry.core.config.ConfigLoader;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.controller.forward.Forwarder;
+import tech.smartboot.ferry.controller.GatewayController;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.ByteArrayOutputStream;
@@ -69,13 +69,19 @@ public class GatewayForwardingTest {
 
             Forwarder forwarder = new Forwarder();
             forwarder.setServiceRegistry(registry);
-            Router router = new Router();
-            router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+            GatewayController controller = new GatewayController();
+            controller.setConfig(config);
+            controller.setForwarder(forwarder);
+            controller.setProviderRegistry(registry);
+            controller.init();
 
             ServerOptions options = new ServerOptions();
             options.host("127.0.0.1").port(gatewayPort);
-            gateway = Feat.httpServer(options).httpHandler(router);
+            gateway = Feat.httpServer(options).httpHandler(controller.dataPlane());
             gateway.listen();
+
+            Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
+            Assert.assertEquals(200, get(gatewayPort, "/readyz").status);
 
             String jsonRequest = "{\"model\":\"public-model\",\"stream\":false,"
                     + "\"temperature\":0.2,\"vendor_extension\":{\"trace\":\"keep-me\"}}";
@@ -114,6 +120,29 @@ public class GatewayForwardingTest {
                 registry.close();
             }
         }
+    }
+
+    private static HttpResult get(int port, String path) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                "http://127.0.0.1:" + port + path).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        int status = connection.getResponseCode();
+        InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        if (input != null) {
+            byte[] buffer = new byte[256];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            input.close();
+        }
+        HttpResult result = new HttpResult(status, connection.getHeaderField("X-Mock-Provider"),
+                connection.getHeaderField("Content-Type"), new String(output.toByteArray(), UTF8));
+        connection.disconnect();
+        return result;
     }
 
     private static HttpResult post(int port, String payload) throws Exception {
