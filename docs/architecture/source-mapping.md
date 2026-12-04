@@ -1,7 +1,7 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，M1 交付提交 `7b58a3fc0cec0568e750835f85f739ada9133c84`；路由权重校验改进见 `fix/route-weight-validation` 分支。
+> 当前实现复核：`master`，M1 交付与路由权重校验提交 `d37922e3054fbd5f53888220c387ff642805bff1`。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
@@ -117,7 +117,7 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 
 ## 5. 后续交付改进
 
-M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、JSON Content-Type 校验、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。路由权重改进进一步要求每个模型至少有一个正权重 Provider，零权重 Provider 只作为前序候选失败后的备选。Java 8 CI 24 项测试全部通过。
+M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、JSON Content-Type 校验、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。路由校验要求每个模型至少有一个正权重 Provider，零权重 Provider 只作为前序候选失败后的备选。Java 8 CI 24 项测试全部通过；Docker 镜像构建与容器健康检查也已通过。
 
 ## 6. 推荐整改顺序
 
