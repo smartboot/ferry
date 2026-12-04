@@ -102,17 +102,18 @@
 
 **整改方向**：保留 YAML 的简洁性，但在内部对象中明确 Client API Protocol、Provider Driver ID、Provider 实例和 Model Definition 的不同语义。不要为了概念拆分而增加无意义的多层配置文件。
 
-## 4. README 与交付说明整改
+## 4. README 与交付说明
 
-README 至少有以下过期或不准确内容：
+README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致：
 
-- 声称上游调用由 Feat AI ChatModel 承担；当前代码使用 Feat Core HttpClient。
-- 架构图和模块树使用 `server`，实际源码目录为 `controller`。
-- 将 Anthropic/Gemini/Ollama 等适配描述为当前 provider 层结构，但当前 ConfigLoader 只接受 `openai`。
-- 快速开始/功能列表如果将数据面描述为完整可用，应先经过真实 HTTP/SSE 端到端验收；当前代码已有第一版响应回写，但尚无构建和端到端测试结果。
-- 构建说明提到 Feat AI 直接依赖，但 pom 注释说明代码不再直接引用 Feat AI。
+- 上游调用明确为 Feat Core HttpClient，不再声称 Ferry 使用 Feat AI ChatModel 作为透明代理必经层。
+- 架构图和代码目录使用真实的 `controller`、`core/config`、`core/route`、`provider` package。
+- 明确当前仅支持 OpenAI-compatible 上游，completions / embeddings 端点暂返回 501。
+- 明确 M1 已支持入口级 API Key 白名单、JSON/SSE 转发、模型权重选择和有限 fallback。
+- 移除不存在的 `X-Ferry-Route`、`first-token-timeout` 和 `--config` 命令行参数示例。
+- 构建说明改为先安装 CI 固定的 Feat 2.4.3-SNAPSHOT，再执行 `mvn clean test package`；运行时配置覆盖使用 `ferry.config` 系统属性或 `FERRY_CONFIG` 环境变量。
 
-**整改方向**：核心链路通过端到端验收后，再统一更新 README；此前先标注准确的开发状态，避免宣传超过实际能力。
+后续只在功能和测试发生变化时同步 README，避免文档领先于实现。
 
 ## 5. 推荐整改顺序
 
