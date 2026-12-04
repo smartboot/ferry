@@ -220,6 +220,7 @@ public final class ConfigLoader {
                 continue;
             }
             List<String> variantKeys = new ArrayList<String>();
+            boolean hasPositiveWeight = false;
             for (int k = 0; k < variantList.size(); k++) {
                 String vat = mat + ".providers[" + k + "]";
                 Map<String, Object> vnode = tryMap(variantList.get(k), errors, vat);
@@ -243,9 +244,14 @@ public final class ConfigLoader {
                 variantKeys.add(variantKey);
                 int weight = intVal(vnode.get("weight"), 100);
                 if (weight < 0) {
-                    errors.add(vat + ".weight 不能为负数");
+                    errors.add(vat + ".weight 必须是非负整数");
+                } else if (weight > 0) {
+                    hasPositiveWeight = true;
                 }
                 variants.add(new RouteStrategy(serviceName, upstreamModel, weight));
+            }
+            if (!variants.isEmpty() && !hasPositiveWeight) {
+                errors.add(mat + ".providers 至少需要一个 weight 大于 0 的变体");
             }
             models.add(new ModelConfig(modelName, variants));
         }
