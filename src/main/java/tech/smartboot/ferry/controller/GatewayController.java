@@ -19,6 +19,7 @@ import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.controller.forward.Forwarder;
+import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
@@ -44,6 +45,9 @@ public class GatewayController {
      */
     @Autowired
     private Forwarder forwarder;
+
+    @Autowired
+    private ProviderRegistry providerRegistry;
     /**
      * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ModelApiHandler}，尾挂一条 {@code /*}
      * 兜底。{@code volatile}：路由变更时重新 build 一个 Router 替换，在途请求持旧引用收尾。
@@ -61,6 +65,8 @@ public class GatewayController {
 
     private Router buildRouter() {
         Router router = new Router();
+        router.route("/healthz", healthHandler(false));
+        router.route("/readyz", healthHandler(true));
         for (ModelApiConfig api : config.modelApis()) {
             ModelApiHandler handler = new ModelApiHandler(forwarder, api);
             String prefix = api.basePath();
@@ -71,6 +77,35 @@ public class GatewayController {
         return router;
     }
 
+
+    private RouterHandler healthHandler(final boolean readiness) {
+        return new RouterHandler() {
+            @Override
+            public void onHeaderComplete(HttpEndpoint request) throws IOException {
+                if (!"GET".equalsIgnoreCase(request.getMethod())) {
+                    Responder.error(request, 405, "method not allowed: " + request.getMethod(),
+                            "invalid_request_error", "method_not_allowed");
+                    return;
+                }
+                boolean ready = !readiness || providerRegistry.isReady();
+                Responder.json(request, ready ? 200 : 503,
+                        ready ? "{\"status\":\"ok\"}" : "{\"status\":\"not_ready\"}");
+            }
+
+            @Override
+            public void handle(Context ctx) {
+            }
+
+            @Override
+            public void handle(Context ctx, CompletableFuture<Void> future) {
+                future.complete(null);
+            }
+
+            @Override
+            public void onClose(HttpEndpoint request) {
+            }
+        };
+    }
 
     /**
      * 数据面入口：返回注入的 RouterHandler 单例。注册阶段只执行一次，所有连接共享。
@@ -115,5 +150,9 @@ public class GatewayController {
 
     public void setForwarder(Forwarder forwarder) {
         this.forwarder = forwarder;
+    }
+
+    public void setProviderRegistry(ProviderRegistry providerRegistry) {
+        this.providerRegistry = providerRegistry;
     }
 }
