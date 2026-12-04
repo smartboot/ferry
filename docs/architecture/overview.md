@@ -120,3 +120,4 @@ M1：一个可执行 JAR、一个 JVM、启动时加载静态配置。上游连�
 - [配置模型](configuration.md)
 - [插件 API 与运行时](plugin-api.md)
 - [架构决策记录](decisions.md)
+- [当前源码映射与架构差距](source-mapping.md)
