@@ -12,11 +12,11 @@ import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ServiceConfig;
 
+import java.io.IOException;
+import java.nio.channels.AsynchronousChannelGroup;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.io.IOException;
-import java.nio.channels.AsynchronousChannelGroup;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -83,8 +83,8 @@ public final class ProviderRegistry {
     }
 
     /**
-     * Closes all provider clients. The shared channel group is process-scoped
-     * and is deliberately not closed by an individual provider.
+     * Closes all provider clients before shutting down the shared channel group
+     * and its executor, both of which are owned by this registry.
      */
     @PreDestroy
     public void destroy() {
