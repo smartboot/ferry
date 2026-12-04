@@ -7,7 +7,7 @@ package tech.smartboot.ferry.controller.forward;
 
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.core.client.HttpRest;
-import tech.smartboot.feat.router.Context;
+import tech.smartboot.feat.core.server.HttpRequest;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Mutable state belonging to exactly one downstream request.
  */
 public final class ForwardContext {
-    final Context ctx;
+    final HttpRequest request;
     final JSONObject payload;
     final CompletableFuture<Void> future;
     final AtomicBoolean finished = new AtomicBoolean();
@@ -25,8 +25,8 @@ public final class ForwardContext {
     volatile HttpRest rest;
     volatile boolean responseStarted;
 
-    public ForwardContext(Context ctx, JSONObject payload, CompletableFuture<Void> future) {
-        this.ctx = ctx;
+    public ForwardContext(HttpRequest request, JSONObject payload, CompletableFuture<Void> future) {
+        this.request = request;
         this.payload = payload;
         this.future = future;
     }

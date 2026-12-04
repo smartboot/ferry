@@ -16,13 +16,14 @@ import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
+import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.core.route.RoutePlan;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -214,14 +215,14 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
-        RoutePlan plan = modelRouter.plan(model);
-        if (plan.isEmpty()) {
+        List<RouteStrategy> candidates = modelRouter.plan(model);
+        if (candidates.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
         }
 
-        forwarder.forward(ctx, future, plan, payload);
+        forwarder.forward(request, future, candidates, payload);
     }
 
     /**

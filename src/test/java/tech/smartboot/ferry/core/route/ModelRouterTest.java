@@ -39,17 +39,17 @@ public class ModelRouterTest {
         FerryConfig config = ConfigLoader.load(yaml);
         ModelRouter router = new ModelRouter(config.modelApis().get(0));
 
-        RoutePlan plan = router.plan("public-model");
+        java.util.List<tech.smartboot.ferry.core.config.RouteStrategy> candidates = router.plan("public-model");
 
-        Assert.assertEquals(2, plan.candidates().size());
+        Assert.assertEquals(2, candidates.size());
         Set<String> routes = new HashSet<String>();
-        for (RouteCandidate candidate : plan.candidates()) {
+        for (tech.smartboot.ferry.core.config.RouteStrategy candidate : candidates) {
             routes.add(candidate.provider() + "/" + candidate.upstreamModel());
         }
         Assert.assertTrue(routes.contains("primary/upstream-model"));
         Assert.assertTrue(routes.contains("backup/public-model"));
         try {
-            plan.candidates().add(new RouteCandidate("illegal", "mutation"));
+            candidates.add(new tech.smartboot.ferry.core.config.RouteStrategy("illegal", "mutation", 0));
             Assert.fail("route plan must be immutable");
         } catch (UnsupportedOperationException expected) {
             // expected

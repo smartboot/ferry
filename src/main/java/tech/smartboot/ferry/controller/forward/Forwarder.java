@@ -16,16 +16,13 @@ import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.core.route.RouteCandidate;
-import tech.smartboot.ferry.core.route.RoutePlan;
+import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -38,7 +35,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Executes an already-resolved route plan. The execution layer owns retries,
+ * Executes an ordered list of provider candidates. The execution layer owns retries,
  * response relay, cancellation and per-request cleanup; it does not decide routes.
  */
 @Bean("forwarder")
@@ -61,20 +58,20 @@ public final class Forwarder {
     }
 
     /**
-     * Copies the immutable route plan candidates into request-local execution state.
+     * Executes the ordered provider candidates for this request.
      */
-    public void forward(Context ctx, CompletableFuture<Void> future,
-                        RoutePlan plan, JSONObject payload) {
-        if (plan == null || plan.isEmpty()) {
-            writeGatewayError(ctx.Request, future, 502, "no provider candidates");
+    public void forward(HttpRequest request, CompletableFuture<Void> future,
+                        List<RouteStrategy> candidates, JSONObject payload) {
+        if (candidates == null || candidates.isEmpty()) {
+            writeGatewayError(request, future, 502, "no provider candidates");
             return;
         }
-        ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
-        inflight.put(ctx.Request, forwardContext);
-        attempt(forwardContext, new ArrayList<RouteCandidate>(plan.candidates()), 0);
+        ForwardContext forwardContext = new ForwardContext(request, payload, future);
+        inflight.put(request, forwardContext);
+        attempt(forwardContext, candidates, 0);
     }
 
-    private void attempt(final ForwardContext ctx, final List<RouteCandidate> candidates, final int index) {
+    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
         if (ctx.finished.get()) {
             return;
         }
@@ -83,7 +80,7 @@ public final class Forwarder {
             return;
         }
 
-        final RouteCandidate route = candidates.get(index);
+        final RouteStrategy route = candidates.get(index);
         final ProviderConnection connection = serviceRegistry.connection(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
@@ -128,8 +125,8 @@ public final class Forwarder {
                                 // Once a downstream write is attempted, never retry another provider:
                                 // the response may already have committed even if write/flush throws.
                                 ctx.responseStarted = true;
-                                ctx.ctx.Request.getResponse().write(bytes);
-                                ctx.ctx.Request.getResponse().getOutputStream().flush();
+                                ctx.request.getResponse().write(bytes);
+                                ctx.request.getResponse().getOutputStream().flush();
                             }
                             if (end) {
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
@@ -150,7 +147,7 @@ public final class Forwarder {
                             if (responseHeadersPrepared.compareAndSet(false, true)) {
                                 prepareDownstreamResponse(ctx, response);
                             }
-                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
                             byte[] body = buffered.toByteArray();
                             if (body.length > 0) {
                                 ctx.responseStarted = true;
@@ -176,7 +173,7 @@ public final class Forwarder {
     }
 
     private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
-        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
         downstream.setHttpStatus(upstream.statusCode(),
                 upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
         Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
@@ -214,7 +211,7 @@ public final class Forwarder {
         }
     }
 
-    private void failAttempt(ForwardContext ctx, List<RouteCandidate> candidates, int index,
+    private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
                              int generation, boolean streaming, Throwable error) {
         if (!ctx.isCurrent(generation)) {
             return;
@@ -223,7 +220,7 @@ public final class Forwarder {
         if (ctx.responseStarted) {
             if (streaming) {
                 try {
-                    tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+                    tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
                     response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
                 } catch (IOException ignored) {
                     // The downstream may have disconnected while the error frame was written.
@@ -244,7 +241,7 @@ public final class Forwarder {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        inflight.remove(ctx.ctx.Request, ctx);
+        inflight.remove(ctx.request, ctx);
         HttpRest activeRest = ctx.rest;
         if (activeRest != null) {
             try {
@@ -253,7 +250,7 @@ public final class Forwarder {
                 // The upstream may already have closed.
             }
         }
-        tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+        tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
         try {
             byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
                     + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
@@ -273,8 +270,8 @@ public final class Forwarder {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
         }
-        inflight.remove(ctx.ctx.Request, ctx);
-        ctx.ctx.Request.getResponse().close();
+        inflight.remove(ctx.request, ctx);
+        ctx.request.getResponse().close();
         ctx.future.complete(null);
     }
 
