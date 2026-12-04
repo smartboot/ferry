@@ -6,6 +6,8 @@
 
 package tech.smartboot.ferry.core.config;
 
+import com.alibaba.fastjson2.JSON;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -145,8 +147,8 @@ public final class ModelApiConfig {
                 sb.append(',');
             }
             first = false;
-            sb.append("{\"id\":\"").append(model)
-                    .append("\",\"object\":\"model\",\"owned_by\":\"ferry\"}");
+            sb.append("{\"id\":").append(JSON.toJSONString(model))
+                    .append(",\"object\":\"model\",\"owned_by\":\"ferry\"}");
         }
         sb.append("]}");
         return sb.toString();
