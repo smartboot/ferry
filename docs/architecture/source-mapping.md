@@ -1,13 +1,13 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，包含 Provider 生命周期、响应回写与路由单测的后续提交
+> 当前实现复核：`master`，代码 HEAD `187ac9f7c339f6cad116cd0ece04d130ab9f6fe9`
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论
 
-当前仓库是一个单 Maven 模块、单 JVM 的早期数据面实现。配置解析、模型入口、权重候选生成、Provider HTTP Client 和客户端断连回调已有代码。最近一轮已补上 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试和终态收尾的第一版实现；但尚未完成本地 Maven 构建和端到端验收，因此不能宣称 M1 主链路已验证可用。当前最重要的工作是补齐自动化验收，并继续收敛模型决策、Provider Driver 和资源生命周期边界。
+当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；21 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
 
 现有代码与目标架构的主要偏差：
 
@@ -58,13 +58,13 @@
 
 `ProviderRegistry` 通过 `@Autowired` 注入 `FerryConfig`，在 `@PostConstruct init()` 中创建共享 `AsynchronousChannelGroup`，遍历 `config.services()` 并创建 `ProviderConnection`；初始化失败会关闭已创建客户端及线程资源并使启动失败。`ProviderConnection` 将配置中的 base-url 与 `/chat/completions` 拼接后创建 Feat Core HttpClient。Registry 的 `@PreDestroy` 会关闭所有 HttpClient，再关闭共享通道组和执行器。新增 `ProviderRegistryTest` 覆盖配置 Provider 注册和未知名称查询。
 
-**尚待验证**：新增测试尚未在本地 Maven 环境执行；需要验证 Feat Cloud 实际 Bean 装配顺序、销毁回调，以及关闭时在途请求的退出策略。
+**已验证**：Java 8 CI 中 ProviderRegistryTest 通过。**尚待验证**：真实 Feat Cloud 运行时的销毁回调，以及关闭时在途请求的退出策略。
 
 ### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
 `Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-**尚待验证**：已新增 `GatewayForwardingTest`，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。但测试尚未执行，不能视为验收通过；仍需验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
+**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 21 项通过，0 failures / 0 errors / 0 skipped。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、网络中断、断连竞争和 future 只完成一次。
 
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
@@ -120,8 +120,8 @@ README 至少有以下过期或不准确内容：
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelApiHandlerTest` 验证 fallback 去重、默认模型名和不可变候选计划。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
 3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
-4. 已增加 GitHub Actions Maven CI：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；当前尚未观察到该 workflow 的运行结果。
-5. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；根据 CI 结果修正并补齐测试。
+4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；21 项测试全部通过。
+5. 继续验证所有终止路径 future 只完成一次，且无请求/连接泄漏；补齐未覆盖的 HTTP/SSE 异常分支。
 
 ### 阶段 B：核心模型与职责收敛
 1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
