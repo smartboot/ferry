@@ -1,0 +1,32 @@
+name: Maven CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Ferry
+        uses: actions/checkout@v4
+
+      - name: Check out the Feat snapshot used by Ferry
+        uses: actions/checkout@v4
+        with:
+          repository: smartboot/feat
+          ref: 559e06224771c2188738378424cae5955aa00d75
+          path: feat
+
+      - name: Set up Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+
+      - name: Install Feat 2.4.3-SNAPSHOT locally
+        run: mvn -B -f feat/pom.xml -DskipTests install
+
+      - name: Test and package Ferry
+        run: mvn -B test package
