@@ -11,6 +11,7 @@ import tech.smartboot.ferry.core.config.ModelConfig;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -31,10 +32,10 @@ public final class ModelRouter {
         this.api = api;
     }
 
-    public RoutePlan plan(String requestModel) {
+    public List<RouteStrategy> plan(String requestModel) {
         ModelConfig model = api.model(requestModel);
         if (model == null) {
-            return RoutePlan.empty();
+            return Collections.emptyList();
         }
 
         List<RouteStrategy> strategies = new LinkedList<RouteStrategy>(model.variants());
@@ -57,12 +58,12 @@ public final class ModelRouter {
             }
         }
 
-        List<RouteCandidate> candidates = new ArrayList<RouteCandidate>(strategies.size());
+        List<RouteStrategy> candidates = new ArrayList<RouteStrategy>(strategies.size());
         for (RouteStrategy strategy : strategies) {
-            candidates.add(new RouteCandidate(strategy.provider(),
-                    normalizeModel(strategy.upstreamModel(), requestModel)));
+            candidates.add(new RouteStrategy(strategy.provider(),
+                    normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
         }
-        return new RoutePlan(candidates);
+        return Collections.unmodifiableList(candidates);
     }
 
     private static String normalizeModel(String configuredModel, String requestModel) {
