@@ -42,7 +42,7 @@
 | `ServiceConfig` | Provider 连接配置：URL、凭证、超时、并发 | `provider/config` | 保留并考虑重命名为 `ProviderConfig`；避免 Service 与 Feat Service 概念混淆 |
 | `ModelApiConfig` | 客户端入口、协议、basePath、apiKeys、模型及 fallback | `api/config` 或 `gateway/model` | 拆分配置语义；入口配置与模型目录不应长期混成一个类 |
 | `ModelConfig` | 公开模型名和变体列表 | `gateway/model` | 保留，语义可收敛为 ModelDefinition |
-| `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` 配置 | 仅保留为权重/上游映射声明；不再传入执行层 |
+| `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` | 作为配置项和运行时候选共用的数据类型；Forwarder 不使用权重字段 |
 | `ModelRouter` | 将公开模型名、权重变体和显式 fallback 解析为不可变 `List<RouteStrategy>` | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
 | `RouteCandidate` / `RoutePlan` | 曾用于包装运行时目标和候选列表 | `gateway/routing` | 已删除；当前直接使用 `RouteStrategy` 列表，避免重复模型 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
