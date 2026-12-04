@@ -12,7 +12,7 @@ import tech.smartboot.feat.core.server.HttpServer;
 /**
  * 启动入口。M1 只有一条主链路：<b>数据面转发 + 模型路由</b>。
  * <p>
- * 鉴权 / 配额 / 缓存 / 内容安全 / 审计 / 管理面全部留空，等主链路跑通再接。
+ * 当前提供入口级 API Key 鉴权；配额、缓存、内容安全、审计和管理面暂未实现。
  * 配置装载已下沉到数据面（{@code FerryConfigFactory} 的方法级 Bean，路径见 feat.yaml
  * 的 {@code ferry.config}），main 只负责进程级生命周期：起服务、退码语义（配置错误
  * exit 2）、优雅关停。装配分三块，别混在一起：
