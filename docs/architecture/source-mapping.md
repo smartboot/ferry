@@ -7,7 +7,7 @@
 
 ## 1. 总体结论
 
-当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；21 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
+当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；22 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
 
 现有代码与目标架构的主要偏差：
 
@@ -64,7 +64,7 @@
 
 `Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 21 项通过，0 failures / 0 errors / 0 skipped。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、网络中断、断连竞争和 future 只完成一次。
+**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 22 项通过，0 failures / 0 errors / 0 skipped。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、网络中断、断连竞争和 future 只完成一次。
 
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
@@ -117,7 +117,7 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 
 ## 5. 后续交付改进
 
-当前交付分支补充了 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。以上能力以该分支 CI 结果为准，合并后再更新主分支状态。
+交付分支已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、JSON Content-Type 校验、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。Java 8 CI 22 项测试全部通过。
 
 ## 6. 推荐整改顺序
 
@@ -125,7 +125,7 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelRouterTest` 验证 fallback 去重、默认模型名和不可变候选列表。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
 3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
-4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；21 项测试全部通过。
+4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；22 项测试全部通过。
 5. 继续验证所有终止路径 future 只完成一次，且无请求/连接泄漏；补齐未覆盖的 HTTP/SSE 异常分支。
 
 ### 阶段 B：核心模型与职责收敛
