@@ -68,7 +68,7 @@ public class GatewayForwardingTest {
             registry.init();
 
             Forwarder forwarder = new Forwarder();
-            forwarder.setServiceRegistry(registry);
+            forwarder.setProviderRegistry(registry);
             GatewayController controller = new GatewayController();
             controller.setConfig(config);
             controller.setForwarder(forwarder);
