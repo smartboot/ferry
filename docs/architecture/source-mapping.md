@@ -11,7 +11,7 @@
 
 现有代码与目标架构的主要偏差：
 
-1. `ModelApiHandler` 集中了 API 入口、认证、端点检查、请求体读取、模型解析和候选决策。
+1. `ModelApiHandler` 仍承担 API 认证、端点检查、请求体读取和 JSON 解析；协议层与通用入口边界仍可继续收敛。
 2. `ProviderRegistry.init()` 已按 `FerryConfig.services()` 创建连接，并通过 `serviceRegistry` 注入执行层。
 3. `Forwarder` 已实现响应头/响应体回写、非流式有界缓冲、SSE chunk 透传、候选切换和错误终态；仍需端到端验证。
 4. Provider 缺失、候选耗尽和执行失败已有 502 终态响应与 future 收尾。
@@ -32,7 +32,7 @@
 |---|---|---|---|
 | `Ferry` | Feat Cloud 启动入口 | `bootstrap` | 保留；补齐优雅关闭与资源生命周期装配 |
 | `GatewayController` | 创建 Feat Router、注册入口路径、分发连接关闭事件 | `api` 接入装配 | 保留并精简；避免承载协议业务逻辑 |
-| `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析、模型匹配、权重随机和 fallback | API + Gateway | 拆分；入口协议处理留在 API，模型解析与候选计划移入 Gateway |
+| `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析；委托 ModelRouter 解析模型与候选计划 | `api/openai` | 已完成第一轮职责拆分；后续可将协议端点处理与通用入口进一步分离 |
 | `Responder` | OpenAI 风格 JSON 错误和基础响应输出 | `api/openai` | 保留并限定为协议响应工具；完善状态码、头和响应已提交状态约束 |
 | `ForwardContext` | 单请求可变状态、上游句柄、候选与 future | `gateway/execution` | 保留概念并重构；不暴露 Feat Router Context 作为长期公共契约 |
 | `Forwarder` | 执行 RoutePlan 中的候选链、调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 已消费独立运行时路由计划；下一步抽离 Driver 调用契约并补端到端测试 |
@@ -43,6 +43,8 @@
 | `ModelApiConfig` | 客户端入口、协议、basePath、apiKeys、模型及 fallback | `api/config` 或 `gateway/model` | 拆分配置语义；入口配置与模型目录不应长期混成一个类 |
 | `ModelConfig` | 公开模型名和变体列表 | `gateway/model` | 保留，语义可收敛为 ModelDefinition |
 | `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` 配置 | 仅保留为权重/上游映射声明；不再传入执行层 |
+| `ModelRouter` | 将公开模型名、权重变体和显式 fallback 解析为 RoutePlan | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
+| `RouteCandidate` / `RoutePlan` | 不含权重的运行时目标及不可变有序候选计划 | `gateway/routing` | 已建立；Forwarder 只消费 RoutePlan |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
 | `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，使用 Registry 注入的共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开 |
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
@@ -64,11 +66,11 @@
 
 **尚待验证**：当前只做了源码级 Feat API 核对，没有执行编译和真实 HTTP/SSE 端到端测试。还需要验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
 
-### 3.3 API Handler 与路由决策耦合
+### 3.3 API Handler 与路由决策已完成第一轮拆分
 
-`ModelApiHandler` 同时处理 HTTP 头阶段校验、API Key、路径端点、请求体读取、JSON 解析、公开模型名解析、权重选择及 fallback 展开。这使协议接入和路由算法无法独立测试，也不利于后续增加 Anthropic 入口。
+`ModelRouter` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `RoutePlan`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 只消费 RoutePlan。
 
-**整改方向**：API 层产出经过协议解析的 GatewayRequest；Gateway Model Resolver 解析公开模型；Router 生成 RoutePlan。M1 不需要通用 Filter 链或第三方 Router SPI。
+**后续方向**：若新增第二种客户端入口，再把协议无关的 GatewayRequest 与通用入口编排抽离；当前不提前引入通用 Filter 链或第三方 Router SPI。
 
 ### 3.4 候选配置与运行时结果重复
 
@@ -124,8 +126,8 @@ README 至少有以下过期或不准确内容：
 ### 阶段 B：核心模型与职责收敛
 1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
 2. 已删除仓库内无引用的旧 Candidate 类。
-3. 下一步将模型解析/候选生成从 ModelApiHandler 移出，形成独立 ModelResolver/Router。
-4. 再明确 ProviderConfig、ModelDefinition 的命名和配置边界，不做无必要的全量类迁移。
+3. 已将模型匹配、权重选择、fallback 展开从 ModelApiHandler 移入 ModelRouter，并增加独立单测。
+4. 下一步只需评估 ProviderConfig、ModelDefinition 的命名和配置边界，不做无必要的全量类迁移。
 
 ### 阶段 C：Provider Driver 与资源生命周期
 1. 明确 Driver 与 Feat HttpClient 的关系，Execution 不直接依赖 Feat HttpPost。
