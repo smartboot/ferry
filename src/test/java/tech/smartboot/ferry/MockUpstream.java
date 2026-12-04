@@ -27,7 +27,7 @@ import java.util.concurrent.CompletableFuture;
  * 测试断言"请求被路由到了哪个 provider 和哪个模型"，靠的就是回显的 model 与 {@code X-Mock-Provider} 头；
  * 断言"请求体透传"则靠 {@link #lastBody}（单 JVM 顺序执行，发完请求立刻读即可）。
  */
-final class MockUpstream {
+public final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /**
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
@@ -37,11 +37,11 @@ final class MockUpstream {
     private MockUpstream() {
     }
 
-    static String lastBody() {
+    public static String lastBody() {
         return lastBody;
     }
 
-    static HttpServer start(final int port, final String name, final boolean fail) {
+    public static HttpServer start(final int port, final String name, final boolean fail) {
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
         HttpServer server = Feat.httpServer(options).httpHandler(new HttpHandler() {
