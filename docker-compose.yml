@@ -1,0 +1,11 @@
+services:
+  ferry:
+    build: .
+    image: smartboot/ferry:0.1.0
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      FERRY_CONFIG: /etc/ferry/ferry.yaml
+    volumes:
+      - ./conf/ferry.yaml:/etc/ferry/ferry.yaml:ro
