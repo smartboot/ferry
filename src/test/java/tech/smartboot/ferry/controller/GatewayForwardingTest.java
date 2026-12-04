@@ -23,6 +23,7 @@ import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.util.Arrays;
 
 /**
  * Exercises the actual HTTP request path: downstream -> Ferry -> upstream.
@@ -94,6 +95,11 @@ public class GatewayForwardingTest {
             Assert.assertTrue(sse.body.contains("\"choices\":[]"));
             Assert.assertTrue(sse.body.contains("data: [DONE]"));
             Assert.assertTrue(sse.body.contains("\"model\":\"upstream-model\""));
+
+            char[] oversizedBody = new char[8 * 1024 * 1024 + 1];
+            Arrays.fill(oversizedBody, (char) 120);
+            HttpResult oversized = post(gatewayPort, new String(oversizedBody));
+            Assert.assertEquals(413, oversized.status);
         } finally {
             if (gateway != null) {
                 gateway.shutdown();
