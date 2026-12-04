@@ -4,7 +4,7 @@
 
 Ferry 是一个基于 [Feat](https://gitee.com/smartboot/feat) 构建的 Java LLM Gateway，面向需要私有化部署、希望统一管理模型上游接入的 Java 团队。
 
-当前版本聚焦一个明确的最小闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**。配额、计量、观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
+当前版本聚焦一个明确的最小闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**，并提供健康检查、就绪检查与容器运行示例。配额、计量、观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
 
 不依赖 Envoy、Istio 或 Kubernetes。目标交付形态是一个 JVM、一个可执行 JAR。
 
@@ -31,7 +31,7 @@ Ferry 不试图替代 Ingress 网关。它聚焦模型调用这一层；Kubernet
 
 - **服务端使用 [Feat Cloud](https://gitee.com/smartboot/feat)**：负责应用启动、Bean 装配和 HTTP 入口。
 - **上游调用使用 Feat Core HttpClient**：透明转发优先保留请求 JSON 字段和 SSE 原始数据，不把 Ferry 的必经路径建立在 Feat AI ChatModel 的消息体映射上。
-- **模型路由独立于 HTTP Handler**：ModelRouter 将公开模型名解析为不可变 RoutePlan，Forwarder 只负责执行候选计划。
+- **模型路由独立于 HTTP Handler**：ModelRouter 将公开模型名解析为不可变的有序候选列表，Forwarder 直接执行候选列表。
 - **Provider Runtime 管理连接资源**：按配置初始化 HttpClient，共享异步 I/O 线程组由 ProviderRegistry 统一关闭。
 
 ## 设计目标
@@ -65,7 +65,7 @@ Ferry 不试图替代 Ingress 网关。它聚焦模型调用这一层；Kubernet
 └──────────────┬─────────────┘
                ▼
 ┌────────────────────────────┐
-│ core / route                │  ModelRouter、RoutePlan
+│ core / route                │  ModelRouter、RouteStrategy
 └──────────────┬─────────────┘
                ▼
 ┌────────────────────────────┐
@@ -90,14 +90,15 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | 预留端点 | `/v1/completions`、`/v1/embeddings` 当前返回 501 |
 | Provider 协议 | 当前仅支持 OpenAI-compatible 上游 |
 | 模型路由 | 公开模型名精确匹配、变体权重选择、显式 fallback |
+| 请求体 | 上限 8 MiB，超限返回 HTTP 413 |
 | 非流式响应 | 有界缓冲后回写，当前上限 16 MiB |
 | SSE | 原始响应 chunk 透传；响应开始后不切换 Provider |
 | 失败降级 | 下游响应尚未开始时，网络异常及 408、429、5xx 可尝试下一个候选；其他 4xx 不自动重试 |
-| 消费者鉴权 | 配置 `api-keys` 后校验 `Authorization: Bearer <key>`；省略或空列表表示不启用 |
+| 消费者鉴权 | 配置 `api-keys` 后校验 `Authorization: Bearer <key>`；省略或空列表表示不启用。默认示例入口已启用演示 Key |
 | 配额、计量、观测 | 尚未实现 |
 | Anthropic / Gemini 等协议 | 后续阶段 |
 
-当前 Java 8 CI 执行了 21 项测试，覆盖配置校验、路由计划、Provider 初始化，以及真实 HTTP JSON/SSE 转发和 fallback。测试通过不等于生产级稳定性验收，更多异常分支仍在补齐。
+当前 Java 8 CI 已覆盖配置校验、路由候选、Provider 初始化，以及真实 HTTP JSON/SSE 转发和 fallback；本轮继续补充请求体边界、健康检查等交付测试。测试通过不等于生产级稳定性验收，更多异常分支仍在补齐。
 
 ## 快速开始
 
@@ -138,6 +139,26 @@ curl http://localhost:8080/v1/chat/completions \
 ```
 
 示例请求中的 `api-keys` 必须配置在对应的 `model-apis` 入口中。未配置 `api-keys` 时，入口不校验消费者 API Key。
+
+## 运行状态检查
+
+- `GET /healthz`：进程存活检查，不依赖上游服务。
+- `GET /readyz`：就绪检查，确认配置中的 Provider 连接客户端已初始化；不主动探测供应商 API。
+- 两个端点只接受 GET，其他方法返回 405。
+
+## 容器运行
+
+先按“快速开始”完成 Maven 构建，再在项目根目录构建运行镜像：
+
+```bash
+docker build -t smartboot/ferry:0.1.0 .
+docker run --rm -p 8080:8080 \
+  -e FERRY_CONFIG=/etc/ferry/ferry.yaml \
+  -v "$PWD/conf/ferry.yaml:/etc/ferry/ferry.yaml:ro" \
+  smartboot/ferry:0.1.0
+```
+
+容器只包含运行时 JAR；业务配置从宿主机只读挂载。请先替换配置中的上游 API Key 和消费者演示 Key，不要把真实密钥提交到 Git。
 
 ## 配置示例
 
@@ -193,7 +214,7 @@ ferry/
 │   ├── Ferry.java            # 启动入口
 │   ├── controller/           # HTTP 入口与 Forwarder 执行层
 │   ├── core/config/          # 配置模型与 YAML 加载校验
-│   ├── core/route/           # ModelRouter、RoutePlan、RouteCandidate
+│   ├── core/route/           # ModelRouter
 │   └── provider/             # ProviderConnection、ProviderRegistry
 ├── src/main/resources/feat.yaml
 └── conf/ferry.yaml           # 业务配置示例
