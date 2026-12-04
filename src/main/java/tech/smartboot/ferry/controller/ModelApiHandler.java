@@ -26,7 +26,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -50,7 +49,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *       没有声明的名字回 404，不静默改路——客户端写错模型名比 404 难查得多；</li>
  *   <li><b>展开变体池</b>：每个变体（服务 × 上游模型名 × 权重）都是一个候选；</li>
  *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
- *       逐条解析追加到链尾（最多 3 跳）。</li>
+ *       逐条解析并按配置顺序追加到链尾。</li>
  * </ol>
  * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），返回不可变 RoutePlan。
  * 按观测指标选优（latency-first）属 M2。
