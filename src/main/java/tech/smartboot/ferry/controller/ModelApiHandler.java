@@ -19,6 +19,8 @@ import tech.smartboot.ferry.core.config.FallbackConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.ModelConfig;
 import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.core.route.RouteCandidate;
+import tech.smartboot.ferry.core.route.RoutePlan;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -50,7 +52,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
  *       逐条解析追加到链尾（最多 3 跳）。</li>
  * </ol>
- * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），选路逻辑可以完全脱网单测。
+ * {@code decide} 是纯函数（只读本实例的 {@code api} 配置），返回不可变 RoutePlan。
  * 按观测指标选优（latency-first）属 M2。
  */
 final class ModelApiHandler implements RouterHandler {
@@ -219,14 +221,14 @@ final class ModelApiHandler implements RouterHandler {
         }
 
         // 模型匹配：model 与该入口的模型条目精确匹配，展开候选链后交给转发引擎
-        List<RouteStrategy> candidates = decide(model);
-        if (candidates.isEmpty()) {
+        RoutePlan plan = decide(model);
+        if (plan.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
         }
 
-        forwarder.forward(ctx, future, candidates, payload);
+        forwarder.forward(ctx, future, plan, payload);
     }
 
     // ------------------------------------------------------------------ 模型匹配
@@ -236,10 +238,10 @@ final class ModelApiHandler implements RouterHandler {
      * {@link #api} 配置，不发请求、不碰线程，选路逻辑可以完全脱网单测（包内可见即为此）。
      * 三步语义见类注释。返回不可变列表，转发引擎只读。
      */
-    List<RouteStrategy> decide(String requestModel) {
+    RoutePlan decide(String requestModel) {
         ModelConfig model = api.model(requestModel);
         if (model == null) {
-            return Collections.emptyList();
+            return RoutePlan.empty();
         }
 
         List<RouteStrategy> candidates = new LinkedList<>(model.variants());
@@ -272,7 +274,15 @@ final class ModelApiHandler implements RouterHandler {
                 }
             }
         }
-        return Collections.unmodifiableList(candidates);
+        List<RouteCandidate> destinations = new LinkedList<RouteCandidate>();
+        for (RouteStrategy candidate : candidates) {
+            String upstreamModel = candidate.upstreamModel();
+            if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
+                upstreamModel = requestModel;
+            }
+            destinations.add(new RouteCandidate(candidate.provider(), upstreamModel));
+        }
+        return new RoutePlan(destinations);
     }
 
     private static RouteStrategy pickByWeight(List<RouteStrategy> candidates) {
