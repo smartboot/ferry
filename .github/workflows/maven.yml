@@ -30,3 +30,6 @@ jobs:
 
       - name: Test and package Ferry
         run: mvn -B test package
+
+      - name: Build container image
+        run: docker build -t smartboot/ferry:ci .
