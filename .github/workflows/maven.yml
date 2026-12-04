@@ -36,9 +36,9 @@ jobs:
 
       - name: Smoke test container startup
         run: |
-          docker run -d --name ferry-smoke -p 18080:8080 \\
-            -e FERRY_CONFIG=/etc/ferry/ferry.yaml \\
-            -v "${{ github.workspace }}/conf/ferry.yaml:/etc/ferry/ferry.yaml:ro" \\
+          docker run -d --name ferry-smoke -p 18080:8080 \
+            -e FERRY_CONFIG=/etc/ferry/ferry.yaml \
+            -v "${{ github.workspace }}/conf/ferry.yaml:/etc/ferry/ferry.yaml:ro" \
             smartboot/ferry:ci
           trap 'docker rm -f ferry-smoke >/dev/null 2>&1 || true' EXIT
           for attempt in $(seq 1 30); do
