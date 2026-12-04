@@ -1,7 +1,7 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，代码提交 `bf8124abaa0385032c33423bf75980e0c8fdb5a2`
+> 当前实现复核：`master`，包含 Provider 生命周期、响应回写与路由单测的后续提交
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
@@ -15,7 +15,7 @@
 2. `ProviderRegistry.init()` 已按 `FerryConfig.services()` 创建连接，并通过 `serviceRegistry` 注入执行层。
 3. `Forwarder` 已实现响应头/响应体回写、非流式有界缓冲、SSE chunk 透传、候选切换和错误终态；仍需端到端验证。
 4. Provider 缺失、候选耗尽和执行失败已有 502 终态响应与 future 收尾。
-5. Provider 连接池和共享 I/O 线程组没有完整关闭编排。
+5. Provider 客户端、共享 I/O 线程组已纳入 Registry 生命周期，并通过 Feat `@PreDestroy` 释放；仍需在实际 Cloud 运行时验证销毁回调。
 6. 插件 API 尚不存在；现在不应直接将 Controller、Config 或 HttpClient 包装为插件接口。
 7. README 的 Feat AI ChatModel 说明与当前实际 Feat Core HttpClient 代码不一致。
 
@@ -45,22 +45,23 @@
 | `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` | 作为配置声明保留或改名；不要同时充当运行时决策对象 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
 | `Candidate` | 持有 ServiceConfig、上游模型名、权重 | `gateway/routing` | 当前仓库内未发现引用；确认无外部/生成代码依赖后删除，避免与 RouteStrategy 双轨 |
-| `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，持有共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开，统一共享线程组关闭 |
-| `ProviderRegistry` | 启动时依据 FerryConfig 创建连接并注册；提供查询和 close | `provider/runtime` | 已完成第一版初始化；仍需验证容器注入顺序与应用退出时的关闭编排 |
+| `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，使用 Registry 注入的共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开 |
+| `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
+| `ModelApiHandlerTest` | 模型路由候选、fallback 去重和不可变计划测试 | 测试 | 保留；后续随着 ModelRouter 抽离迁移测试 |
 | `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 保留并改为可并行隔离的测试 fixture，避免静态共享状态 |
  
 ## 3. 关键问题与证据
 
 ### 3.1 Provider 实例装配已补第一版
 
-`ProviderRegistry` 通过 `@Autowired` 注入 `FerryConfig`，在 `@PostConstruct init()` 中遍历 `config.services()` 并创建 `ProviderConnection`；初始化失败会关闭已创建的客户端并使启动失败。`ProviderConnection` 将配置中的 base-url 与 `/chat/completions` 拼接后创建 Feat Core HttpClient，避免请求误发到 API 根路径。新增 `ProviderRegistryTest` 覆盖配置 Provider 的注册和未知名称查询。
+`ProviderRegistry` 通过 `@Autowired` 注入 `FerryConfig`，在 `@PostConstruct init()` 中创建共享 `AsynchronousChannelGroup`，遍历 `config.services()` 并创建 `ProviderConnection`；初始化失败会关闭已创建客户端及线程资源并使启动失败。`ProviderConnection` 将配置中的 base-url 与 `/chat/completions` 拼接后创建 Feat Core HttpClient。Registry 的 `@PreDestroy` 会关闭所有 HttpClient，再关闭共享通道组和执行器。新增 `ProviderRegistryTest` 覆盖配置 Provider 注册和未知名称查询。
 
-**尚待验证**：新增测试尚未在本地 Maven 环境执行；需要验证 Feat Cloud 实际 Bean 装配顺序，并在应用退出路径调用 Registry.close。
+**尚待验证**：新增测试尚未在本地 Maven 环境执行；需要验证 Feat Cloud 实际 Bean 装配顺序、销毁回调，以及关闭时在途请求的退出策略。
 
 ### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
-`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
+`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
 **尚待验证**：当前只做了源码级 Feat API 核对，没有执行编译和真实 HTTP/SSE 端到端测试。还需要验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
 
@@ -115,11 +116,11 @@ README 至少有以下过期或不准确内容：
 ## 5. 推荐整改顺序
 
 ### 阶段 A：最小数据面端到端验收
-1. 增加真实 HTTP Mock Upstream 测试，覆盖模型改写、请求字段透传和响应状态/头/体。
-2. 覆盖 SSE 原始 chunk、首包后禁止切换、usage 帧与 `[DONE]`。
-3. 覆盖 408/429/5xx、网络中断、Provider 缺失、候选耗尽和客户端断连。
-4. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏。
-5. 在实际 JDK 基线上执行 Maven test/package。
+1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelApiHandlerTest` 验证 fallback 去重、默认模型名和不可变候选计划。
+2. 仍需把现有 `MockUpstream` 接入真实 HTTP 网关测试，覆盖模型改写、未知 JSON 字段透传和响应状态/头/体。
+3. 覆盖 SSE 原始 chunk、首包后禁止切换、usage 帧与 `[DONE]`。
+4. 覆盖 408/429/5xx、网络中断、Provider 缺失、候选耗尽和客户端断连。
+5. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；在实际 JDK 基线上执行 Maven test/package。
 
 ### 阶段 B：核心模型与职责收敛
 1. 明确 ProviderConfig、ModelDefinition、RouteCandidate、RoutePlan 的最小语义。
