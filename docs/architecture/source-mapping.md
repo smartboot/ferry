@@ -50,7 +50,7 @@
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
 | `ModelApiHandlerTest` | 模型路由候选、fallback 去重和不可变计划测试 | 测试 | 保留；后续随着 ModelRouter 抽离迁移测试 |
-| `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 保留并改为可并行隔离的测试 fixture，避免静态共享状态 |
+| `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 已接入 GatewayForwardingTest；`lastBody` 仍是静态状态，测试需串行或后续改为实例状态 |
  
 ## 3. 关键问题与证据
 
@@ -64,7 +64,7 @@
 
 `Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，复制候选列表，不再修改调用方数据；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-**尚待验证**：当前只做了源码级 Feat API 核对，没有执行编译和真实 HTTP/SSE 端到端测试。还需要验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
+**尚待验证**：已新增 `GatewayForwardingTest`，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。但测试尚未执行，不能视为验收通过；仍需验证响应头提交时机、零长度响应、chunked/gzip、非 2xx 错误体、断连竞争和 future 只完成一次。
 
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
@@ -118,10 +118,9 @@ README 至少有以下过期或不准确内容：
 
 ### 阶段 A：最小数据面端到端验收
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelApiHandlerTest` 验证 fallback 去重、默认模型名和不可变候选计划。
-2. 仍需把现有 `MockUpstream` 接入真实 HTTP 网关测试，覆盖模型改写、未知 JSON 字段透传和响应状态/头/体。
-3. 覆盖 SSE 原始 chunk、首包后禁止切换、usage 帧与 `[DONE]`。
-4. 覆盖 408/429/5xx、网络中断、Provider 缺失、候选耗尽和客户端断连。
-5. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；在实际 JDK 基线上执行 Maven test/package。
+2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
+3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
+4. 验证所有终止路径 future 只完成一次，且无请求/连接泄漏；在实际 JDK 基线上执行 Maven test/package。
 
 ### 阶段 B：核心模型与职责收敛
 1. 已建立 RouteCandidate、RoutePlan，执行层不再接收配置 RouteStrategy。
