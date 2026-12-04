@@ -251,21 +251,28 @@ final class ModelApiHandler implements RouterHandler {
         candidates.add(0, primary);
 
         // fallback 是"用户显式声明的兜底"：逐条解析，追加在变体池之后；同一个候选只出现一次。
-        // fallback 的 model 省略时沿用客户端请求的模型名（与变体的省略语义一致）。
+        // fallback 的 model 省略时沿用客户端请求的模型名。
         if (!api.fallback().isEmpty()) {
             Set<String> seen = new HashSet<String>();
-            for (RouteStrategy c : candidates) {
-                seen.add(c.provider() + " " + c.upstreamModel());
-            }
-            int hops = 0;
-            for (FallbackConfig fallback : api.fallback()) {
-                if (seen.contains(fallback.provider() + " " + fallback.model())) {
-                    continue;
+            for (RouteStrategy candidate : candidates) {
+                String upstreamModel = candidate.upstreamModel();
+                if (upstreamModel == null || upstreamModel.isEmpty()) {
+                    upstreamModel = requestModel;
                 }
-                candidates.add(new RouteStrategy(fallback.provider(), fallback.model(), 0));
+                seen.add(candidate.provider() + '\\u0000' + upstreamModel);
+            }
+            for (FallbackConfig fallback : api.fallback()) {
+                String upstreamModel = fallback.model();
+                if (upstreamModel == null || upstreamModel.isEmpty()) {
+                    upstreamModel = requestModel;
+                }
+                String key = fallback.provider() + '\\u0000' + upstreamModel;
+                if (seen.add(key)) {
+                    candidates.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
+                }
             }
         }
-        return candidates;
+        return Collections.unmodifiableList(candidates);
     }
 
     private static RouteStrategy pickByWeight(List<RouteStrategy> candidates) {
