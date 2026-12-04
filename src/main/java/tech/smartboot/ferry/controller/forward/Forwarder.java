@@ -17,7 +17,8 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.core.route.RouteCandidate;
+import tech.smartboot.ferry.core.route.RoutePlan;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
@@ -63,17 +64,17 @@ public final class Forwarder {
      * Copies the route list: execution must never mutate the router's decision.
      */
     public void forward(Context ctx, CompletableFuture<Void> future,
-                        List<RouteStrategy> candidates, JSONObject payload) {
-        if (candidates == null || candidates.isEmpty()) {
+                        RoutePlan plan, JSONObject payload) {
+        if (plan == null || plan.isEmpty()) {
             writeGatewayError(ctx.Request, future, 502, "no provider candidates");
             return;
         }
         ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
         inflight.put(ctx.Request, forwardContext);
-        attempt(forwardContext, new ArrayList<RouteStrategy>(candidates), 0);
+        attempt(forwardContext, new ArrayList<RouteCandidate>(plan.candidates()), 0);
     }
 
-    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
+    private void attempt(final ForwardContext ctx, final List<RouteCandidate> candidates, final int index) {
         if (ctx.finished.get()) {
             return;
         }
@@ -82,7 +83,7 @@ public final class Forwarder {
             return;
         }
 
-        final RouteStrategy route = candidates.get(index);
+        final RouteCandidate route = candidates.get(index);
         final ProviderConnection connection = serviceRegistry.connection(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
@@ -211,7 +212,7 @@ public final class Forwarder {
         }
     }
 
-    private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
+    private void failAttempt(ForwardContext ctx, List<RouteCandidate> candidates, int index,
                              int generation, boolean streaming, Throwable error) {
         if (!ctx.isCurrent(generation)) {
             return;
