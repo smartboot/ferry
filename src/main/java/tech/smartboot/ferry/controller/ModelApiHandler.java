@@ -16,8 +16,8 @@ import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.route.ModelRouter;
 import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.core.route.ModelRouter;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
