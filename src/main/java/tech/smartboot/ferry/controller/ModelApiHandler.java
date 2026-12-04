@@ -259,14 +259,14 @@ final class ModelApiHandler implements RouterHandler {
                 if (upstreamModel == null || upstreamModel.isEmpty()) {
                     upstreamModel = requestModel;
                 }
-                seen.add(candidate.provider() + '\\u0000' + upstreamModel);
+                seen.add(candidate.provider() + '|' + upstreamModel);
             }
             for (FallbackConfig fallback : api.fallback()) {
                 String upstreamModel = fallback.model();
                 if (upstreamModel == null || upstreamModel.isEmpty()) {
                     upstreamModel = requestModel;
                 }
-                String key = fallback.provider() + '\\u0000' + upstreamModel;
+                String key = fallback.provider() + '|' + upstreamModel;
                 if (seen.add(key)) {
                     candidates.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
                 }
