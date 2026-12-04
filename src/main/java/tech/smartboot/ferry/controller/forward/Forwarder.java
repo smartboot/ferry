@@ -1,17 +1,17 @@
 /*
- *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
+ * Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
  *
- *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
+ * Licensed under the Apache License, Version 2.0.
  */
-
 package tech.smartboot.ferry.controller.forward;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
-import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.client.HttpRest;
+import tech.smartboot.feat.core.client.HttpResponse;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
@@ -21,156 +21,218 @@ import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 数据面的转发引擎：调用上游 -> 写回客户端 -> 失败降级。**不做路由决策**——
- * 端点分发与模型匹配在 {@code ModelApiHandler}（模型 API 内的路由逻辑）里完成，
- * 这里拿到的是已经选好的候选链。
- * <p>
- * 协议同构（客户端与上游都说 OpenAI 协议）是这条链路的前提，因此转发走
- * <b>透明 body 透传</b>：请求体只改写 {@code model}（换候选时随上游模型名变化），
- * 其余字段原样送上游；上游响应按网络 chunk 原样写回，SSE 不切帧、不重组——
- * usage 帧、{@code tool_calls} 增量、logprobs 等此前经实体中转会丢的字段全部存活。
- * 上游统一走 feat-core 的 {@link HttpClient}（每 service 一个池化实例，由
- * {@link ProviderRegistry} 集中持有），URL、鉴权头由网关自己拼装。
- * <p>
- * 四条不能妥协的约束：
- * <ol>
- *   <li>流式每收到一个 chunk 立刻写给客户端并 flush，绝不聚合成完整响应；</li>
- *   <li>只有在"还没向客户端提交响应头"时才能降级换上游（非流式整个缓冲完才提交，
- *       天然满足；流式在首个 chunk 提交）；</li>
- *   <li>每条终止路径都必须 {@code complete} 掉 future（客户端断连除外，见 {@link #onClientGone}）；</li>
- *   <li>降级后旧候选的回调必须被丢弃，不能把上一个上游的残帧混进新响应。</li>
- * </ol>
- * <p>
- * Bean 名必须是 "forwarder"：GatewayController 按字段名 @Autowired 注入
- * （registerBean 的 key 与字段名一致的硬规则），不显式命名会退回类名推导的
- * "forwarder"，与字段名恰好一致，这里显式声明只为锁死约定、防字段改名后被牵连。
+ * Executes an already-resolved route plan. The execution layer owns retries,
+ * response relay, cancellation and per-request cleanup; it does not decide routes.
  */
 @Bean("forwarder")
 public final class Forwarder {
     private static final Logger LOGGER = LoggerFactory.getLogger(Forwarder.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    /**
-     * 客户端要流式响应时，上游收尾失败要补发的 SSE 终止事件。
-     * 这是整个类里唯一"合成"的帧：上游中断了，SDK 需要一个能识别的错误事件。
-     */
-    private static final String SSE_DATA = "data: ";
-    private static final String SSE_END = "\n\n";
-    /**
-     * 非流式响应的缓冲上限。缓冲是为了让"读完才提交"成立（响应体中断时还能降级），
-     * 正常的 chat completion 远小于这个量级。
-     */
     private static final int MAX_RELAY_BODY = 16 * 1024 * 1024;
-    /**
-     * 非 200 响应的错误体只攒这么多，够提取 OpenAI 的 error.message 即可。
-     */
-    private static final int MAX_ERROR_BODY = 64 * 1024;
-    /**
-     * openai 协议的 chat 端点（挂在 service 的 base-url 之后，
-     * 与 feat-ai 的 OpenAiProvider 拼法一致：base-url 写到端点前一层）。
-     */
-    private static final String UPSTREAM_CHAT_PATH = "/chat/completions";
+    private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
+            Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+                    "te", "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding")));
 
-    /**
-     * Provider 连接的持有者（service 名 -> 池化 HttpClient）。连接的创建、复用与
-     * M2 的换代退役都归它，这里只取用。Bean 名 "serviceRegistry" 与字段名一致（注入硬规则）。
-     */
     @Autowired
     private ProviderRegistry serviceRegistry;
 
-    /**
-     * 连接 -> 在途请求。feat 在连接关闭时回调 {@code onClose}（经 {@code ModelApiHandler} 转发），
-     * 靠这张表把"客户端跑了"翻译成"取消上游"。
-     */
-    private final Map<HttpRequest, ForwardContext> inflight = new ConcurrentHashMap<HttpRequest, ForwardContext>();
+    private final Map<HttpRequest, ForwardContext> inflight =
+            new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
-
-    /**
-     * feat-cloud 的 @Autowired 注入点。
-     */
     public void setServiceRegistry(ProviderRegistry serviceRegistry) {
         this.serviceRegistry = serviceRegistry;
     }
 
     /**
-     * 转发一条已完成选路的请求。
-     *
-     * @param candidates 选路结论：按序尝试的候选链（首个成功即返回）
-     * @param payload    客户端原始请求体（从这里取 {@code stream}，转发时整体透传）
+     * Copies the route list: execution must never mutate the router's decision.
      */
-    public void forward(Context ctx, CompletableFuture<Void> future, List<RouteStrategy> candidates, JSONObject payload) {
-        boolean stream = Boolean.TRUE.equals(payload.getBoolean("stream"));
-        ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
-        inflight.put(ctx.Request, forwardContext);
-        forwardContext.candidate = candidates.removeFirst();
-        attempt(forwardContext, candidates);
-    }
-
-    // ------------------------------------------------------------------ 调用
-
-    private void attempt(final ForwardContext ctx, List<RouteStrategy> candidates) {
-        RouteStrategy routeStrategy = ctx.candidate;
-        ProviderConnection connection = serviceRegistry.connection(routeStrategy.provider());
-        if (connection == null) {
-            if (candidates.isEmpty()) {
-//                Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
-//                future.complete(null);
-            } else {
-                ctx.candidate = candidates.removeFirst();
-                attempt(ctx, candidates);
-            }
+    public void forward(Context ctx, CompletableFuture<Void> future,
+                        List<RouteStrategy> candidates, JSONObject payload) {
+        if (candidates == null || candidates.isEmpty()) {
+            writeGatewayError(ctx.Request, future, 502, "no provider candidates");
             return;
         }
-        final HttpPost rest = connection.client();
-
-        ctx.rest = rest;
-
-        // 上游响应体：chunk 逐个回调（gzip 已透明解压），end=true 表示收完。
-        // 200 = 透传（流式直写 / 非流式缓冲）；非 200 = 攒错误体，收完再降级。
-        rest.postJson(ctx.payload)
-                .onResponseHeader(resp -> {
-                    //非 2xx且可降级状态，直接关闭当前链接
-                    if (resp.statusCode() < 200 || resp.statusCode() >= 300 && !candidates.isEmpty()) {
-                        rest.close();
-                        ctx.candidate = candidates.removeFirst();
-                        attempt(ctx, candidates);
-                    } else {
-                        //将 provider 的响应 header 反馈给客户端
-                    }
-                })
-                .onResponseBody((tech.smartboot.feat.core.client.HttpResponse resp, byte[] bytes, boolean end) -> {
-                        //将 provider 的响应 body 反馈给客户端
-                }).submit();
+        ForwardContext forwardContext = new ForwardContext(ctx, payload, future);
+        inflight.put(ctx.Request, forwardContext);
+        attempt(forwardContext, new ArrayList<RouteStrategy>(candidates), 0);
     }
 
+    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
+        if (ctx.finished.get()) {
+            return;
+        }
+        if (index >= candidates.size()) {
+            writeFailure(ctx, 502, "all provider candidates failed");
+            return;
+        }
+
+        final RouteStrategy route = candidates.get(index);
+        final ProviderConnection connection = serviceRegistry.connection(route.provider());
+        if (connection == null) {
+            attempt(ctx, candidates, index + 1);
+            return;
+        }
+
+        final int generation = ctx.nextGeneration();
+        final boolean streaming = Boolean.TRUE.equals(ctx.payload.getBoolean("stream"));
+        final ByteArrayOutputStream buffered = new ByteArrayOutputStream(1024);
+        final HttpPost post = connection.client();
+        final JSONObject outgoing = JSON.parseObject(ctx.payload.toJSONString());
+        String upstreamModel = route.upstreamModel();
+        if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
+            upstreamModel = ctx.payload.getString("model");
+        }
+        outgoing.put("model", upstreamModel);
+        final String providerName = route.provider();
+
+        HttpRest rest = post.postJson(outgoing)
+                .onResponseHeader(response -> {
+                    if (!ctx.isCurrent(generation)) {
+                        return;
+                    }
+                    int status = response.statusCode();
+                    if ((status < 200 || status >= 300) && index + 1 < candidates.size()) {
+                        // Starting the next generation invalidates all callbacks from this attempt.
+                        attempt(ctx, candidates, index + 1);
+                        post.close();
+                        return;
+                    }
+                    prepareDownstreamResponse(ctx, response);
+                })
+                .onResponseBody((response, bytes, end) -> {
+                    if (!ctx.isCurrent(generation)) {
+                        return;
+                    }
+                    try {
+                        if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
+                            if (bytes != null && bytes.length > 0) {
+                                ctx.ctx.Request.getResponse().write(bytes);
+                                ctx.ctx.Request.getResponse().getOutputStream().flush();
+                                ctx.responseStarted = true;
+                            }
+                            if (end) {
+                                finish(ctx);
+                            }
+                            return;
+                        }
+
+                        if (bytes != null && bytes.length > 0) {
+                            if (buffered.size() + bytes.length > MAX_RELAY_BODY) {
+                                throw new IOException("upstream response exceeds " + MAX_RELAY_BODY + " bytes");
+                            }
+                            buffered.write(bytes);
+                        }
+                        if (end) {
+                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+                            byte[] body = buffered.toByteArray();
+                            if (body.length > 0) {
+                                downstream.write(body);
+                                ctx.responseStarted = true;
+                            }
+                            finish(ctx);
+                        }
+                    } catch (Throwable e) {
+                        failAttempt(ctx, candidates, index, generation, streaming, e);
+                    }
+                })
+                .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, error));
+        ctx.rest = rest;
+        rest.submit();
+    }
+
+    private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
+        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.ctx.Request.getResponse();
+        downstream.setHttpStatus(upstream.statusCode(),
+                upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
+        Collection<String> names = upstream.getHeaderNames();
+        for (String name : names) {
+            if (name == null || HOP_BY_HOP.contains(name.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            String value = upstream.getHeader(name);
+            if (value != null) {
+                downstream.setHeader(name, value);
+            }
+        }
+    }
+
+    private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
+                             int generation, boolean streaming, Throwable error) {
+        if (!ctx.isCurrent(generation)) {
+            return;
+        }
+        LOGGER.warn("Provider request failed: " + error);
+        if (streaming && ctx.responseStarted) {
+            try {
+                tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+                response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
+            } catch (IOException ignored) {
+                // The downstream may have disconnected while the error frame was written.
+            }
+            finish(ctx);
+            return;
+        }
+        if (index + 1 < candidates.size()) {
+            attempt(ctx, candidates, index + 1);
+        } else {
+            writeFailure(ctx, 502, "upstream request failed");
+        }
+    }
+
+    private void writeFailure(ForwardContext ctx, int status, String message) {
+        if (!ctx.finished.compareAndSet(false, true)) {
+            return;
+        }
+        inflight.remove(ctx.ctx.Request, ctx);
+        tech.smartboot.feat.core.server.HttpResponse response = ctx.ctx.Request.getResponse();
+        try {
+            byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
+                    + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
+            response.setHttpStatus(status, status == 502 ? "Bad Gateway" : "Gateway Error");
+            response.setHeader("Content-Type", "application/json;charset=utf-8");
+            response.setContentLength(body.length);
+            response.write(body);
+        } catch (IOException e) {
+            LOGGER.warn("Unable to write gateway error response: " + e);
+        } finally {
+            response.close();
+            ctx.future.complete(null);
+        }
+    }
+
+    private void finish(ForwardContext ctx) {
+        if (!ctx.finished.compareAndSet(false, true)) {
+            return;
+        }
+        inflight.remove(ctx.ctx.Request, ctx);
+        ctx.ctx.Request.getResponse().close();
+        ctx.future.complete(null);
+    }
 
     /**
-     * 连接断开（{@code ModelApiHandler#onClose} 转发过来）：客户端不要这个回答了，
-     * 立刻关掉上游连接——上游的生成被打断，不再继续烧 token。
+     * Called when the downstream connection closes. Closing the active HttpRest
+     * cancels the in-flight upstream exchange; no response future is completed
+     * for a connection that no longer exists.
      */
     public void onConnectionClosed(HttpEndpoint request) {
         ForwardContext ctx = inflight.remove(request);
-        if (ctx == null) {
-            return;
-        }
-        onClientGone(ctx);
-    }
-
-    /**
-     * 客户端断开：停止写回，并取消上游请求。
-     * <p>
-     * 这里**故意不 finishFuture**：连接已经死了，feat 在 future 完成回调里还会走
-     * keepConnection -> finishResponse -> 关闭已关闭的 writeBuffer，刷一屏 SEVERE。
-     * 用户关页面是正常事件，不该在日志里长成故障的样子。
-     */
-    private void onClientGone(ForwardContext ctx) {
-        if (!ctx.finished.compareAndSet(false, true)) {
+        if (ctx == null || !ctx.finished.compareAndSet(false, true)) {
             return;
         }
         HttpRest rest = ctx.rest;
@@ -178,9 +240,26 @@ public final class Forwarder {
             try {
                 rest.close();
             } catch (Throwable ignored) {
-                // 连接可能尚未建立，close 只做尽力取消
+                // Best-effort cancellation.
             }
         }
     }
 
+    private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future,
+                                   int status, String message) {
+        tech.smartboot.feat.core.server.HttpResponse response = request.getResponse();
+        try {
+            byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
+                    + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
+            response.setHttpStatus(status, "Bad Gateway");
+            response.setHeader("Content-Type", "application/json;charset=utf-8");
+            response.setContentLength(body.length);
+            response.write(body);
+        } catch (IOException e) {
+            LOGGER.warn("Unable to write gateway error response: " + e);
+        } finally {
+            response.close();
+            future.complete(null);
+        }
+    }
 }
