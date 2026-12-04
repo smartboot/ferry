@@ -126,6 +126,42 @@ public class ConfigLoaderTest {
         }
     }
 
+    @Test
+    public void nonPositiveProviderTimeoutFailsFast() {
+        String yaml = MINIMAL.replace("    base-url: http://127.0.0.1:19181/v1\n",
+                "    base-url: http://127.0.0.1:19181/v1\n    timeout: 0s\n");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("非正数 timeout 应当导致启动失败");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("timeout"));
+        }
+    }
+
+    @Test
+    public void invalidProviderTimeoutFailsFast() {
+        String yaml = MINIMAL.replace("    base-url: http://127.0.0.1:19181/v1\n",
+                "    base-url: http://127.0.0.1:19181/v1\n    timeout: someday\n");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("非法 timeout 格式应当导致启动失败");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("timeout"));
+        }
+    }
+
+    @Test
+    public void nonPositiveProviderConcurrencyFailsFast() {
+        String yaml = MINIMAL.replace("    base-url: http://127.0.0.1:19181/v1\n",
+                "    base-url: http://127.0.0.1:19181/v1\n    max-concurrency: 0\n");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("非正数 max-concurrency 应当导致启动失败");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("max-concurrency"));
+        }
+    }
+
     // ------------------------------------------------------------------ 字段校验
 
     /**
