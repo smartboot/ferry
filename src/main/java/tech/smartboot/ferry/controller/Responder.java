@@ -74,6 +74,8 @@ public final class Responder {
                 return "Conflict";
             case 413:
                 return "Payload Too Large";
+            case 415:
+                return "Unsupported Media Type";
             case 429:
                 return "Too Many Requests";
             case 500:
