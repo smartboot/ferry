@@ -48,13 +48,13 @@ public final class Forwarder {
                     "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
 
     @Autowired
-    private ProviderRegistry serviceRegistry;
+    private ProviderRegistry providerRegistry;
 
     private final Map<HttpRequest, ForwardContext> inflight =
             new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
-    public void setServiceRegistry(ProviderRegistry serviceRegistry) {
-        this.serviceRegistry = serviceRegistry;
+    public void setProviderRegistry(ProviderRegistry providerRegistry) {
+        this.providerRegistry = providerRegistry;
     }
 
     /**
@@ -81,7 +81,7 @@ public final class Forwarder {
         }
 
         final RouteStrategy route = candidates.get(index);
-        final ProviderConnection connection = serviceRegistry.connection(route.provider());
+        final ProviderConnection connection = providerRegistry.connection(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
             return;
@@ -250,20 +250,8 @@ public final class Forwarder {
                 // The upstream may already have closed.
             }
         }
-        tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
-        try {
-            byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
-                    + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
-            response.setHttpStatus(status, status == 502 ? "Bad Gateway" : "Gateway Error");
-            response.setHeader("Content-Type", "application/json;charset=utf-8");
-            response.setContentLength(body.length);
-            response.write(body);
-        } catch (IOException e) {
-            LOGGER.warn("Unable to write gateway error response: " + e);
-        } finally {
-            response.close();
-            ctx.future.complete(null);
-        }
+        writeErrorResponse(ctx.request, status, message);
+        ctx.future.complete(null);
     }
 
     private void finish(ForwardContext ctx) {
@@ -297,11 +285,16 @@ public final class Forwarder {
 
     private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future,
                                    int status, String message) {
+        writeErrorResponse(request, status, message);
+        future.complete(null);
+    }
+
+    private void writeErrorResponse(HttpRequest request, int status, String message) {
         tech.smartboot.feat.core.server.HttpResponse response = request.getResponse();
         try {
             byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
                     + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
-            response.setHttpStatus(status, "Bad Gateway");
+            response.setHttpStatus(status, status == 502 ? "Bad Gateway" : "Gateway Error");
             response.setHeader("Content-Type", "application/json;charset=utf-8");
             response.setContentLength(body.length);
             response.write(body);
@@ -309,7 +302,6 @@ public final class Forwarder {
             LOGGER.warn("Unable to write gateway error response: " + e);
         } finally {
             response.close();
-            future.complete(null);
         }
     }
 }
