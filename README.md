@@ -130,7 +130,7 @@ FERRY_CONFIG=/path/to/ferry.yaml java -jar target/ferry.jar
 ```bash
 curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer sk-demo-client" \
+  -H "Authorization: Bearer sk-ferry-demo-client" \
   -d '{
     "model": "qwen-plus",
     "messages": [{"role": "user", "content": "你好"}],
@@ -169,14 +169,14 @@ services:
   - name: qwen
     protocol: openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api-key: sk-demo-qwen
+    api-key: REPLACE_WITH_QWEN_API_KEY
     timeout: 60s
     max-concurrency: 500
 
   - name: deepseek
     protocol: openai
     base-url: https://api.deepseek.com/v1
-    api-key: sk-demo-deepseek
+    api-key: REPLACE_WITH_DEEPSEEK_API_KEY
 
 model-apis:
   - name: chat
@@ -217,10 +217,12 @@ ferry/
 │   ├── core/route/           # ModelRouter
 │   └── provider/             # ProviderConnection、ProviderRegistry
 ├── src/main/resources/feat.yaml
-└── conf/ferry.yaml           # 业务配置示例
+├── conf/ferry.yaml           # 业务配置示例
+├── Dockerfile
+└── docker-compose.yml
 ```
 
-项目保持单 Maven 模块，按功能 package 组织代码。配置解析和路由计划可以独立测试；网络 I/O 与 Provider 连接生命周期由 Provider Runtime 管理。
+项目保持单 Maven 模块，按功能 package 组织代码。配置解析和路由候选可以独立测试；网络 I/O 与 Provider 连接生命周期由 Provider Runtime 管理。
 
 ## 参与贡献
 
