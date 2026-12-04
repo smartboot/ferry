@@ -24,20 +24,20 @@ services:
   - name: qwen                          # 服务名，全局唯一
     protocol: openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api-key: sk-demo-qwen
+    api-key: REPLACE_WITH_QWEN_API_KEY
     timeout: 60s                        # 读空闲超时，须大于上游最长静默
     max-concurrency: 500
 
   - name: deepseek
     protocol: openai
     base-url: https://api.deepseek.com/v1
-    api-key: sk-demo-deepseek
+    api-key: REPLACE_WITH_DEEPSEEK_API_KEY
     timeout: 120s
 
   - name: private                       # 自建 vLLM / SGLang（OpenAI 兼容）
     protocol: openai
     base-url: http://10.0.0.10:8000/v1
-    api-key: sk-demo-private
+    api-key: REPLACE_WITH_PRIVATE_API_KEY
 
 # ------------------------------------------------------------
 # 模型 API（阿里云：Model API）—— 客户端的调用入口
@@ -61,6 +61,8 @@ model-apis:
   - name: chat
     protocol: openai
     base-path: /
+    api-keys:
+      - sk-ferry-demo-client # 本地体验用；部署前必须替换
     models:
       # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
       - name: qwen-plus

@@ -57,6 +57,22 @@ public class ModelRouterTest {
     }
 
     @Test
+    public void modelsEndpointEscapesConfiguredModelNames() {
+        FerryConfig config = ConfigLoader.load(""
+                + "services:\n"
+                + "  - name: primary\n"
+                + "    base-url: http://127.0.0.1:19181/v1\n"
+                + "model-apis:\n"
+                + "  - name: chat\n"
+                + "    models:\n"
+                + "      - name: 'model\"quoted'\n"
+                + "        providers:\n"
+                + "          - service: primary\n");
+        String json = config.modelApis().get(0).modelsJson();
+        Assert.assertTrue(json.contains("model\\\"quoted"));
+    }
+
+    @Test
     public void unknownModelProducesNoCandidates() {
         FerryConfig config = ConfigLoader.load(""
                 + "services:\n"

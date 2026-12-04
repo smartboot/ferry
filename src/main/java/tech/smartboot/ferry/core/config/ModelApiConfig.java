@@ -6,6 +6,8 @@
 
 package tech.smartboot.ferry.core.config;
 
+import com.alibaba.fastjson2.JSON;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -34,7 +36,7 @@ public final class ModelApiConfig {
     /**
      * 消费者 apiKey 白名单。空 = 该入口不鉴权（M1 默认）；非空则请求必须携带
      * {@code Authorization: Bearer <key>} 且命中其中之一。校验在头阶段完成（见
-     * {@code ApiRoute#onHeaderComplete}），不合法的请求连 body 都不收。
+     * {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
      */
     private final List<String> apiKeys;
     private final List<ModelConfig> models;
@@ -145,8 +147,8 @@ public final class ModelApiConfig {
                 sb.append(',');
             }
             first = false;
-            sb.append("{\"id\":\"").append(model)
-                    .append("\",\"object\":\"model\",\"owned_by\":\"ferry\"}");
+            sb.append("{\"id\":").append(JSON.toJSONString(model))
+                    .append(",\"object\":\"model\",\"owned_by\":\"ferry\"}");
         }
         sb.append("]}");
         return sb.toString();

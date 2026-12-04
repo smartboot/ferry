@@ -23,6 +23,7 @@ import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.Charset;
+import java.util.Arrays;
 
 /**
  * Exercises the actual HTTP request path: downstream -> Ferry -> upstream.
@@ -53,6 +54,8 @@ public class GatewayForwardingTest {
                     + "    base-url: http://127.0.0.1:" + healthyUpstreamPort + "/v1\n"
                     + "model-apis:\n"
                     + "  - name: chat\n"
+                    + "    api-keys:\n"
+                    + "      - test-client\n"
                     + "    models:\n"
                     + "      - name: public-model\n"
                     + "        providers:\n"
@@ -67,14 +70,27 @@ public class GatewayForwardingTest {
             registry.init();
 
             Forwarder forwarder = new Forwarder();
-            forwarder.setServiceRegistry(registry);
+            forwarder.setProviderRegistry(registry);
+            GatewayController controller = new GatewayController();
+            controller.setProviderRegistry(registry);
             Router router = new Router();
+            router.route("/healthz", controller.healthHandler(false));
+            router.route("/readyz", controller.healthHandler(true));
             router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+            router.route("/v1/models", new ModelApiHandler(forwarder, config.modelApis().get(0)));
 
             ServerOptions options = new ServerOptions();
             options.host("127.0.0.1").port(gatewayPort);
             gateway = Feat.httpServer(options).httpHandler(router);
             gateway.listen();
+
+            Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
+            Assert.assertEquals(200, get(gatewayPort, "/readyz").status);
+            HttpResult models = get(gatewayPort, "/v1/models");
+            Assert.assertEquals(200, models.status);
+            Assert.assertTrue(models.body.contains("public-model"));
+            Assert.assertEquals(401, post(gatewayPort, "{\"model\":\"public-model\"}", null).status);
+            Assert.assertEquals(415, post(gatewayPort, "{\"model\":\"public-model\"}", "test-client", "text/plain").status);
 
             String jsonRequest = "{\"model\":\"public-model\",\"stream\":false,"
                     + "\"temperature\":0.2,\"vendor_extension\":{\"trace\":\"keep-me\"}}";
@@ -94,6 +110,15 @@ public class GatewayForwardingTest {
             Assert.assertTrue(sse.body.contains("\"choices\":[]"));
             Assert.assertTrue(sse.body.contains("data: [DONE]"));
             Assert.assertTrue(sse.body.contains("\"model\":\"upstream-model\""));
+
+            char[] oversizedBody = new char[8 * 1024 * 1024 + 1];
+            Arrays.fill(oversizedBody, (char) 120);
+            HttpResult oversized = post(gatewayPort, new String(oversizedBody));
+            Assert.assertEquals(413, oversized.status);
+
+            registry.close();
+            Assert.assertEquals(200, get(gatewayPort, "/healthz").status);
+            Assert.assertEquals(503, get(gatewayPort, "/readyz").status);
         } finally {
             if (gateway != null) {
                 gateway.shutdown();
@@ -110,14 +135,49 @@ public class GatewayForwardingTest {
         }
     }
 
+    private static HttpResult get(int port, String path) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                "http://127.0.0.1:" + port + path).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Authorization", "Bearer test-client");
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(5000);
+        int status = connection.getResponseCode();
+        InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        if (input != null) {
+            byte[] buffer = new byte[256];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            input.close();
+        }
+        HttpResult result = new HttpResult(status, connection.getHeaderField("X-Mock-Provider"),
+                connection.getHeaderField("Content-Type"), new String(output.toByteArray(), UTF8));
+        connection.disconnect();
+        return result;
+    }
+
     private static HttpResult post(int port, String payload) throws Exception {
+        return post(port, payload, "test-client");
+    }
+
+    private static HttpResult post(int port, String payload, String apiKey) throws Exception {
+        return post(port, payload, apiKey, "application/json");
+    }
+
+    private static HttpResult post(int port, String payload, String apiKey, String contentType) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 "http://127.0.0.1:" + port + "/v1/chat/completions").openConnection();
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setConnectTimeout(5000);
         connection.setReadTimeout(15000);
-        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setRequestProperty("Content-Type", contentType);
+        if (apiKey != null) {
+            connection.setRequestProperty("Authorization", "Bearer " + apiKey);
+        }
         byte[] request = payload.getBytes(UTF8);
         connection.setFixedLengthStreamingMode(request.length);
         java.io.OutputStream requestStream = connection.getOutputStream();

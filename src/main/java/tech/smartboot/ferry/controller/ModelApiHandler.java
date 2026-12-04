@@ -36,7 +36,7 @@ import java.util.concurrent.CompletableFuture;
  * 裁决鉴权与端点/方法（非法请求直接拒，body 都不收）；{@code handle} 只做
  * body 解析、模型匹配与转发。
  * <p>
- * 模型匹配由 {@link ModelRouter} 完成，分三步，顺序不能换：
+ * 模型匹配由 {@link ModelRouter} 完成，先匹配模型，再展开候选并排序：
  * <ol>
  *   <li><b>解析模型条目</b>：{@code model} 与 {@code models[].name} 精确匹配；
  *       没有声明的名字回 404，不静默改路——客户端写错模型名比 404 难查得多；</li>
@@ -44,7 +44,7 @@ import java.util.concurrent.CompletableFuture;
  *   <li><b>按权重选主、按权重排降级序</b>，再把模型 API 的 {@code fallback}
  *       逐条解析并按配置顺序追加到链尾。</li>
  * </ol>
- * {@link ModelRouter#plan(String)} 只读模型 API 配置并返回不可变 RoutePlan。
+ * {@link ModelRouter#plan(String)} 只读模型 API 配置并返回不可变候选列表。
  * 按观测指标选优（latency-first）属 M2。
  */
 final class ModelApiHandler implements RouterHandler {
@@ -163,6 +163,11 @@ final class ModelApiHandler implements RouterHandler {
             Responder.error(request, 501, "端点尚未实现: " + endpoint, "invalid_request_error", "not_implemented");
             return false;
         }
+        String contentType = request.getHeader("Content-Type");
+        if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+            Responder.error(request, 415, "Content-Type must be application/json", "invalid_request_error", "unsupported_media_type");
+            return false;
+        }
         return true;
     }
 
@@ -197,7 +202,11 @@ final class ModelApiHandler implements RouterHandler {
             if (payload == null) {
                 throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
             }
-        } catch (IllegalArgumentException e) {
+        } catch (PayloadTooLargeException e) {
+            Responder.error(request, 413, e.getMessage(), "invalid_request_error", "request_too_large");
+            future.complete(null);
+            return;
+        } catch (RuntimeException e) {
             Responder.error(request, 400, e.getMessage(), "invalid_request_error", "invalid_json");
             future.complete(null);
             return;
@@ -234,12 +243,18 @@ final class ModelApiHandler implements RouterHandler {
         return endpoint != null && endpoint.startsWith("/") ? endpoint : request.getRequestURI();
     }
 
+    private static final class PayloadTooLargeException extends IllegalArgumentException {
+        private PayloadTooLargeException(String message) {
+            super(message);
+        }
+    }
+
     private static byte[] readBody(HttpRequest request) throws IOException {
         int max = MAX_BODY_SIZE;
         long contentLength = request.getContentLength();
         BodyInputStream in = request.getInputStream();
         if (contentLength > max) {
-            throw new IllegalArgumentException("请求体过大: " + contentLength + " bytes，上限 " + max);
+            throw new PayloadTooLargeException("请求体过大: " + contentLength + " bytes，上限 " + max);
         }
         if (contentLength > 0) {
             byte[] buf = new byte[(int) contentLength];
@@ -264,7 +279,7 @@ final class ModelApiHandler implements RouterHandler {
         while ((read = in.read(buf)) > 0) {
             out.write(buf, 0, read);
             if (out.size() > max) {
-                throw new IllegalArgumentException("请求体过大");
+                throw new PayloadTooLargeException("请求体过大，上限 " + max + " bytes");
             }
         }
         return out.toByteArray();

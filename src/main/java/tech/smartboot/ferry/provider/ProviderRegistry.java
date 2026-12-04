@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Connections are created eagerly from the validated startup configuration so
  * an invalid or missing provider cannot first appear as a request-time surprise.
  */
-@Bean("serviceRegistry")
+@Bean("providerRegistry")
 public final class ProviderRegistry {
     @Autowired
     private FerryConfig config;
@@ -78,6 +78,10 @@ public final class ProviderRegistry {
     /**
      * Returns the startup-created connection, or null for an unknown provider.
      */
+    public boolean isReady() {
+        return !closed.get() && connections.size() == config.services().size();
+    }
+
     public ProviderConnection connection(String provider) {
         return connections.get(provider);
     }

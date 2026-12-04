@@ -33,10 +33,12 @@ public class ProviderRegistryTest {
         registry.setConfig(config);
         registry.init();
         try {
+            Assert.assertTrue(registry.isReady());
             Assert.assertNotNull(registry.connection("mock"));
             Assert.assertNull(registry.connection("missing"));
         } finally {
             registry.close();
+            Assert.assertFalse(registry.isReady());
         }
     }
 }
