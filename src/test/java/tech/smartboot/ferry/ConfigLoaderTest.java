@@ -215,8 +215,8 @@ public class ConfigLoaderTest {
 
     @Test
     public void allZeroProviderWeightsFailFast() {
-        String yaml = MINIMAL.replace("          - service: only\\n",
-                "          - service: only\\n            weight: 0\\n");
+        String yaml = MINIMAL.replace("          - service: only\n",
+                "          - service: only\n            weight: 0\n");
         try {
             ConfigLoader.load(yaml);
             Assert.fail("至少一个 Provider 权重大于 0");
