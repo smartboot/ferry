@@ -275,6 +275,7 @@ public final class Forwarder {
             return;
         }
         inflight.remove(ctx.request, ctx);
+        closeRest(ctx.rest);
         try {
             ctx.request.getResponse().close();
         } catch (Throwable error) {
