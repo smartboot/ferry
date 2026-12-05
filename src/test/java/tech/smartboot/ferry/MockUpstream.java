@@ -36,6 +36,7 @@ public final class MockUpstream {
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
      */
     private final AtomicReference<String> lastBody = new AtomicReference<String>("");
+    private final CountDownLatch streamingRequestReceived = new CountDownLatch(1);
     private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
 
@@ -48,6 +49,10 @@ public final class MockUpstream {
 
     public HttpServer server() {
         return server;
+    }
+
+    public boolean awaitStreamingRequest(long timeout, TimeUnit unit) throws InterruptedException {
+        return streamingRequestReceived.await(timeout, unit);
     }
 
     public boolean awaitStreamingClientDisconnect(long timeout, TimeUnit unit) throws InterruptedException {
@@ -150,6 +155,7 @@ public final class MockUpstream {
     }
 
     private static void writeSseUntilDisconnected(HttpRequest request, String model, MockUpstream mock) {
+        mock.streamingRequestReceived.countDown();
         HttpResponse response = request.getResponse();
         try {
             response.setHttpStatus(200, "OK");
