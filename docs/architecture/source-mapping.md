@@ -1,13 +1,13 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，Forwarder 生命周期与 SSE 断连清理提交 `4cd757fc6ac5db26e95d7ea459ac3740cbfc2eeb`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过；本轮新增真实 TCP 客户端断连后上游 SSE 连接取消验证。
+> 当前实现复核：`master`，SSE 断连与截断检测提交 `8724b9b7ef3597654a76eddae1a6f286d317a6a1`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过；已验证客户端断连取消上游 SSE，以及上游缺少 `[DONE]` 时向客户端发送异常终态。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论
 
-当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；24 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
+当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾、SSE `[DONE]` 截断检测和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；24 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
 
 现有代码与目标架构的主要偏差：
 
@@ -62,9 +62,9 @@
 
 ### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
-`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
+`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush；只额外检测 OpenAI Chat Completions 的 `data: [DONE]` 终止行，不解析或改写业务事件。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider；若上游结束时没有 `[DONE]`，向客户端追加明确的 SSE 错误终态，而不是把截断流伪装成正常完成。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态改为实例级；`finish()` 现在会关闭当前上游 HttpRest。新增真实 TCP 集成测试：客户端收到首个 SSE 事件后主动断连，Mock 上游确认 Ferry 关闭了对应的上游流。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、上游在首包后主动中断，以及 Provider Registry 关闭时在途请求退出。
+**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态改为实例级；`finish()` 现在会关闭当前上游 HttpRest。新增真实 TCP 集成测试：客户端收到首个 SSE 事件后主动断连，Mock 上游确认 Ferry 关闭了对应的上游流；另一个集成场景验证上游只发出部分事件便关闭时，客户端收到明确的异常终态且不会收到 `[DONE]`。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429，以及 Provider Registry 关闭时在途请求退出。
 
 **Feat 依赖修复**：本轮还确认 Feat Core 的 `HttpRestImpl.submit()` 原先在提交请求体异常时只打印堆栈，未完成 future，导致 Ferry 的 `onFailure` 无法执行。该问题已在 Feat 合并修复（`5b61e1390cd5c967562a850818e23c382e720bbf`），Ferry CI 已将 Feat snapshot 固定到该提交。这样提交阶段异常会以 exceptional completion 进入 Forwarder 的失败/降级路径。
 
@@ -126,9 +126,9 @@ M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB �
 ### 阶段 A：最小数据面端到端验收
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelRouterTest` 验证 fallback 去重、默认模型名和不可变候选列表。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
-3. 已覆盖真实客户端 SSE 断连并验证上游流取消；尚需覆盖上游首包后主动中断、408/429、chunked/gzip、Provider 缺失、候选耗尽和 Registry 关闭时在途请求退出。
+3. 已覆盖真实客户端 SSE 断连并验证上游流取消，也已覆盖上游首包后中断并返回异常终态；尚需覆盖 408/429、chunked/gzip、Provider 缺失、候选耗尽和 Registry 关闭时在途请求退出。
 4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交 `5b61e1390cd5c967562a850818e23c382e720bbf`，先安装 Feat，再在 Java 8 上执行 Ferry test/package；24 项测试全部通过。
-5. 已将同步异常、关闭异常纳入统一收尾，并保持 finished 原子门闩；真实客户端 SSE 断连已验证上游流被取消。仍需针对上游主动中断、超时和 Registry 关闭增加端到端测试，验证请求/连接无泄漏。
+5. 已将同步异常、关闭异常纳入统一收尾，并保持 finished 原子门闩；真实客户端 SSE 断连已验证上游流被取消，上游缺少 `[DONE]` 也已验证会返回异常终态。仍需针对超时和 Registry 关闭增加端到端测试，验证请求/连接无泄漏。
 
 ### 阶段 B：核心模型与职责收敛
 1. 当前执行层直接消费 ModelRouter 返回的不可变 RouteStrategy 列表，不再维护重复的候选包装类型。
