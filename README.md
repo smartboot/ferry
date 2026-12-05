@@ -2,11 +2,11 @@
 
 **把请求，渡到对的模型。**
 
-Ferry 是一个基于 [Feat](https://gitee.com/smartboot/feat) 构建的 Java LLM Gateway，面向需要私有化部署、希望统一管理模型上游接入的 Java 团队。
+Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有业务的模型调用**。基于 [Feat](https://gitee.com/smartboot/feat) 构建，不依赖 Envoy、Istio 或 Kubernetes，目标交付形态是一个 JVM、一个可执行 JAR。
 
-当前版本聚焦一个明确的最小闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**，并提供健康检查、就绪检查与容器运行示例。配额、计量、观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
+当前版本聚焦最小可用接入闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**，并提供健康检查、就绪检查与容器运行示例。配额、计量、可观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
 
-不依赖 Envoy、Istio 或 Kubernetes。目标交付形态是一个 JVM、一个可执行 JAR。
+[产品定义与路线图](docs/product/definition-and-roadmap.md) · [架构文档](docs/architecture/)
 
 [![Gitee star](https://gitee.com/smartboot/ferry/badge/star.svg?theme=dark)](https://gitee.com/smartboot/ferry/stargazers)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -17,15 +17,16 @@ Ferry 是一个基于 [Feat](https://gitee.com/smartboot/feat) 构建的 Java LL
 
 ## 为什么是 Ferry
 
-| | Ferry | 基于 Envoy 的 AI 网关 |
-|---|---|---|
-| 技术栈 | Java，与现有 Java 服务同栈 | Go / C++，扩展通常涉及其他技术栈 |
-| 部署形态 | 单进程、单 JVM | 常见形态依赖 Sidecar 或 Kubernetes |
-| 扩展方式 | 可使用 Java 实现 Provider Driver | 常见扩展方式包括 Wasm |
-| 私有化交付 | 一个 JAR 起步 | 通常需要镜像及配套基础设施 |
-| 适合谁 | Java 中台团队、政企私有云、集成商 | 云原生平台团队 |
+**核心场景**：中台统一收口各业务线的模型调用。业务侧只需把 `base_url` 指向 Ferry，由中台负责模型选择、上游切换与失败降级。
 
-Ferry 不试图替代 Ingress 网关。它聚焦模型调用这一层；Kubernetes 入口仍可交给 Higress、NGINX 或 F5。
+| | Ferry | Higress | LiteLLM |
+|---|---|---|---|
+| 技术栈 | **纯 Java**，与中台同栈 | Envoy / Istio / Wasm | Python |
+| 部署形态 | **单进程、单 JAR** | 云原生组件较多 | 代理 + 常见外部依赖 |
+| 扩展方式 | **直接写 Java** | Wasm 插件 | Python 扩展 |
+| 适合谁 | **Java 中台团队**、政企私有化 | 已有 K8s / 云原生体系的团队 | Python / AI 应用团队 |
+
+Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes 入口仍可交给 Higress、NGINX 或 F5。
 
 ## 当前实现
 
@@ -34,23 +35,21 @@ Ferry 不试图替代 Ingress 网关。它聚焦模型调用这一层；Kubernet
 - **模型路由独立于 HTTP Handler**：ModelRouter 将公开模型名解析为不可变的有序候选列表，Forwarder 直接执行候选列表。
 - **Provider Runtime 管理连接资源**：按配置初始化 HttpClient，共享异步 I/O 线程组由 ProviderRegistry 统一关闭。
 
-## 设计目标
+## 能力优先级
 
-以下是 Ferry 的演进方向，按里程碑逐步实现，并非当前版本全部具备：
+按产品路线图推进，**先接入，再治理与可观测**：
 
-- 对外提供 OpenAI 兼容入口，业务系统通过更换 `base_url` 接入；
-- 按模型、租户和 API Key 管理调用；
-- 支持成本、延迟、权重、灰度和自动降级策略；
-- 提供 token 计量、配额和账单；
-- 提供指标、追踪和审计；
-- 支持更多上游协议和 Provider Driver 扩展；
-- 保持单机可运行，并为私有化部署留出空间。
+1. **P0 接入能力**（当前主线）：OpenAI 兼容入口、多上游接入、模型路由与 Fallback、消费者鉴权、JSON/SSE 透传
+2. **P1 治理与可观测**：Token 粗统计、基础限流/配额、请求日志与关键指标
+3. **P2 体验与扩展**：配置热更新、简单管理能力、更多协议、Provider Driver 扩展
+
+详见 [产品定义与路线图](docs/product/definition-and-roadmap.md)。
 
 ## 非目标
 
 - 不提供模型推理服务本身；
 - 不替代 K8s Ingress 或南北向流量网关；
-- 不做物联网协议接入；
+- 不做复杂的多租户计费与充值体系（OneAPI 类中转站定位）；
 - 不在核心转发链路中引入不必要的通用规则引擎。
 
 ## 架构
@@ -62,19 +61,19 @@ Ferry 不试图替代 Ingress 网关。它聚焦模型调用这一层；Kubernet
         ▼
 ┌────────────────────────────┐
 │ controller / API ingress   │  认证、端点检查、请求解析
-└──────────────┬─────────────┘
+└─────────────┬──────────────────┘
                ▼
 ┌────────────────────────────┐
 │ core / route                │  ModelRouter、RouteStrategy
-└──────────────┬─────────────┘
+└─────────────┬──────────────────┘
                ▼
 ┌────────────────────────────┐
 │ controller / execution     │  Forwarder、重试、取消、响应回写
-└──────────────┬─────────────┘
+└─────────────┬──────────────────┘
                ▼
 ┌────────────────────────────┐
 │ provider / runtime          │  ProviderRegistry、Feat Core HttpClient
-└──────────────┬─────────────┘
+└─────────────┬──────────────────┘
                ▼
     OpenAI-compatible 上游服务
     （云模型或自建推理服务）
@@ -209,7 +208,9 @@ model-apis:
 ```
 ferry/
 ├── pom.xml
-├── docs/architecture/       # 架构基线、请求生命周期和源码映射
+├── docs/
+│   ├── product/             # 产品定义与路线图
+│   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
 │   ├── controller/           # HTTP 入口与 Forwarder 执行层
