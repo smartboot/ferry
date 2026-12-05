@@ -1,7 +1,7 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：本轮 `fix/forwarder-lifecycle-races` 分支，重点审查 Forwarder 生命周期、并发取消与测试隔离；合并 SHA 和 CI 结果在 PR 合并后补录。
+> 当前实现复核：`master`，Forwarder 生命周期与并发修复提交 `1514ba9b0756baaa7fee4d1a64fc7193e8817fa5`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
