@@ -27,8 +27,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Owns the provider connection pool for the lifetime of the application.
  * Connections are created eagerly from the validated startup configuration so
  * an invalid or missing provider cannot first appear as a request-time surprise.
+ * <p>
+ * Bean order is higher than {@code Forwarder} so that on shutdown the execution
+ * layer can cancel in-flight requests before this registry closes HttpClients.
  */
-@Bean("providerRegistry")
+@Bean(value = "providerRegistry", order = 100)
 public final class ProviderRegistry {
     @Autowired
     private FerryConfig config;
@@ -76,13 +79,20 @@ public final class ProviderRegistry {
     }
 
     /**
-     * Returns the startup-created connection, or null for an unknown provider.
+     * Returns true when the registry is open and every configured provider has a client.
      */
     public boolean isReady() {
         return !closed.get() && connections.size() == config.services().size();
     }
 
+    /**
+     * Returns the startup-created connection, or null when the provider is unknown
+     * or the registry has already closed.
+     */
     public ProviderConnection connection(String provider) {
+        if (closed.get()) {
+            return null;
+        }
         return connections.get(provider);
     }
 
@@ -99,7 +109,9 @@ public final class ProviderRegistry {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        for (ProviderConnection connection : connections.values()) {
+        Map<String, ProviderConnection> snapshot = connections;
+        connections = Collections.emptyMap();
+        for (ProviderConnection connection : snapshot.values()) {
             try {
                 connection.close();
             } catch (Throwable ignored) {
