@@ -38,8 +38,8 @@ public class GatewayForwardingTest {
         int healthyUpstreamPort = ports[1];
         int gatewayPort = ports[2];
 
-        HttpServer failedUpstream = null;
-        HttpServer healthyUpstream = null;
+        MockUpstream failedUpstream = null;
+        MockUpstream healthyUpstream = null;
         HttpServer gateway = null;
         ProviderRegistry registry = null;
         try {
@@ -98,9 +98,9 @@ public class GatewayForwardingTest {
             Assert.assertEquals(200, json.status);
             Assert.assertTrue(json.body.contains("\"model\":\"upstream-model\""));
             Assert.assertEquals("healthy", json.provider);
-            Assert.assertTrue(MockUpstream.lastBody().contains("\"temperature\":0.2"));
-            Assert.assertTrue(MockUpstream.lastBody().contains("\"vendor_extension\""));
-            Assert.assertTrue(MockUpstream.lastBody().contains("keep-me"));
+            Assert.assertTrue(healthyUpstream.lastBody().contains("\"temperature\":0.2"));
+            Assert.assertTrue(healthyUpstream.lastBody().contains("\"vendor_extension\""));
+            Assert.assertTrue(healthyUpstream.lastBody().contains("keep-me"));
 
             String sseRequest = "{\"model\":\"public-model\",\"stream\":true,"
                     + "\"vendor_extension\":{\"trace\":\"sse\"}}";
@@ -124,10 +124,10 @@ public class GatewayForwardingTest {
                 gateway.shutdown();
             }
             if (failedUpstream != null) {
-                failedUpstream.shutdown();
+                failedUpstream.server().shutdown();
             }
             if (healthyUpstream != null) {
-                healthyUpstream.shutdown();
+                healthyUpstream.server().shutdown();
             }
             if (registry != null) {
                 registry.close();
