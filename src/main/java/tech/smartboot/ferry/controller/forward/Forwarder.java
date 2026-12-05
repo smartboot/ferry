@@ -51,6 +51,12 @@ public final class Forwarder {
     private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
                     "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
+    /**
+     * Feat HttpClient 收到 {@code Content-Encoding: gzip} 的上游响应时会自动解压，
+     * onResponseBody 给到的已是明文字节。此时 Content-Encoding 头必须一并剥离——
+     * 头说 gzip、体是明文，客户端会尝试二次解压而失败。Content-Length 同理（长度已变）。
+     */
+    private static final String STRIP_AFTER_UPSTREAM_DECOMPRESSION = "content-encoding";
 
     @Autowired
     private ProviderRegistry providerRegistry;
@@ -254,6 +260,7 @@ public final class Forwarder {
         downstream.setHttpStatus(upstream.statusCode(),
                 upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
         Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
+        excluded.add(STRIP_AFTER_UPSTREAM_DECOMPRESSION);
         // RFC 9110: Connection may nominate additional hop-by-hop fields.
         String connection = upstream.getHeader("Connection");
         if (connection != null) {

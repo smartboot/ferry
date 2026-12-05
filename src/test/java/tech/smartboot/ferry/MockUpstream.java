@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * 一个假的 OpenAI 兼容上游，只做两件事：把收到的 model 原样回显、按 stream 决定返回 JSON 还是 SSE。
@@ -32,6 +33,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * {@code failStatus > 0} 时直接返回该状态码（用于 408/429/5xx 降级覆盖）；
  * {@code failStatus == 0} 且 {@code fail == true} 时保持旧行为，返回 500。
+ * {@code gzipResponse} 为真时返回 gzip 编码的 JSON 响应体（透传路径的验收点：
+ * Content-Encoding 头与原始字节必须原样到达客户端）；{@code emptyResponse} 为真时返回
+ * 200 + 零长度响应体（零长度专项）。
  */
 public final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -42,6 +46,8 @@ public final class MockUpstream {
     private final CountDownLatch streamingRequestReceived = new CountDownLatch(1);
     private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
+    private boolean gzipResponse;
+    private boolean emptyResponse;
 
     private MockUpstream() {
     }
@@ -70,7 +76,28 @@ public final class MockUpstream {
      * @param failStatus 大于 0 时优先于 {@code fail}，直接返回该 HTTP 状态码
      */
     public static MockUpstream start(final int port, final String name, final boolean fail, final int failStatus) {
+        return start(port, name, fail, failStatus, false, false);
+    }
+
+    /**
+     * gzip 响应体专项：200 + Content-Encoding: gzip + 压缩后的 JSON。
+     */
+    public static MockUpstream startGzip(final int port, final String name) {
+        return start(port, name, false, 0, true, false);
+    }
+
+    /**
+     * 零长度响应体专项：200 + Content-Length: 0。
+     */
+    public static MockUpstream startEmptyBody(final int port, final String name) {
+        return start(port, name, false, 0, false, true);
+    }
+
+    private static MockUpstream start(final int port, final String name, final boolean fail,
+                                      final int failStatus, final boolean gzip, final boolean empty) {
         final MockUpstream mock = new MockUpstream();
+        mock.gzipResponse = gzip;
+        mock.emptyResponse = empty;
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
         mock.server = Feat.httpServer(options).httpHandler(new HttpHandler() {
@@ -93,9 +120,15 @@ public final class MockUpstream {
                                 name);
                         return;
                     }
+                    if (mock.emptyResponse) {
+                        writeEmpty(request, name);
+                        return;
+                    }
                     String model = payload == null ? "" : payload.getString("model");
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
-                    if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_disconnect"))) {
+                    if (mock.gzipResponse) {
+                        writeGzip(request, model, name);
+                    } else if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_disconnect"))) {
                         writeSseUntilDisconnected(request, model, mock);
                     } else if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_upstream_interrupt"))) {
                         writeInterruptedSse(request, model);
@@ -113,6 +146,41 @@ public final class MockUpstream {
         });
         mock.server.listen(port);
         return mock;
+    }
+
+    private static void writeEmpty(HttpRequest request, String name) {
+        HttpResponse response = request.getResponse();
+        try {
+            response.setHttpStatus(200, "OK");
+            response.setHeader("Content-Type", "application/json;charset=utf-8");
+            response.setHeader("Content-Length", "0");
+            response.setHeader("X-Mock-Provider", name);
+        } catch (Throwable ignored) {
+            // 测试里不关心写失败
+        } finally {
+            response.close();
+        }
+    }
+
+    private static void writeGzip(HttpRequest request, String model, String name) {
+        HttpResponse response = request.getResponse();
+        try {
+            ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+            GZIPOutputStream gzip = new GZIPOutputStream(compressed);
+            gzip.write(completion(model).getBytes(UTF8));
+            gzip.close();
+            byte[] bytes = compressed.toByteArray();
+            response.setHttpStatus(200, "OK");
+            response.setHeader("Content-Type", "application/json;charset=utf-8");
+            response.setHeader("Content-Encoding", "gzip");
+            response.setHeader("Content-Length", String.valueOf(bytes.length));
+            response.setHeader("X-Mock-Provider", name);
+            response.write(bytes);
+        } catch (IOException ignored) {
+            // 测试里不关心写失败
+        } finally {
+            response.close();
+        }
     }
 
     private static String completion(String model) {
