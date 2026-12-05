@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 一个假的 OpenAI 兼容上游，只做两件事：把收到的 model 原样回显、按 stream 决定返回 JSON 还是 SSE。
@@ -36,6 +37,8 @@ public final class MockUpstream {
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
      */
     private final AtomicReference<String> lastBody = new AtomicReference<String>("");
+    private final AtomicInteger requestCount = new AtomicInteger();
+    private volatile int failureStatus = 500;
     private final CountDownLatch streamingRequestReceived = new CountDownLatch(1);
     private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
@@ -45,6 +48,14 @@ public final class MockUpstream {
 
     public String lastBody() {
         return lastBody.get();
+    }
+
+    public int requestCount() {
+        return requestCount.get();
+    }
+
+    public void setFailureStatus(int failureStatus) {
+        this.failureStatus = failureStatus;
     }
 
     public HttpServer server() {
@@ -72,12 +83,13 @@ public final class MockUpstream {
             @Override
             public void handle(HttpRequest request, CompletableFuture<Void> future) {
                 try {
+                    mock.requestCount.incrementAndGet();
                     byte[] raw = readBody(request);
                     String body = new String(raw, UTF8);
                     mock.lastBody.set(body);
                     JSONObject payload = JSON.parseObject(body);
                     if (fail) {
-                        writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
+                        writeJson(request, mock.failureStatus, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
                                 name);
                         return;
                     }

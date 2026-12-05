@@ -110,6 +110,27 @@ public class GatewayForwardingTest {
             Assert.assertTrue(healthyUpstream.lastBody().contains("\"temperature\":0.2"));
             Assert.assertTrue(healthyUpstream.lastBody().contains("\"vendor_extension\""));
             Assert.assertTrue(healthyUpstream.lastBody().contains("keep-me"));
+            failedUpstream.setFailureStatus(408);
+            HttpResult timeoutFallback = post(gatewayPort,
+                    "{\\"model\\":\\"public-model\\",\\"retry_case\\":\\"408\\"}");
+            Assert.assertEquals(200, timeoutFallback.status);
+            Assert.assertEquals("healthy", timeoutFallback.provider);
+
+            failedUpstream.setFailureStatus(429);
+            HttpResult rateLimitFallback = post(gatewayPort,
+                    "{\\"model\\":\\"public-model\\",\\"retry_case\\":\\"429\\"}");
+            Assert.assertEquals(200, rateLimitFallback.status);
+            Assert.assertEquals("healthy", rateLimitFallback.provider);
+
+            failedUpstream.setFailureStatus(400);
+            int backupRequestsBeforeClientError = healthyUpstream.requestCount();
+            HttpResult clientError = post(gatewayPort,
+                    "{\\"model\\":\\"public-model\\",\\"retry_case\\":\\"400\\"}");
+            Assert.assertEquals(400, clientError.status);
+            Assert.assertEquals("failed", clientError.provider);
+            Assert.assertEquals("ordinary 4xx must not trigger fallback",
+                    backupRequestsBeforeClientError, healthyUpstream.requestCount());
+            failedUpstream.setFailureStatus(500);
 
             String sseRequest = "{\"model\":\"public-model\",\"stream\":true,"
                     + "\"vendor_extension\":{\"trace\":\"sse\"}}";
