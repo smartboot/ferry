@@ -66,6 +66,8 @@
 
 **已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态从静态共享字段改为每个 MockUpstream 实例独立保存。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、真实客户端断连取消、SSE 首包后中断，以及 Provider Registry 关闭时在途请求退出。
 
+**Feat 依赖修复**：本轮还确认 Feat Core 的 `HttpRestImpl.submit()` 原先在提交请求体异常时只打印堆栈，未完成 future，导致 Ferry 的 `onFailure` 无法执行。该问题已在 Feat 合并修复（`5b61e1390cd5c967562a850818e23c382e720bbf`），Ferry CI 已将 Feat snapshot 固定到该提交。这样提交阶段异常会以 exceptional completion 进入 Forwarder 的失败/降级路径。
+
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
 `ModelRouter` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `List<RouteStrategy>`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 直接消费该列表。
