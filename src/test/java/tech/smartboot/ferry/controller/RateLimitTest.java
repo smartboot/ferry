@@ -6,7 +6,6 @@
 
 package tech.smartboot.ferry.controller;
 
-import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import org.junit.Assert;
 import org.junit.Test;
@@ -53,9 +52,8 @@ public class RateLimitTest {
             Assert.assertTrue(Integer.parseInt(rejected.retryAfter) >= 1);
             Assert.assertTrue(rejected.body.contains("rate_limit_error"));
 
-            // 拒绝要被记入消费者维度（审计看得见）
-            HttpResult usage = get(gatewayPort, "/admin/usage");
-            JSONObject key = JSON.parseObject(usage.body).getJSONArray("keys").getJSONObject(0);
+            // 拒绝要被记入消费者维度（审计看得见）——直接读指标对象
+            JSONObject key = harness.metrics.usageData().getJSONArray("keys").getJSONObject(0);
             Assert.assertEquals(1L, key.getLongValue("rejected"));
             Assert.assertEquals("被限流的请求不该占终态计数", 2L, key.getLongValue("requests"));
         } finally {
@@ -236,16 +234,6 @@ public class RateLimitTest {
             // 读到首块即可返回，连接保持打开由主线程支配
         }
         return connection;
-    }
-
-    private static HttpResult get(int port, String path) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(
-                "http://127.0.0.1:" + port + path).openConnection();
-        connection.setRequestMethod("GET");
-        connection.setRequestProperty("Authorization", "Bearer sk-admin-0001");
-        connection.setConnectTimeout(5000);
-        connection.setReadTimeout(15000);
-        return execute(connection);
     }
 
     private static HttpResult execute(HttpURLConnection connection) throws Exception {

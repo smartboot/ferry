@@ -77,7 +77,7 @@ public final class RouterTable {
     }
 
     /**
-     * 热更新：整体替换配置快照并重建路由表。调用方（AdminController.reloadNow）负责
+     * 热更新：整体替换配置快照并重建路由表。调用方（AdminController.reload）负责
      * 先完成 ProviderRegistry 的连接池替换——路由表指向的服务必须先就位。
      */
     public void applyConfig(FerryConfig fresh) {

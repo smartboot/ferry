@@ -127,9 +127,9 @@ public final class UsageMetrics {
     // ------------------------------------------------------------------ 视图
 
     /**
-     * {@code GET /admin/usage} 的 JSON 视图。
+     * 用量数据的 JSONObject 形态（{@code GET /admin/usage} 的响应体）。
      */
-    public String usageJson() {
+    public JSONObject usageData() {
         JSONObject root = new JSONObject(new LinkedHashMap<String, Object>());
         root.put("since", startedAtMillis);
         root.put("uptimeSeconds", (System.currentTimeMillis() - startedAtMillis) / 1000);
@@ -151,8 +151,9 @@ public final class UsageMetrics {
             keyArray.add(stat.toJson());
         }
         root.put("keys", keyArray);
-        return JSON.toJSONString(root, true);
+        return root;
     }
+
 
     /**
      * {@code GET /admin/metrics} 的 Prometheus 文本视图。

@@ -218,15 +218,21 @@
     msg.className = 'msg';
     msg.textContent = 'reload 中…';
     fetch('/admin/reload', { method: 'POST', headers: { 'Authorization': auth() } })
-      .then(function (response) { return response.json().then(function (json) { return { status: response.status, json: json }; }); })
+      .then(function (response) {
+        if (!response.ok) {
+          // 失败响应是框架错误页（非 JSON）：只报告状态码
+          return { status: response.status, json: null };
+        }
+        return response.json().then(function (json) { return { status: response.status, json: json }; });
+      })
       .then(function (result) {
-        if (result.json.success) {
+        if (result.json && result.json.success) {
           msg.className = 'msg ok';
           msg.textContent = result.json.message;
           refresh();
         } else {
           msg.className = 'msg bad';
-          msg.textContent = result.json.error || 'reload 失败';
+          msg.textContent = 'reload 失败：HTTP ' + result.status + '（运行时未变更）';
         }
       })
       .catch(function (error) {
