@@ -29,6 +29,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * 测试断言"请求被路由到了哪个 provider 和哪个模型"，靠的就是回显的 model 与 {@code X-Mock-Provider} 头；
  * 断言"请求体透传"则靠每个 MockUpstream 实例独立保存的 {@link #lastBody}。
+ * <p>
+ * {@code failStatus > 0} 时直接返回该状态码（用于 408/429/5xx 降级覆盖）；
+ * {@code failStatus == 0} 且 {@code fail == true} 时保持旧行为，返回 500。
  */
 public final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -60,6 +63,13 @@ public final class MockUpstream {
     }
 
     public static MockUpstream start(final int port, final String name, final boolean fail) {
+        return start(port, name, fail, 0);
+    }
+
+    /**
+     * @param failStatus 大于 0 时优先于 {@code fail}，直接返回该 HTTP 状态码
+     */
+    public static MockUpstream start(final int port, final String name, final boolean fail, final int failStatus) {
         final MockUpstream mock = new MockUpstream();
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
@@ -76,8 +86,10 @@ public final class MockUpstream {
                     String body = new String(raw, UTF8);
                     mock.lastBody.set(body);
                     JSONObject payload = JSON.parseObject(body);
-                    if (fail) {
-                        writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
+                    int status = failStatus > 0 ? failStatus : (fail ? 500 : 0);
+                    if (status > 0) {
+                        writeJson(request, status,
+                                "{\"error\":{\"message\":\"mock upstream " + name + " returned " + status + "\"}}",
                                 name);
                         return;
                     }
@@ -115,7 +127,12 @@ public final class MockUpstream {
         HttpResponse response = request.getResponse();
         try {
             byte[] bytes = body.getBytes(UTF8);
-            response.setHttpStatus(status, status == 200 ? "OK" : "Internal Server Error");
+            String reason = status == 200 ? "OK"
+                    : status == 408 ? "Request Timeout"
+                    : status == 429 ? "Too Many Requests"
+                    : status >= 500 ? "Internal Server Error"
+                    : "Error";
+            response.setHttpStatus(status, reason);
             response.setHeader("Content-Type", "application/json;charset=utf-8");
             response.setHeader("Content-Length", String.valueOf(bytes.length));
             response.setHeader("X-Mock-Provider", name);
