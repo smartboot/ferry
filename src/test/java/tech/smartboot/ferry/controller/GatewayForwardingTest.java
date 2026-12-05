@@ -21,6 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.util.Arrays;
@@ -30,6 +31,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Exercises the actual HTTP request path: downstream -> Ferry -> upstream.
@@ -139,6 +141,12 @@ public class GatewayForwardingTest {
                 requests.shutdownNow();
             }
 
+            disconnectStreamingClient(gatewayPort);
+            Assert.assertTrue("mock upstream did not receive the streaming request",
+                    healthyUpstream.awaitStreamingRequest(5, TimeUnit.SECONDS));
+            Assert.assertTrue("gateway did not cancel the upstream stream after client disconnect",
+                    healthyUpstream.awaitStreamingClientDisconnect(10, TimeUnit.SECONDS));
+
             char[] oversizedBody = new char[8 * 1024 * 1024 + 1];
             Arrays.fill(oversizedBody, (char) 120);
             HttpResult oversized = post(gatewayPort, new String(oversizedBody));
@@ -226,6 +234,41 @@ public class GatewayForwardingTest {
                 connection.getHeaderField("Content-Type"), new String(output.toByteArray(), UTF8));
         connection.disconnect();
         return result;
+    }
+
+    private static void disconnectStreamingClient(int port) throws Exception {
+        String payload = "{\"model\":\"public-model\",\"stream\":true,\"simulate_disconnect\":true}";
+        byte[] body = payload.getBytes(UTF8);
+        Socket socket = new Socket("127.0.0.1", port);
+        socket.setSoTimeout(10000);
+        try {
+            java.io.OutputStream output = socket.getOutputStream();
+            output.write(("POST /v1/chat/completions HTTP/1.1\\r\\n"
+                    + "Host: 127.0.0.1\\r\\n"
+                    + "Authorization: Bearer test-client\\r\\n"
+                    + "Content-Type: application/json\\r\\n"
+                    + "Content-Length: " + body.length + "\\r\\n"
+                    + "Connection: close\\r\\n\\r\\n").getBytes(UTF8));
+            output.write(body);
+            output.flush();
+
+            InputStream input = socket.getInputStream();
+            ByteArrayOutputStream received = new ByteArrayOutputStream();
+            byte[] buffer = new byte[256];
+            while (received.size() < 65536) {
+                int read = input.read(buffer);
+                if (read < 0) {
+                    throw new IOException("gateway closed before the first SSE event");
+                }
+                received.write(buffer, 0, read);
+                if (new String(received.toByteArray(), UTF8).contains("data: ")) {
+                    return;
+                }
+            }
+            throw new IOException("first SSE event not received");
+        } finally {
+            socket.close();
+        }
     }
 
     private static int[] freePorts(int count) throws Exception {
