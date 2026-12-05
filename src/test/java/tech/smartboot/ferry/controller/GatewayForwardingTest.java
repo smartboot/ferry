@@ -24,6 +24,12 @@ import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Exercises the actual HTTP request path: downstream -> Ferry -> upstream.
@@ -110,6 +116,28 @@ public class GatewayForwardingTest {
             Assert.assertTrue(sse.body.contains("\"choices\":[]"));
             Assert.assertTrue(sse.body.contains("data: [DONE]"));
             Assert.assertTrue(sse.body.contains("\"model\":\"upstream-model\""));
+
+            ExecutorService requests = Executors.newFixedThreadPool(6);
+            try {
+                List<Future<HttpResult>> concurrent = new ArrayList<Future<HttpResult>>();
+                for (int i = 0; i < 6; i++) {
+                    final int requestId = i;
+                    concurrent.add(requests.submit(new Callable<HttpResult>() {
+                        @Override
+                        public HttpResult call() throws Exception {
+                            return post(gatewayPort, "{\"model\":\"public-model\",\"request_id\":"
+                                    + requestId + "}");
+                        }
+                    }));
+                }
+                for (Future<HttpResult> result : concurrent) {
+                    HttpResult response = result.get();
+                    Assert.assertEquals(200, response.status);
+                    Assert.assertTrue(response.body.contains("\"model\":\"upstream-model\""));
+                }
+            } finally {
+                requests.shutdownNow();
+            }
 
             char[] oversizedBody = new char[8 * 1024 * 1024 + 1];
             Arrays.fill(oversizedBody, (char) 120);
