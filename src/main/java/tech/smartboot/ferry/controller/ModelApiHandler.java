@@ -19,7 +19,6 @@ import tech.smartboot.ferry.controller.forward.RequestInfo;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.core.route.ModelRouter;
-import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.protocol.Protocol;
 
 import java.io.ByteArrayOutputStream;
@@ -50,20 +49,11 @@ final class ModelApiHandler implements RouterHandler {
     private final Forwarder forwarder;
     private final ModelApiConfig api;
     private final ModelRouter modelRouter;
-    /** 入口级限流与并发在途上限；由 GatewayController 装配时持有（用于拒绝计数），可空。 */
-    private final UsageMetrics usageMetrics;
-    private final RequestLimiter limiter;
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api) {
-        this(forwarder, api, null);
-    }
-
-    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, UsageMetrics usageMetrics) {
         this.forwarder = forwarder;
         this.api = api;
-        this.usageMetrics = usageMetrics;
         this.modelRouter = new ModelRouter(api);
-        this.limiter = new RequestLimiter(api.rateLimit(), api.maxConcurrency());
     }
 
     @Override
@@ -201,31 +191,9 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        // 准入检查（QPS 令牌桶 + 在途上限）放在模型解析之后：连模型名都错的请求不该占限流额度
-        final RequestLimiter.Acquisition acquisition = limiter.tryAcquire();
-        if (!acquisition.granted) {
-            if (usageMetrics != null) {
-                usageMetrics.requestRejected(api.name(), clientKeyHash(request));
-            }
-            boolean rate = acquisition.reason == RequestLimiter.RejectReason.RATE;
-            Responder.error(request, 429,
-                    rate ? "该入口请求频率超限（rate-limit: " + api.rateLimit() + " QPS）"
-                            : "该入口并发请求数已满（max-concurrency: " + api.maxConcurrency() + "）",
-                    "rate_limit_error", rate ? "rate_limited" : "concurrency_limited",
-                    (acquisition.retryAfterMillis + 999) / 1000);
-            future.complete(null);
-            return;
-        }
-
         forwarder.forward(request, future, candidates, payload,
                 new RequestInfo(api.name(), model.trim(), clientKeyHash(request),
-                        api.protocol(), endpointOf(request),
-                        new Runnable() {
-                            @Override
-                            public void run() {
-                                acquisition.lease.release();
-                            }
-                        }));
+                        api.protocol(), endpointOf(request)));
     }
 
     /**

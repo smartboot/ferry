@@ -70,13 +70,6 @@ public final class UsageMetrics {
     }
 
     /**
-     * 请求被网关拒绝（限流/并发上限，未进入转发层）：只计消费者维度，不动 inFlight。
-     */
-    public void requestRejected(String api, String keyHash) {
-        keyStat(api, keyHash).rejected.incrementAndGet();
-    }
-
-    /**
      * 一个候选尝试失败（网络错误，或可重试状态码触发切换）：按出错候选的 service 归因。
      */
     public void upstreamAttemptFailed(String api, String model, String failedService) {
@@ -287,7 +280,6 @@ public final class UsageMetrics {
         final String api;
         final String keyHash;
         final AtomicLong requests = new AtomicLong();
-        final AtomicLong rejected = new AtomicLong();
         final AtomicLong failed = new AtomicLong();
 
         KeyStat(String api, String keyHash) {
@@ -300,7 +292,6 @@ public final class UsageMetrics {
             json.put("api", api);
             json.put("keyHash", keyHash);
             json.put("requests", requests.get());
-            json.put("rejected", rejected.get());
             json.put("failed", failed.get());
             return json;
         }

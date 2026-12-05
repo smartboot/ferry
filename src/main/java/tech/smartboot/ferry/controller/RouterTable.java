@@ -16,7 +16,6 @@ import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.core.config.FerryConfig;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.protocol.Protocol;
 
 import java.io.IOException;
@@ -53,8 +52,6 @@ public final class RouterTable {
     private FerryConfig config;
     @Autowired
     private Forwarder forwarder;
-    @Autowired
-    private UsageMetrics usageMetrics;
 
     private final AtomicReference<Router> router = new AtomicReference<Router>();
 
@@ -88,7 +85,7 @@ public final class RouterTable {
     private Router build() {
         Router table = new Router();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api, usageMetrics);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api);
             String prefix = api.basePath();
             String[] endpoints = Protocol.isAnthropic(api.protocol())
                     ? ANTHROPIC_ENDPOINTS : OPENAI_ENDPOINTS;
@@ -131,9 +128,5 @@ public final class RouterTable {
 
     public void setForwarder(Forwarder forwarder) {
         this.forwarder = forwarder;
-    }
-
-    public void setUsageMetrics(UsageMetrics usageMetrics) {
-        this.usageMetrics = usageMetrics;
     }
 }

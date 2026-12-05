@@ -176,8 +176,7 @@ public final class ConfigLoader {
     private static ModelApiConfig parseModelApi(Map<String, Object> node, String at,
                                                 Map<String, ServiceConfig> services, List<String> errors,
                                                 List<String> apiNames, List<String> basePaths) {
-        checkKeys(node, at, errors, "name", "protocol", "base-path", "api-keys", "models", "fallback",
-                "rate-limit", "max-concurrency");
+        checkKeys(node, at, errors, "name", "protocol", "base-path", "api-keys", "models", "fallback");
         String name = str(node.get("name"), "");
         if (name.isEmpty()) {
             errors.add(at + ".name 不能为空");
@@ -221,16 +220,6 @@ public final class ConfigLoader {
                 continue;
             }
             apiKeys.add(key);
-        }
-
-        // 入口级限流：0/省略 = 不限。负数在这里拦住，不让"配错变成不限流"。
-        int rateLimit = intVal(node.get("rate-limit"), 0);
-        int maxConcurrency = intVal(node.get("max-concurrency"), 0);
-        if (rateLimit < 0) {
-            errors.add(at + ".rate-limit 必须是非负整数（QPS，0 = 不限）");
-        }
-        if (maxConcurrency < 0) {
-            errors.add(at + ".max-concurrency 必须是非负整数（在途上限，0 = 不限）");
         }
 
         List<ModelConfig> models = new ArrayList<ModelConfig>();
@@ -328,7 +317,7 @@ public final class ConfigLoader {
             fallback.add(new FallbackConfig(serviceName, model));
         }
 
-        return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback, rateLimit, maxConcurrency);
+        return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback);
     }
 
     /**

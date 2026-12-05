@@ -13,7 +13,6 @@
 - 中台统一决定模型走哪个上游（云模型或私有 vLLM），入口协议与上游协议**任意组合**
 - 主上游 408 / 429 / 5xx 时自动切换候选；混合协议候选池可用
 - 消费者用 API Key 访问入口（可选），审计维度只留 key 哈希
-- 入口级限流（QPS）与并发在途上限，429 + Retry-After
 - Token 用量与延迟统计、每请求一行访问日志
 - 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图 / 热更新 / 单页控制台
 
@@ -41,7 +40,7 @@ mvn clean test package
 编辑 `conf/ferry.yaml`：
 
 1. 在 `services` 填入真实上游：`protocol`（openai / anthropic）、`base-url`、`api-key`
-2. 在 `model-apis[]` 声明入口：`protocol`（客户端用哪套 SDK）、`base-path`、`api-keys`、可选限流
+2. 在 `model-apis[]` 声明入口：`protocol`（客户端用哪套 SDK）、`base-path`、`api-keys`
 3. 在 `models` 声明业务可见的公开模型名，用 `providers` 映射到上游服务（可多变体 + 权重）
 4. 可选 `fallback` 作为全部变体失败后的托底
 5. 可选 `admin.api-keys` 打开管理面
@@ -67,7 +66,6 @@ model-apis:
     base-path: /
     api-keys:
       - sk-your-business-key
-    rate-limit: 100                          # 可选：入口级 QPS
     models:
       - name: qwen-plus
         providers:
@@ -180,7 +178,6 @@ client = anthropic.Anthropic(
 | 404 | 模型名未配置，或路径未注册 |
 | 413 | 请求体超 8 MiB |
 | 415 | Content-Type 非 JSON |
-| 429 | 入口限流（`rate-limit`）或并发上限（`max-concurrency`），带 `Retry-After` |
 | 502 | 候选耗尽或无法建立上游请求（网络层失败） |
 | 503 | 网关未就绪、正在关闭，或 Registry 已 close |
 
@@ -196,17 +193,7 @@ client = anthropic.Anthropic(
 
 ---
 
-## 7. 限流与配额
-
-`model-apis[]` 入口级（单进程内存态，重启归零）：
-
-- `rate-limit`：QPS 令牌桶，桶容量 = 1 秒量（允许秒级小突发）。超限 429 + `Retry-After`
-- `max-concurrency`：在途请求数上限。超限 429 + `Retry-After: 1`
-- 被拒请求计入消费者维度 `rejected` 审计（不占终态统计）
-
----
-
-## 8. 管理面
+## 7. 管理面
 
 配置 `admin.api-keys` 后启用；**未配置时所有 /admin 路径 404**（fail-closed，404 而非 401，不暴露管理面存在性）。
 
@@ -223,7 +210,7 @@ Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段
 
 ---
 
-## 9. 部署建议
+## 8. 部署建议
 
 - 单 JAR：`java -Dferry.config=/path/to/ferry.yaml -jar ferry.jar`
 - 容器：只读挂载配置，不把真实 Key 打进镜像
@@ -233,7 +220,7 @@ Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段
 
 ---
 
-## 10. 接入检查清单
+## 9. 接入检查清单
 
 - [ ] `healthz` / `readyz` 正常
 - [ ] 业务 Key 能调通，错误 Key 返 401
@@ -242,7 +229,6 @@ Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段
 - [ ] （Anthropic 入口）`/v1/messages` 与 `/v1/models` 各验证一次
 - [ ] （跨协议）带 tools 的请求确认 400 报错符合预期，或候选池里有同协议候选接住
 - [ ] 故意让主 Provider 返 429/断开，确认 fallback 生效（若已配）
-- [ ] （限流）压过 rate-limit 确认 429 + Retry-After
 - [ ] `admin/usage` 能看到请求与 token 统计
 - [ ] 改配置后 `POST /admin/reload`，验证新路由生效且在途请求不受影响
 - [ ] 生产 Key 未提交到 Git

@@ -4,7 +4,7 @@
 
 Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有业务的模型调用**。基于 [Feat](https://gitee.com/smartboot/feat) 构建，不依赖 Envoy、Istio 或 Kubernetes，目标交付形态是一个 JVM、一个可执行 JAR。
 
-当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、基础限流、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新 / 控制台）**。
+当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新 / 控制台）**。
 
 [产品定义与路线图](docs/product/definition-and-roadmap.md) · [中台接入指南](docs/product/access-guide.md) · [架构文档](docs/architecture/)
 
@@ -41,7 +41,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 按产品路线图推进，**先接入，再治理与可观测**：
 
 1. **P0 接入能力**（已交付）：OpenAI / Anthropic 双协议入口、多上游接入、模型路由与 Fallback、消费者鉴权、JSON/SSE 透传
-2. **P1 治理与可观测**（已交付）：Token 粗统计、基础限流/并发上限、访问日志、用量与指标端点
+2. **P1 治理与可观测**（已交付）：Token 粗统计、访问日志、用量与指标端点
 3. **P2 体验与扩展**（核心已交付）：配置热更新、管理控制台、Anthropic 协议；Provider Driver 扩展机制仍属后续
 
 详见 [产品定义与路线图](docs/product/definition-and-roadmap.md)。中台接入请看 [接入指南](docs/product/access-guide.md)。
@@ -61,7 +61,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
         │ OpenAI-compatible / Anthropic Messages（HTTP + SSE）
         ▼
 ┌────────────────────────────┐
-│ controller / API ingress   │  认证、端点检查、请求解析、准入限流
+│ controller / API ingress   │  认证、端点检查、请求解析
 └─────────────┬──────────────┘
               ▼
 ┌────────────────────────────┐
@@ -99,13 +99,12 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | SSE | 原始事件透传（同协议）或逐事件转换（跨协议）；响应开始后不切换 Provider；截断按客户端协议补错误终态 |
 | 失败降级 | 响应未开始时，网络异常及 408、429、5xx 切换下一候选；其他 4xx 不自动重试 |
 | 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
-| 限流 | 入口级 `rate-limit`（令牌桶）与 `max-concurrency`（在途上限），429 + Retry-After |
 | Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
 | 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/reload`、`/admin/console`；fail-closed（未配 key = 整体关闭） |
 | 配置热更新 | `POST /admin/reload`：校验失败不动运行时；成功后原子换代（在途请求不受影响） |
 
-集成测试覆盖：JSON/SSE 转发、500/408/429 降级、候选耗尽、SSE 断连取消、关闭时在途请求、鉴权、413、chunked/gzip/零长响应、双协议透传与跨协议转换、限流、热更新。
+集成测试覆盖：JSON/SSE 转发、500/408/429 降级、候选耗尽、SSE 断连取消、关闭时在途请求、鉴权、413、chunked/gzip/零长响应、双协议透传与跨协议转换、热更新。
 
 ## 快速开始
 
@@ -226,7 +225,6 @@ model-apis:
     base-path: /
     api-keys:
       - sk-demo-client
-    rate-limit: 100          # 入口级 QPS（省略不限）
     models:
       - name: qwen-plus
         providers:
@@ -253,7 +251,7 @@ admin:
 ```
 
 - `services` 描述上游连接：协议、地址、凭证、超时和最大并发连接数。
-- `model-apis` 描述客户端入口：`base-path`、入口协议、消费者 API Key、限流、公开模型名及其 Provider 变体。
+- `model-apis` 描述客户端入口：`base-path`、入口协议、消费者 API Key、公开模型名及其 Provider 变体。
 - `providers[].model` 是发给上游的真实模型名；省略时使用公开模型名。
 - `fallback` 按配置顺序追加到候选链末尾，并对重复 Provider/模型组合去重。
 - 入口协议与上游协议任意组合：同协议透传，跨协议转换。

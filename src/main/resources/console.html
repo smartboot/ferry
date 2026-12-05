@@ -88,7 +88,7 @@
     <div class="scroll"><table id="keys">
       <thead><tr>
         <th>入口</th><th>keyHash</th>
-        <th class="num">请求</th><th class="num">被拒</th><th class="num">失败</th>
+        <th class="num">请求</th><th class="num">失败</th>
       </tr></thead>
       <tbody></tbody>
     </table></div>
@@ -97,7 +97,7 @@
   <div class="card">
     <h2>当前配置</h2>
     <div class="scroll"><table id="config">
-      <thead><tr><th>入口</th><th>base-path</th><th>鉴权</th><th>模型 → 服务变体</th><th>限流</th></tr></thead>
+      <thead><tr><th>入口</th><th>base-path</th><th>鉴权</th><th>模型 → 服务变体</th></tr></thead>
       <tbody></tbody>
     </table></div>
   </div>
@@ -180,7 +180,7 @@
     var keys = el('keys').querySelector('tbody');
     keys.innerHTML = '';
     (usage.keys || []).forEach(function (key) {
-      append(keys, [key.api, key.keyHash || '—', num(key.requests), num(key.rejected), num(key.failed)]);
+      append(keys, [key.api, key.keyHash || '—', num(key.requests), num(key.failed)]);
     });
   }
 
@@ -197,7 +197,7 @@
       append(body, [
         api.name, api.basePath,
         api.authEnabled ? '<span class="tag">key</span>' : '<span class="muted">无</span>',
-        variants, api.rateLimit ? api.rateLimit + ' QPS' + (api.maxConcurrency ? '，并发 ' + api.maxConcurrency : '') : (api.maxConcurrency ? '并发 ' + api.maxConcurrency : '<span class="muted">不限</span>')
+        variants
       ]);
     });
   }

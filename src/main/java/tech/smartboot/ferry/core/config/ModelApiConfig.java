@@ -28,8 +28,7 @@ import java.util.Set;
  * <p>
  * 路由逻辑只有一条：请求体 {@code model} 与 {@code models[].name} 精确匹配，
  * 命中条目的变体池按权重分流、失败自动切换；池子全挂走 {@code fallback}。
- * 消费者鉴权（{@code apiKeys}）与入口级限流（{@code rateLimit} / {@code maxConcurrency}）
- * 都作用在这个入口上。
+ * 消费者鉴权（{@code apiKeys}）作用在这个入口上。
  */
 public final class ModelApiConfig {
     /**
@@ -47,31 +46,15 @@ public final class ModelApiConfig {
     private final List<String> apiKeys;
     private final List<ModelConfig> models;
     private final List<FallbackConfig> fallback;
-    /**
-     * 入口级 QPS 上限（令牌桶，桶容量 = 1 秒量）。0 = 不限。
-     */
-    private final int rateLimit;
-    /**
-     * 入口级在途请求数上限。0 = 不限。
-     */
-    private final int maxConcurrency;
 
     public ModelApiConfig(String name, String protocol, String basePath,
                           List<String> apiKeys, List<ModelConfig> models, List<FallbackConfig> fallback) {
-        this(name, protocol, basePath, apiKeys, models, fallback, 0, 0);
-    }
-
-    public ModelApiConfig(String name, String protocol, String basePath, List<String> apiKeys,
-                          List<ModelConfig> models, List<FallbackConfig> fallback,
-                          int rateLimit, int maxConcurrency) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = normalize(basePath);
         this.apiKeys = Collections.unmodifiableList(new ArrayList<String>(apiKeys));
         this.models = Collections.unmodifiableList(new ArrayList<ModelConfig>(models));
         this.fallback = Collections.unmodifiableList(new ArrayList<FallbackConfig>(fallback));
-        this.rateLimit = rateLimit;
-        this.maxConcurrency = maxConcurrency;
     }
 
     /**
@@ -147,20 +130,6 @@ public final class ModelApiConfig {
 
     public List<FallbackConfig> fallback() {
         return fallback;
-    }
-
-    /**
-     * 入口级 QPS 上限；0 = 不限。
-     */
-    public int rateLimit() {
-        return rateLimit;
-    }
-
-    /**
-     * 入口级在途请求数上限；0 = 不限。
-     */
-    public int maxConcurrency() {
-        return maxConcurrency;
     }
 
     /**

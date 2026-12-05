@@ -95,17 +95,15 @@ public final class Forwarder {
     /**
      * Executes the ordered provider candidates for this request.
      *
-     * @param info request attribution: api / model / keyHash / 客户端协议与端点 / 准入租约
+     * @param info request attribution: api / model / keyHash / 客户端协议与端点
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
                         List<RouteStrategy> candidates, JSONObject payload, RequestInfo info) {
         if (providerRegistry == null || !providerRegistry.isReady()) {
-            info.release();
             writeGatewayError(request, future, 503, "gateway not ready", info.clientProtocol());
             return;
         }
         if (candidates == null || candidates.isEmpty()) {
-            info.release();
             writeGatewayError(request, future, 502, "no provider candidates", info.clientProtocol());
             return;
         }
@@ -488,11 +486,10 @@ public final class Forwarder {
     }
 
     /**
-     * 每请求恰好一次的终态记账：指标 + 一行访问日志 + 准入租约释放。
+     * 每请求恰好一次的终态记账：指标 + 一行访问日志。
      * 调用方必须已通过 {@code finished} CAS 拿到唯一收口权（或尚未创建 ctx 的早退路径不经过这里）。
      */
     private void recordCompletion(ForwardContext ctx) {
-        ctx.info.release();
         ctx.releaseBound();
         int status = ctx.finalStatus();
         if (usageMetrics != null) {

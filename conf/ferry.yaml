@@ -67,10 +67,6 @@ services:
 #   api-keys：消费者鉴权。空/缺省 = 不鉴权；非空则请求必须带
 #   Authorization: Bearer <key>（两种协议入口统一用 Bearer）。
 #
-#   rate-limit：入口级 QPS（令牌桶，允许秒级突发）。省略 = 不限。
-#   max-concurrency：入口级在途请求数上限。省略 = 不限。
-#   超限返回 429 + Retry-After，并计入消费者维度的 rejected 审计。
-#
 #   models：按请求体 model 名精确匹配。
 #   一个模型条目可关联多个服务变体（service + model + weight），
 #   按权重分流、失败自动切换。变体的 model 省略 = 透传语义（沿用请求模型名）。
@@ -83,7 +79,6 @@ model-apis:
     base-path: /
     api-keys:
       - sk-ferry-demo-client # 本地体验用；部署前必须替换
-    rate-limit: 100                    # 100 QPS；删除此行则不限
     models:
       # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
       - name: qwen-plus
@@ -114,7 +109,6 @@ model-apis:
     base-path: /internal
     api-keys:
       - sk-internal-demo-0001
-    max-concurrency: 50                 # 内网入口限并发不限 QPS
     models:
       - name: qwen-plus
         providers:

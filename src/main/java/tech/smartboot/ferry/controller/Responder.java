@@ -41,18 +41,6 @@ public final class Responder {
     }
 
     public static void error(HttpRequest request, int status, String message, String type, String code) {
-        error(request, status, message, type, code, -1);
-    }
-
-    /**
-     * 带 Retry-After（秒）的错误响应；retryAfterSeconds &lt;= 0 时忽略该头。
-     */
-    public static void error(HttpRequest request, int status, String message, String type, String code,
-                             long retryAfterSeconds) {
-        HttpResponse response = request.getResponse();
-        if (retryAfterSeconds > 0) {
-            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
-        }
         StringBuilder sb = new StringBuilder(160);
         sb.append("{\"error\":{\"message\":\"");
         escape(sb, message);

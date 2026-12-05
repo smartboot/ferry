@@ -19,7 +19,7 @@ import tech.smartboot.feat.core.server.HttpServer;
  * </ul>
  * 数据面：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
  * JSON / SSE 透传或跨协议转换。治理面（{@code metrics} + {@code /admin}）：
- * 用量统计、访问日志、入口限流、管理端点与配置热更新。
+ * 用量统计、访问日志、管理端点与配置热更新。
  * 配置装载已下沉到数据面（路径见 feat.yaml 的 {@code ferry.config}），
  * main 只负责进程级生命周期：起服务、退码语义（配置错误 exit 2）、优雅关停。
  */

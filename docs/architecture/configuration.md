@@ -29,8 +29,6 @@ Model API 表示客户端调用入口，包含：
 - `protocol`：客户端入口协议（`openai` / `anthropic`），决定入口端点集合与响应形状；与上游协议**不必相同**（同协议透传、跨协议适配，见 ADR-010）；
 - `base-path`：入口路径前缀；
 - `api-keys`：消费者鉴权（空 = 不鉴权）；
-- `rate-limit`：入口级 QPS 令牌桶（0/省略 = 不限）；
-- `max-concurrency`：入口级在途请求上限（0/省略 = 不限）；
 - `models`：公开模型定义；
 - `fallback`：显式兜底候选。
 

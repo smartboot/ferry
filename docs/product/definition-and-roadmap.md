@@ -88,9 +88,10 @@ Ferry 不追求成为“最全能的网关”，而是成为**Java 中台最顺�
 ### P1：治理与可观测（已交付）
 
 - Token 用量粗统计（JSON usage / SSE usage 帧，api × model × service 与消费者 keyHash 维度）
-- 入口级限流 / 并发上限（429 + Retry-After）
 - 请求日志与关键延迟/错误指标（访问日志 + /admin 端点 + Prometheus）
 - 更清晰的错误分类
+
+（入口级限流/配额曾按本项实现过一版，后为整体简洁移除；需要时再实现。）
 
 ### P2：体验与扩展（核心已交付）
 
@@ -152,7 +153,6 @@ Ferry 不追求成为“最全能的网关”，而是成为**Java 中台最顺�
 已交付：
 
 - Token 粗统计与用量可见（JSON usage 与 SSE usage 帧归集；api × model × service 与消费者 keyHash 维度；`/admin/usage` + `/admin/metrics` Prometheus）
-- 入口级限流（`rate-limit` 令牌桶）与并发在途上限（`max-concurrency`），429 + Retry-After
 - 每请求一行访问日志（状态、终态服务、尝试次数、延迟、首字延迟、字节数、token）
 - 配置热更新（`POST /admin/reload`：校验失败不动运行时；成功后连接池与路由表原子换代，在途请求按引用计数安全排干）
 
