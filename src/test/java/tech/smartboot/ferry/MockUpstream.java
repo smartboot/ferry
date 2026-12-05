@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 一个假的 OpenAI 兼容上游，只做两件事：把收到的 model 原样回显、按 stream 决定返回 JSON 还是 SSE。
  * <p>
  * 测试断言"请求被路由到了哪个 provider 和哪个模型"，靠的就是回显的 model 与 {@code X-Mock-Provider} 头；
- * 断言"请求体透传"则靠 {@link #lastBody}（单 JVM 顺序执行，发完请求立刻读即可）。
+ * 断言"请求体透传"则靠每个 MockUpstream 实例独立保存的 {@link #lastBody}。
  */
 public final class MockUpstream {
     private static final Charset UTF8 = Charset.forName("UTF-8");
