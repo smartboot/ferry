@@ -8,95 +8,90 @@ package tech.smartboot.ferry.controller;
 
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Controller;
-import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.core.config.FerryConfig;
-import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 
 
+/**
+ * 数据面与健康的 HTTP 入口（@Controller）。真正的数据面路由表在
+ * {@link RouterTable}（@Bean）里——model-apis 的路由是配置驱动的，编译期不可知，
+ * 所以入口用 {@code @RequestMapping("/*")} 全量接管，每个请求转发给 RouterTable 的
+ * volatile 路由表（热更新整体替换）。
+ * <p>
+ * 健康端点与管理面端点路径固定，直接 {@code @RequestMapping} 注册为精确路由：
+ * Feat Router 的精确路径分支先于 {@code /*} 通配分支检查。
+ * <p>
+ * Controller 实例不进 Bean 容器（无法被 @Autowired 注入），所以本类与
+ * {@code AdminController} 之间没有相互引用，共同依赖 {@code RouterTable} 等 @Bean。
+ */
 @Controller
 public class GatewayController {
-    /**
-     * openai 协议的默认路由（挂在 base-path 之后），与 {@link ModelApiHandler} 的端点分发一致。
-     */
-    private static final String[] OPENAI_ENDPOINTS = {"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/models"};
 
-    /**
-     * 配置快照 Bean（{@code FerryConfig} 自带 {@code @Bean("config")}，不可变）。
-     */
     @Autowired
-    private FerryConfig config;
-
-    /**
-     * 转发引擎。跨路由表存活：连接断开等在途状态不属于任何一代路由表。
-     */
-    @Autowired
-    private Forwarder forwarder;
-
+    private RouterTable routerTable;
     @Autowired
     private ProviderRegistry providerRegistry;
-    /**
-     * 内部路由表：base-path + 端点 -> 该模型 API 的 {@link ModelApiHandler}，尾挂一条 {@code /*}
-     * 兜底。{@code volatile}：路由变更时重新 build 一个 Router 替换，在途请求持旧引用收尾。
-     */
-    private volatile Router router;
-
 
     /**
-     * 组装数据面并注册路由。字段注入完成之后才会执行，所以这里能安全使用 {@code config}。
+     * 进程存活检查：不依赖上游。GET-only，其他方法 405。
      */
-    @PostConstruct
-    public void init() {
-        this.router = buildRouter();
+    @RequestMapping("/healthz")
+    public RouterHandler healthz() {
+        return healthHandler(false);
     }
 
-    private Router buildRouter() {
-        Router router = new Router();
-        router.route("/healthz", healthHandler(false));
-        router.route("/readyz", healthHandler(true));
-        for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api);
-            String prefix = api.basePath();
-            for (String endpoint : OPENAI_ENDPOINTS) {
-                router.route(prefix + endpoint, handler);
-            }
-        }
-        router.route("/*", notFoundHandler());
-        return router;
+    /**
+     * 就绪检查：配置中的 Provider 连接客户端已初始化；不主动探测供应商 API。
+     */
+    @RequestMapping("/readyz")
+    public RouterHandler readyz() {
+        return healthHandler(true);
     }
 
-    private static RouterHandler notFoundHandler() {
+    /**
+     * 数据面入口：注册阶段只执行一次，所有连接共享。每个请求都从 RouterTable 取
+     * 当前路由表——热更新替换后，新请求立即走新表。
+     */
+    @RequestMapping("/*")
+    public RouterHandler dataPlane() {
         return new RouterHandler() {
+
             @Override
             public void onHeaderComplete(HttpEndpoint request) throws IOException {
-                Responder.error(request, 404, "unknown path: " + request.getRequestURI(),
-                        "invalid_request_error", "not_found");
+                router().onHeaderComplete(request);
             }
 
             @Override
-            public void handle(Context ctx) {
+            public void handle(Context ctx) throws Throwable {
+                router().handle(ctx.Request);
             }
 
             @Override
-            public void handle(Context ctx, CompletableFuture<Void> future) {
-                future.complete(null);
+            public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
+                router().handle(ctx.Request, future);
             }
 
+            /**
+             * 连接断开 = 调用方不要这个回答了，立刻取消上游。
+             * 连接级的，不走路由表。
+             */
             @Override
             public void onClose(HttpEndpoint request) {
+                router().onClose(request);
             }
         };
     }
 
+    private Router router() {
+        return routerTable.router();
+    }
 
     RouterHandler healthHandler(final boolean readiness) {
         return new RouterHandler() {
@@ -127,49 +122,10 @@ public class GatewayController {
         };
     }
 
-    /**
-     * 数据面入口：返回注入的 RouterHandler 单例。注册阶段只执行一次，所有连接共享。
-     */
-    @RequestMapping("/*")
-    public RouterHandler dataPlane() {
-        return new RouterHandler() {
+    // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
 
-
-            @Override
-            public void onHeaderComplete(HttpEndpoint request) throws IOException {
-                router.onHeaderComplete(request);
-            }
-
-            @Override
-            public void handle(Context ctx) throws Throwable {
-                router.handle(ctx.Request);
-            }
-
-            @Override
-            public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
-                router.handle(ctx.Request, future);
-            }
-
-            /**
-             * 连接断开 = 调用方不要这个回答了，立刻取消上游。
-             * 连接级的，不走路由表。
-             */
-            @Override
-            public void onClose(HttpEndpoint request) {
-                router.onClose(request);
-            }
-
-
-        };
-    }
-
-
-    public void setConfig(FerryConfig config) {
-        this.config = config;
-    }
-
-    public void setForwarder(Forwarder forwarder) {
-        this.forwarder = forwarder;
+    public void setRouterTable(RouterTable routerTable) {
+        this.routerTable = routerTable;
     }
 
     public void setProviderRegistry(ProviderRegistry providerRegistry) {

@@ -1,6 +1,6 @@
 # Ferry 中台接入指南
 
-> 适用范围：M1 / M1.5 数据面  
+> 适用范围：M2 / M3 数据面与治理面  
 > 目标读者：中台研发、负责把业务模型调用收口到 Ferry 的同学
 
 ---
@@ -9,10 +9,13 @@
 
 把各业务线的 `base_url` 指向 Ferry 后：
 
-- 业务仍使用 OpenAI 兼容 SDK / HTTP 调用
-- 中台统一决定模型走哪个上游（云模型或私有 vLLM）
-- 主上游 408 / 429 / 5xx 时可自动切换候选
-- 消费者用 API Key 访问入口（可选）
+- 业务使用 OpenAI 兼容 SDK 或 Anthropic SDK 调用（两种入口协议任意选）
+- 中台统一决定模型走哪个上游（云模型或私有 vLLM），入口协议与上游协议**任意组合**
+- 主上游 408 / 429 / 5xx 时自动切换候选；混合协议候选池可用
+- 消费者用 API Key 访问入口（可选），审计维度只留 key 哈希
+- 入口级限流（QPS）与并发在途上限，429 + Retry-After
+- Token 用量与延迟统计、每请求一行访问日志
+- 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图 / 热更新 / 单页控制台
 
 Ferry **不** 替代 Ingress / Higress；它只做模型调用层。
 
@@ -26,7 +29,7 @@ Ferry **不** 替代 Ingress / Higress；它只做模型调用层。
 # 首次需要先安装 Feat（与 CI 固定提交一致）
 git clone https://github.com/smartboot/feat.git ../feat
 cd ../feat
-git checkout 5b61e1390cd5c967562a850818e23c382e720bbf
+git checkout 559e06224771c2188738378424cae5955aa00d75
 mvn -B -DskipTests install
 
 cd ../ferry
@@ -37,10 +40,11 @@ mvn clean test package
 
 编辑 `conf/ferry.yaml`：
 
-1. 在 `services` 填入真实上游 `base-url` 与 `api-key`
-2. 在 `model-apis[].models` 声明业务可见的公开模型名
-3. 用 `providers` 把公开名映射到上游服务（可多变体 + 权重）
+1. 在 `services` 填入真实上游：`protocol`（openai / anthropic）、`base-url`、`api-key`
+2. 在 `model-apis[]` 声明入口：`protocol`（客户端用哪套 SDK）、`base-path`、`api-keys`、可选限流
+3. 在 `models` 声明业务可见的公开模型名，用 `providers` 映射到上游服务（可多变体 + 权重）
 4. 可选 `fallback` 作为全部变体失败后的托底
+5. 可选 `admin.api-keys` 打开管理面
 
 示例（精简）：
 
@@ -52,17 +56,38 @@ services:
     api-key: REPLACE_WITH_QWEN_API_KEY
     timeout: 60s
 
+  - name: claude
+    protocol: anthropic
+    base-url: https://api.anthropic.com      # anthropic 写根地址
+    api-key: REPLACE_WITH_ANTHROPIC_API_KEY
+
 model-apis:
   - name: chat
     protocol: openai
     base-path: /
     api-keys:
       - sk-your-business-key
+    rate-limit: 100                          # 可选：入口级 QPS
     models:
       - name: qwen-plus
         providers:
           - service: qwen
             weight: 100
+
+  - name: ant
+    protocol: anthropic
+    base-path: /ant
+    api-keys:
+      - sk-your-ant-key
+    models:
+      - name: claude-sonnet
+        providers:
+          - service: claude
+            model: claude-sonnet-4
+
+admin:
+  api-keys:
+    - sk-your-admin-key
 ```
 
 ### 2.3 启动
@@ -79,6 +104,7 @@ java -jar target/ferry.jar
 curl -s http://localhost:8080/healthz
 curl -s http://localhost:8080/readyz
 
+# OpenAI 入口
 curl http://localhost:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer sk-your-business-key" \
@@ -87,9 +113,28 @@ curl http://localhost:8080/v1/chat/completions \
     "messages": [{"role": "user", "content": "你好"}],
     "stream": false
   }'
+
+# Anthropic 入口
+curl http://localhost:8080/ant/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-your-ant-key" \
+  -d '{
+    "model": "claude-sonnet",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "你好"}]
+  }'
 ```
 
-业务侧只需把 OpenAI 客户端的 `base_url` 改为 `http://<ferry-host>:8080/v1`（或你配置的 base-path）。
+OpenAI 客户端把 `base_url` 改为 `http://<ferry-host>:8080/v1`（或你配置的 base-path）即可。Anthropic SDK 通过自定义头传网关 Key：
+
+```python
+import anthropic
+client = anthropic.Anthropic(
+    base_url="http://ferry-host:8080/ant",
+    auth_token="sk-your-ant-key",              # 网关鉴权走 Authorization: Bearer
+    default_headers={"anthropic-version": "2023-06-01"},
+)
+```
 
 ---
 
@@ -100,14 +145,16 @@ curl http://localhost:8080/v1/chat/completions \
 3. `providers[].model` 省略时，上游使用公开模型名；填写则改写为上游真实模型名
 4. `fallback` 按配置顺序追加到候选链末尾，并去重
 5. 下游响应**尚未开始**时，网络异常与 408 / 429 / 5xx 会尝试下一个候选；响应已开始（尤其是 SSE）后**不再切换**
+6. **入口协议与上游协议不必相同**：同协议走字节透传；跨协议网关做语义转换。转换范围：文本消息、system、max_tokens、temperature、top_p、stop 序列、usage、流式事件。**工具调用、多模态内容块、结构化输出明确返回 400**（不会静默丢弃）；混合候选池里同协议的候选会正常接住这类请求。
 
 ---
 
-## 4. 鉴权
+## 4. 鉴权与审计
 
-- `model-apis[].api-keys` 非空：请求必须带 `Authorization: Bearer <key>`
+- `model-apis[].api-keys` 非空：请求必须带 `Authorization: Bearer <key>`（两种协议入口统一）
 - 空列表或省略：该入口不校验消费者 Key
 - Key 比较为常量时间；错误日志只暴露前 4 位
+- 用量统计的消费者维度只记 **sha256 前 8 位哈希**——审计能区分"哪把 key"，拿不回原文
 
 ---
 
@@ -115,9 +162,11 @@ curl http://localhost:8080/v1/chat/completions \
 
 | 路径 | 说明 |
 |------|------|
-| `POST {base-path}/v1/chat/completions` | 主路径，已实现 |
-| `GET  {base-path}/v1/models` | 返回该入口公开模型列表 |
-| `POST .../v1/completions` 等 | M1 返回 501 |
+| `POST {base-path}/v1/chat/completions` | OpenAI 入口主路径 |
+| `POST {base-path}/v1/completions` | 文本补全 |
+| `POST {base-path}/v1/embeddings` | 向量 |
+| `GET  {base-path}/v1/models` | 该入口公开模型列表（按入口协议返回形状） |
+| `POST {base-path}/v1/messages` | Anthropic 入口 |
 | `GET /healthz` | 进程存活 |
 | `GET /readyz` | Provider 连接已初始化 |
 | 其他未注册路径 | 404 |
@@ -126,43 +175,76 @@ curl http://localhost:8080/v1/chat/completions \
 
 | 码 | 含义 |
 |----|------|
-| 400 | 空 body / 非 JSON / 缺少 `model` |
+| 400 | 空 body / 非 JSON / 缺少 `model` / 请求无法跨协议转换（tools 等明确报错） |
 | 401 | API Key 无效 |
 | 404 | 模型名未配置，或路径未注册 |
 | 413 | 请求体超 8 MiB |
 | 415 | Content-Type 非 JSON |
-| 501 | 已规划但未实现的端点（completions / embeddings） |
+| 429 | 入口限流（`rate-limit`）或并发上限（`max-concurrency`），带 `Retry-After` |
 | 502 | 候选耗尽或无法建立上游请求（网络层失败） |
 | 503 | 网关未就绪、正在关闭，或 Registry 已 close |
 
-末候选若返回上游业务错误体（如 500 JSON），网关会**透传**该状态与正文，便于排查。
+末候选若返回上游业务错误体（如 500 JSON），网关会**透传**该状态与正文（跨协议时错误结构也会转换），便于排查。
 
 ---
 
 ## 6. SSE 与断连
 
-- `stream: true` 时原始 chunk 透传，不解析业务事件
-- 仅检测 OpenAI 风格 `data: [DONE]`；缺少时会向客户端补一帧明确错误终态
-- 客户端断连会取消当前上游 `HttpRest`，避免无人消费的继续生成
+- `stream: true`：同协议原始 chunk 透传；跨协议逐事件转换（OpenAI chunk ↔ Anthropic 事件）
+- 终态检测按协议：OpenAI 检测 `data: [DONE]`，Anthropic 检测 `event: message_stop`；缺少时按**客户端协议**补一帧明确错误终态
+- 客户端断连会取消当前上游请求，避免无人消费的继续生成
 
 ---
 
-## 7. 部署建议
+## 7. 限流与配额
+
+`model-apis[]` 入口级（单进程内存态，重启归零）：
+
+- `rate-limit`：QPS 令牌桶，桶容量 = 1 秒量（允许秒级小突发）。超限 429 + `Retry-After`
+- `max-concurrency`：在途请求数上限。超限 429 + `Retry-After: 1`
+- 被拒请求计入消费者维度 `rejected` 审计（不占终态统计）
+
+---
+
+## 8. 管理面
+
+配置 `admin.api-keys` 后启用；**未配置时所有 /admin 路径 404**（fail-closed，404 而非 401，不暴露管理面存在性）。
+
+| 端点 | 说明 |
+|------|------|
+| `GET /admin/usage` | 用量与延迟 JSON：api × model × service 维度（requests/success/failed/retries/upstreamFailures/tokens/延迟/字节），消费者 keyHash 维度 |
+| `GET /admin/metrics` | Prometheus 文本格式，可直接抓取 |
+| `GET /admin/status` | ready / inFlight / uptime / 配置规模 |
+| `GET /admin/config` | 当前生效配置（密钥一律掩码） |
+| `POST /admin/reload` | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
+| `GET /admin/console` | 单页控制台（浏览器访问，输入 admin key） |
+
+Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段或 SSE usage 帧）；`withUsage` 字段反映覆盖率。单进程内存计数，重启归零，不承诺精确计费。
+
+---
+
+## 9. 部署建议
 
 - 单 JAR：`java -Dferry.config=/path/to/ferry.yaml -jar ferry.jar`
 - 容器：只读挂载配置，不把真实 Key 打进镜像
 - 监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（改后需重新编译）
 - 业务配置路径可用系统属性 / 环境变量覆盖，无需重编译
+- 配置变更用 `POST /admin/reload`，不必重启进程
 
 ---
 
-## 8. 接入检查清单
+## 10. 接入检查清单
 
 - [ ] `healthz` / `readyz` 正常
 - [ ] 业务 Key 能调通，错误 Key 返 401
 - [ ] 公开模型名与配置一致，错名返 404
 - [ ] 非流式与 SSE 各验证一次
+- [ ] （Anthropic 入口）`/v1/messages` 与 `/v1/models` 各验证一次
+- [ ] （跨协议）带 tools 的请求确认 400 报错符合预期，或候选池里有同协议候选接住
 - [ ] 故意让主 Provider 返 429/断开，确认 fallback 生效（若已配）
+- [ ] （限流）压过 rate-limit 确认 429 + Retry-After
+- [ ] `admin/usage` 能看到请求与 token 统计
+- [ ] 改配置后 `POST /admin/reload`，验证新路由生效且在途请求不受影响
 - [ ] 生产 Key 未提交到 Git
 
 ---

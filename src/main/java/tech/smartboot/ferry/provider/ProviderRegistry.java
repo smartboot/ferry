@@ -30,6 +30,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * Bean order is higher than {@code Forwarder} so that on shutdown the execution
  * layer can cancel in-flight requests before this registry closes HttpClients.
+ * <p>
+ * 热更新：{@link #reload(FerryConfig)} 构建新一代连接并原子替换；
+ * 旧代立即退役（不再接新请求），但已发出的在途请求持有旧代连接直到收尾——
+ * 退役连接的最后一个在途请求释放时才真正关闭。失败的新配置不碰运行时。
  */
 @Bean(value = "providerRegistry", order = 100)
 public final class ProviderRegistry {
@@ -45,21 +49,8 @@ public final class ProviderRegistry {
     public void init() {
         Map<String, ProviderConnection> initialized = new LinkedHashMap<String, ProviderConnection>();
         try {
-            int threads = Math.max(4, Runtime.getRuntime().availableProcessors() * 2);
-            ioExecutor = Executors.newFixedThreadPool(threads, new ThreadFactory() {
-                private final AtomicInteger sequence = new AtomicInteger();
-
-                @Override
-                public Thread newThread(Runnable task) {
-                    Thread thread = new Thread(task, "ferry-upstream-io-" + sequence.incrementAndGet());
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            });
-            channelGroup = AsynchronousChannelGroup.withThreadPool(ioExecutor);
-            for (ServiceConfig service : config.services().values()) {
-                initialized.put(service.name(), new ProviderConnection(service, channelGroup));
-            }
+            createRuntime();
+            initialized.putAll(build(config));
         } catch (Throwable e) {
             for (ProviderConnection connection : initialized.values()) {
                 try {
@@ -79,6 +70,37 @@ public final class ProviderRegistry {
     }
 
     /**
+     * 当前生效的配置快照（reload 换代后立即是新值）。管理面视图与鉴权从这里读，
+     * 不各自持有可变引用。
+     */
+    public FerryConfig config() {
+        FerryConfig current = config;
+        if (current == null) {
+            throw new IllegalStateException("配置尚未装载");
+        }
+        return current;
+    }
+
+    /**
+     * 热更新：新一代连接构建成功后原子替换；旧代退役、在途请求收尾后自然关闭。
+     * 新配置的校验在调用方（ConfigLoader）完成——校验失败根本到不了这里。
+     * synchronized：reload 期间 connection() 仍读 volatile 快照，不受阻塞影响。
+     */
+    public synchronized void reload(FerryConfig newConfig) {
+        if (closed.get()) {
+            throw new IllegalStateException("registry 已关闭");
+        }
+        createRuntime();
+        Map<String, ProviderConnection> fresh = build(newConfig);
+        Map<String, ProviderConnection> old = connections;
+        connections = Collections.unmodifiableMap(fresh);
+        this.config = newConfig;
+        for (ProviderConnection connection : old.values()) {
+            connection.retire();
+        }
+    }
+
+    /**
      * Returns true when the registry is open and every configured provider has a client.
      */
     public boolean isReady() {
@@ -86,7 +108,7 @@ public final class ProviderRegistry {
     }
 
     /**
-     * Returns the startup-created connection, or null when the provider is unknown
+     * Returns the current connection, or null when the provider is unknown
      * or the registry has already closed.
      */
     public ProviderConnection connection(String provider) {
@@ -113,12 +135,40 @@ public final class ProviderRegistry {
         connections = Collections.emptyMap();
         for (ProviderConnection connection : snapshot.values()) {
             try {
-                connection.close();
+                connection.retire();
             } catch (Throwable ignored) {
                 // Continue closing the remaining provider clients.
             }
         }
         shutdownRuntime();
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private void createRuntime() {
+        if (ioExecutor != null) {
+            return;
+        }
+        int threads = Math.max(4, Runtime.getRuntime().availableProcessors() * 2);
+        ioExecutor = Executors.newFixedThreadPool(threads, new ThreadFactory() {
+            private final AtomicInteger sequence = new AtomicInteger();
+
+            @Override
+            public Thread newThread(Runnable task) {
+                Thread thread = new Thread(task, "ferry-upstream-io-" + sequence.incrementAndGet());
+                thread.setDaemon(true);
+                return thread;
+            }
+        });
+        channelGroup = AsynchronousChannelGroup.withThreadPool(ioExecutor);
+    }
+
+    private Map<String, ProviderConnection> build(FerryConfig source) {
+        Map<String, ProviderConnection> built = new LinkedHashMap<String, ProviderConnection>();
+        for (ServiceConfig service : source.services().values()) {
+            built.put(service.name(), new ProviderConnection(service, channelGroup));
+        }
+        return built;
     }
 
     private void shutdownRuntime() {

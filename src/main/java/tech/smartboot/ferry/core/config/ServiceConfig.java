@@ -12,6 +12,8 @@ package tech.smartboot.ferry.core.config;
  * 变体声明（{@link RouteStrategy}），服务自己不声明模型清单。
  */
 public final class ServiceConfig {
+    /** 网关保留的服务名：用量统计里"一个候选都没连上"的归因行，禁止真实服务使用。 */
+    public static final String RESERVED_NAME = "-";
     private final String name;
     private final String protocol;
     /**

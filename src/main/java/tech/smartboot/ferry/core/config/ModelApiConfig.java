@@ -22,8 +22,14 @@ import java.util.Set;
  * {@code /internal/v1/chat/completions}。同一"域名 + base-path + 路径"只能归属一个
  * 模型 API（阿里云"路径唯一性"），base-path 在配置加载时去重校验。
  * <p>
- * M1 的路由逻辑只有一条：请求体 {@code model} 与 {@code models[].name} 精确匹配，
+ * {@code protocol} 是<b>客户端入口协议</b>（openai / anthropic），决定端点集合与响应形状；
+ * 与上游协议（{@link ServiceConfig#protocol()}）是两个维度：同协议字节透传，
+ * 跨协议由网关做语义转换。
+ * <p>
+ * 路由逻辑只有一条：请求体 {@code model} 与 {@code models[].name} 精确匹配，
  * 命中条目的变体池按权重分流、失败自动切换；池子全挂走 {@code fallback}。
+ * 消费者鉴权（{@code apiKeys}）与入口级限流（{@code rateLimit} / {@code maxConcurrency}）
+ * 都作用在这个入口上。
  */
 public final class ModelApiConfig {
     /**
@@ -41,15 +47,31 @@ public final class ModelApiConfig {
     private final List<String> apiKeys;
     private final List<ModelConfig> models;
     private final List<FallbackConfig> fallback;
+    /**
+     * 入口级 QPS 上限（令牌桶，桶容量 = 1 秒量）。0 = 不限。
+     */
+    private final int rateLimit;
+    /**
+     * 入口级在途请求数上限。0 = 不限。
+     */
+    private final int maxConcurrency;
 
     public ModelApiConfig(String name, String protocol, String basePath,
                           List<String> apiKeys, List<ModelConfig> models, List<FallbackConfig> fallback) {
+        this(name, protocol, basePath, apiKeys, models, fallback, 0, 0);
+    }
+
+    public ModelApiConfig(String name, String protocol, String basePath, List<String> apiKeys,
+                          List<ModelConfig> models, List<FallbackConfig> fallback,
+                          int rateLimit, int maxConcurrency) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = normalize(basePath);
         this.apiKeys = Collections.unmodifiableList(new ArrayList<String>(apiKeys));
         this.models = Collections.unmodifiableList(new ArrayList<ModelConfig>(models));
         this.fallback = Collections.unmodifiableList(new ArrayList<FallbackConfig>(fallback));
+        this.rateLimit = rateLimit;
+        this.maxConcurrency = maxConcurrency;
     }
 
     /**
@@ -128,6 +150,20 @@ public final class ModelApiConfig {
     }
 
     /**
+     * 入口级 QPS 上限；0 = 不限。
+     */
+    public int rateLimit() {
+        return rateLimit;
+    }
+
+    /**
+     * 入口级在途请求数上限；0 = 不限。
+     */
+    public int maxConcurrency() {
+        return maxConcurrency;
+    }
+
+    /**
      * {@code GET {base-path}/v1/models} 的返回内容：这个入口下客户端可用的模型名。
      */
     public Set<String> exposedModels() {
@@ -151,6 +187,35 @@ public final class ModelApiConfig {
                     .append(",\"object\":\"model\",\"owned_by\":\"ferry\"}");
         }
         sb.append("]}");
+        return sb.toString();
+    }
+
+    /**
+     * {@code GET {base-path}/v1/models} 的 Anthropic 形状返回：这个入口下客户端可用的模型名。
+     */
+    public String anthropicModelsJson() {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"data\":[");
+        String firstId = null;
+        String lastId = null;
+        boolean first = true;
+        for (String model : exposedModels()) {
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            if (firstId == null) {
+                firstId = model;
+            }
+            lastId = model;
+            sb.append("{\"id\":").append(JSON.toJSONString(model))
+                    .append(",\"type\":\"model\",\"display_name\":").append(JSON.toJSONString(model))
+                    .append(",\"created_at\":\"1970-01-01T00:00:00Z\"}");
+        }
+        sb.append("],\"has_more\":false")
+                .append(",\"first_id\":").append(JSON.toJSONString(firstId))
+                .append(",\"last_id\":").append(JSON.toJSONString(lastId))
+                .append("}");
         return sb.toString();
     }
 

@@ -49,6 +49,7 @@ public final class FerryConfig {
 
     private Map<String, ServiceConfig> services;
     private List<ModelApiConfig> modelApis;
+    private AdminConfig admin;
 
     /**
      * 无参构造。feat-cloud-aot 生成代码与 {@link ConfigLoader} 共用；
@@ -64,6 +65,15 @@ public final class FerryConfig {
     void populate(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis) {
         this.services = Collections.unmodifiableMap(new LinkedHashMap<String, ServiceConfig>(loadedServices));
         this.modelApis = Collections.unmodifiableList(new ArrayList<ModelApiConfig>(loadedModelApis));
+    }
+
+    /**
+     * 带 admin 段的装填入口（包内可见）。
+     */
+    void populate(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
+                  AdminConfig loadedAdmin) {
+        populate(loadedServices, loadedModelApis);
+        this.admin = loadedAdmin;
     }
 
     /**
@@ -109,6 +119,13 @@ public final class FerryConfig {
     }
 
     /**
+     * 当前生效的配置文件路径（reload 用同一套优先级解析，保证与启动读的是同一份文件）。
+     */
+    public String resolvedConfigPath() {
+        return resolvePath();
+    }
+
+    /**
      * 按配置文件顺序返回。名称 -> 服务。
      */
     public Map<String, ServiceConfig> services() {
@@ -127,6 +144,16 @@ public final class FerryConfig {
             throw new IllegalStateException("配置尚未装载（容器装配路径靠 setConfigPath 触发装载）");
         }
         return modelApis;
+    }
+
+    /**
+     * 管理面配置。未配置 admin 段时返回关闭状态的实例（管理端点整体不可用）。
+     */
+    public AdminConfig admin() {
+        if (admin == null) {
+            throw new IllegalStateException("配置尚未装载（容器装配路径靠 setConfigPath 触发装载）");
+        }
+        return admin;
     }
 
     /**

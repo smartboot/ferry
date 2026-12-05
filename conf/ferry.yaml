@@ -1,27 +1,36 @@
 # ============================================================
 # Ferry 配置 —— 结构对标阿里云 AI 网关
-#   顶层两段：
+#   顶层三段：
 #     services   （阿里云：创建服务）   上游供应商接入点：只管"怎么连"
 #     model-apis （阿里云：Model API） 客户端调用入口：路由 URL + 模型路由
+#     admin                          管理面（/admin/*）开关与密钥
 #
-#   路由逻辑只有一条（M1）：请求体里的 model 名**精确匹配**
+#   路由逻辑只有一条：请求体里的 model 名**精确匹配**
 #   model-apis[].models 里的条目，命中后的 provider 变体池
 #   按权重分流、失败自动切换。通配符匹配 / 按观测指标 / 智能路由
-#   属 M2，不进配置。
+#   不在配置里。
 #
-#   本文件是目标结构设计稿（代码按此结构实现）。
 #   监听地址（port / host）属于框架配置，在 feat.yaml 的 server 段设置。
 #   字段名写错会直接启动失败，不静默忽略。
+#   改完本文件不用重启：POST /admin/reload 热更新（校验失败不动运行时）。
 # ============================================================
 
 # ------------------------------------------------------------
 # 服务（阿里云：创建服务）
 #   一个上游供应商接入点。同一供应商可以建多个服务
 #   （不同 api-key、不同专线、不同超时）。
-#   协议 M1 只支持 openai；anthropic 属 M2。
+#
+#   protocol：上游协议
+#     openai    base-url 写到 /v1 层（如 https://api.deepseek.com/v1）
+#     anthropic base-url 写到根地址（如 https://api.anthropic.com）
+#               鉴权头 x-api-key + anthropic-version 由网关按协议自动携带
+#
+#   入口协议与上游协议不必相同：同协议走字节透传；不同协议网关做
+#   语义转换（文本消息/system/max_tokens/stop/usage；工具调用与
+#   多模态明确报 400，不静默丢弃）。
 # ------------------------------------------------------------
 services:
-  - name: qwen                          # 服务名，全局唯一
+  - name: qwen                          # 服务名，全局唯一（不能用保留名 "-"）
     protocol: openai
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
     api-key: REPLACE_WITH_QWEN_API_KEY
@@ -34,6 +43,12 @@ services:
     api-key: REPLACE_WITH_DEEPSEEK_API_KEY
     timeout: 120s
 
+  - name: claude
+    protocol: anthropic
+    base-url: https://api.anthropic.com
+    api-key: REPLACE_WITH_ANTHROPIC_API_KEY
+    timeout: 120s
+
   - name: private                       # 自建 vLLM / SGLang（OpenAI 兼容）
     protocol: openai
     base-url: http://10.0.0.10:8000/v1
@@ -43,17 +58,22 @@ services:
 # 模型 API（阿里云：Model API）—— 客户端的调用入口
 #
 #   路由 URL = base-path + 协议默认路由：
-#     openai    -> {base-path}/v1/chat/completions
-#                  {base-path}/v1/completions
-#     anthropic -> {base-path}/v1/messages          （M2）
-#   同一"域名 + base-path + 路径"只能归属一个模型 API
-#   （阿里云"路径唯一性"）。M1 单进程单域名，
-#   多个模型 API 靠不同 base-path 区分入口。
+#     openai    -> {base-path}/v1/chat/completions | /v1/completions | /v1/embeddings | /v1/models
+#     anthropic -> {base-path}/v1/messages | /v1/models
+#   同一"域名 + base-path + 路径"只能归属一个模型 API。
+#
+#   protocol：入口协议，决定客户端能用哪套 SDK 调进来。
+#
+#   api-keys：消费者鉴权。空/缺省 = 不鉴权；非空则请求必须带
+#   Authorization: Bearer <key>（两种协议入口统一用 Bearer）。
+#
+#   rate-limit：入口级 QPS（令牌桶，允许秒级突发）。省略 = 不限。
+#   max-concurrency：入口级在途请求数上限。省略 = 不限。
+#   超限返回 429 + Retry-After，并计入消费者维度的 rejected 审计。
 #
 #   models：按请求体 model 名精确匹配。
-#   一个模型条目可关联多个 provider 变体（service + model + weight），
-#   按权重分流、失败自动切换 —— "模型名关联多个 provider"的落点。
-#   provider 的 model 省略 = 与模型条目同名（透传语义）。
+#   一个模型条目可关联多个服务变体（service + model + weight），
+#   按权重分流、失败自动切换。变体的 model 省略 = 透传语义（沿用请求模型名）。
 # ------------------------------------------------------------
 model-apis:
   # 统一入口（阿里云推荐形态）：一个 base-path 吃下全部流量，
@@ -63,6 +83,7 @@ model-apis:
     base-path: /
     api-keys:
       - sk-ferry-demo-client # 本地体验用；部署前必须替换
+    rate-limit: 100                    # 100 QPS；删除此行则不限
     models:
       # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
       - name: qwen-plus
@@ -77,6 +98,10 @@ model-apis:
         providers:
           - service: deepseek
 
+      - name: text-embedding-v3
+        providers:
+          - service: qwen
+
     fallback:                           # 变体池全部失败后依次尝试（按序，可复用同一服务）
       - service: deepseek
         model: deepseek-chat
@@ -84,15 +109,49 @@ model-apis:
         model: qwen2-72b-instruct
 
   # 独立入口：同名模型在这里只走自建。给"内网专用入口 / 要独立鉴权的入口"用。
-  # api-keys 即消费者鉴权：空/缺省 = 不鉴权；非空则请求必须带
-  # Authorization: Bearer <key> 且命中其中之一，头阶段（onHeaderComplete）直接裁决。
   - name: internal
     protocol: openai
     base-path: /internal
     api-keys:
       - sk-internal-demo-0001
+    max-concurrency: 50                 # 内网入口限并发不限 QPS
     models:
       - name: qwen-plus
         providers:
           - service: private
             model: qwen2-72b-instruct
+
+  # Anthropic 协议入口：Anthropic SDK 直接调 {base-path}/v1/messages。
+  # 客户端鉴权仍用 Authorization: Bearer（Anthropic SDK 传自定义头 default_headers 即可）。
+  # 同名模型给 anthropic 上游（透传）+ openai 上游（网关转换）：
+  # 带工具调用的请求会自动跳过不可转换的 openai 候选、命中 anthropic 候选。
+  - name: ant
+    protocol: anthropic
+    base-path: /ant
+    api-keys:
+      - sk-ant-demo-0001
+    models:
+      - name: claude-sonnet
+        providers:
+          - service: claude
+            model: claude-sonnet-4
+            weight: 100
+          - service: private            # openai 兼容上游也能当 anthropic 模型的候选
+            model: qwen2-72b-instruct
+            weight: 20
+
+# ------------------------------------------------------------
+# 管理面：/admin/*
+#   GET  /admin/usage    用量与延迟（api × model × service、消费者 keyHash）
+#   GET  /admin/metrics  Prometheus 文本
+#   GET  /admin/status    运行状态
+#   GET  /admin/config    当前配置（密钥掩码）
+#   POST /admin/reload    热更新本文件（校验失败返回 400，运行时不变）
+#   GET  /admin/console   单页控制台
+#
+#   fail-closed：api-keys 为空/缺省时管理面整体关闭（所有 /admin 路径 404）。
+#   鉴权失败也 404——不暴露管理面存在性。
+# ------------------------------------------------------------
+admin:
+  api-keys:
+    - sk-ferry-admin-0001 # 部署前必须替换

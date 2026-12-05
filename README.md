@@ -4,16 +4,16 @@
 
 Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有业务的模型调用**。基于 [Feat](https://gitee.com/smartboot/feat) 构建，不依赖 Envoy、Istio 或 Kubernetes，目标交付形态是一个 JVM、一个可执行 JAR。
 
-当前版本聚焦最小可用接入闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**，并提供健康检查、就绪检查与容器运行示例。配额、计量、可观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
+当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、基础限流、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新 / 控制台）**。
 
 [产品定义与路线图](docs/product/definition-and-roadmap.md) · [中台接入指南](docs/product/access-guide.md) · [架构文档](docs/architecture/)
 
 [![Gitee star](https://gitee.com/smartboot/ferry/badge/star.svg?theme=dark)](https://gitee.com/smartboot/ferry/stargazers)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Java](https://img.shields.io/badge/Java-8%2B-orange.svg)]()
-[![Status](https://img.shields.io/badge/status-early--stage-red.svg)]()
+[![Status](https://img.shields.io/badge/status-beta-orange.svg)]()
 
-> **项目状态：早期开发（M1 → M1.5）。** 当前最小数据面已具备 Java 8 CI 构建和 HTTP/SSE 集成测试，正在打磨接入能力（异常降级、断连取消、接入文档）。配置格式与接口仍可能演进，暂不建议作为生产环境的稳定 1.0 版本使用。
+> **项目状态：beta（M2 已交付，M3 核心能力已交付）。** 数据面与治理面均有 HTTP/SSE 集成测试覆盖。配置格式与接口仍可能演进，接入前请锁定版本。
 
 ## 为什么是 Ferry
 
@@ -33,15 +33,16 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 - **服务端使用 [Feat Cloud](https://gitee.com/smartboot/feat)**：负责应用启动、Bean 装配和 HTTP 入口。
 - **上游调用使用 Feat Core HttpClient**：透明转发优先保留请求 JSON 字段和 SSE 原始数据，不把 Ferry 的必经路径建立在 Feat AI ChatModel 的消息体映射上。
 - **模型路由独立于 HTTP Handler**：ModelRouter 将公开模型名解析为不可变的有序候选列表，Forwarder 直接执行候选列表。
-- **Provider Runtime 管理连接资源**：按配置初始化 HttpClient，共享异步 I/O 线程组由 ProviderRegistry 统一关闭。
+- **协议适配独立于驱动**：客户端协议与上游协议是两个维度——同协议字节透传，跨协议（OpenAI ↔ Anthropic）做语义转换；工具调用等无法无损映射的语义明确报 400，不静默丢弃。
+- **Provider Runtime 管理连接资源**：按配置初始化 HttpClient，共享异步 I/O 线程组由 ProviderRegistry 统一关闭；热更新换代时在途请求按引用计数安全排干。
 
 ## 能力优先级
 
 按产品路线图推进，**先接入，再治理与可观测**：
 
-1. **P0 接入能力**（当前主线）：OpenAI 兼容入口、多上游接入、模型路由与 Fallback、消费者鉴权、JSON/SSE 透传
-2. **P1 治理与可观测**：Token 粗统计、基础限流/配额、请求日志与关键指标
-3. **P2 体验与扩展**：配置热更新、简单管理能力、更多协议、Provider Driver 扩展
+1. **P0 接入能力**（已交付）：OpenAI / Anthropic 双协议入口、多上游接入、模型路由与 Fallback、消费者鉴权、JSON/SSE 透传
+2. **P1 治理与可观测**（已交付）：Token 粗统计、基础限流/并发上限、访问日志、用量与指标端点
+3. **P2 体验与扩展**（核心已交付）：配置热更新、管理控制台、Anthropic 协议；Provider Driver 扩展机制仍属后续
 
 详见 [产品定义与路线图](docs/product/definition-and-roadmap.md)。中台接入请看 [接入指南](docs/product/access-guide.md)。
 
@@ -57,47 +58,54 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 ```
 业务应用 / AI Agent
         │
-        │ OpenAI-compatible HTTP / SSE
+        │ OpenAI-compatible / Anthropic Messages（HTTP + SSE）
         ▼
 ┌────────────────────────────┐
-│ controller / API ingress   │  认证、端点检查、请求解析
-└─────────────┬──────────────────┘
-               ▼
+│ controller / API ingress   │  认证、端点检查、请求解析、准入限流
+└─────────────┬──────────────┘
+              ▼
 ┌────────────────────────────┐
 │ core / route                │  ModelRouter、RouteStrategy
-└─────────────┬──────────────────┘
-               ▼
+└─────────────┬──────────────┘
+              ▼
 ┌────────────────────────────┐
-│ controller / execution     │  Forwarder、重试、取消、响应回写
-└─────────────┬──────────────────┘
-               ▼
+│ controller / forward        │  Forwarder：候选执行、重试、取消、响应回写
+│        + protocol adapter   │  StreamRelay / MessageConverter（跨协议时）
+└─────────────┬──────────────┘
+              ▼
 ┌────────────────────────────┐
-│ provider / runtime          │  ProviderRegistry、Feat Core HttpClient
-└─────────────┬──────────────────┘
-               ▼
-    OpenAI-compatible 上游服务
+│ provider / runtime          │  ProviderRegistry、ProviderConnection
+└─────────────┬──────────────┘
+              ▼
+    OpenAI-compatible / Anthropic 上游服务
     （云模型或自建推理服务）
+
+旁路：metrics / admin（用量、指标、状态、热更新、控制台）
 ```
 
-M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执行层有明确边界，但不会为了“插件化”提前把内部每个类都开放成 SPI。
+单 Maven 模块、单 JVM。API Protocol、Protocol Adapter、Provider Driver 和执行层有明确边界，但不会为了“插件化”提前把内部每个类都开放成 SPI。
 
 ## 能力与里程碑
 
 | 能力 | 当前状态 |
 |---|---|
-| OpenAI 兼容入口 | 已支持 `POST /v1/chat/completions`、`GET /v1/models` |
-| 预留端点 | `/v1/completions`、`/v1/embeddings` 当前返回 501 |
-| Provider 协议 | 当前仅支持 OpenAI-compatible 上游 |
-| 模型路由 | 公开模型名精确匹配、变体权重选择（至少一个正权重候选）、显式 fallback |
-| 请求体 | 上限 8 MiB，超限返回 HTTP 413 |
-| 非流式响应 | 有界缓冲后回写，当前上限 16 MiB |
-| SSE | 原始响应 chunk 透传；响应开始后不切换 Provider |
-| 失败降级 | 下游响应尚未开始时，网络异常及 408、429、5xx 可尝试下一个候选；其他 4xx 不自动重试 |
-| 消费者鉴权 | 配置 `api-keys` 后校验 `Authorization: Bearer <key>`；省略或空列表表示不启用。默认示例入口已启用演示 Key |
-| 配额、计量、观测 | 尚未实现 |
-| Anthropic / Gemini 等协议 | 后续阶段 |
+| OpenAI 兼容入口 | `POST /v1/chat/completions`、`/v1/completions`、`/v1/embeddings`、`GET /v1/models` |
+| Anthropic 入口 | `POST /v1/messages`、`GET /v1/models`（Anthropic 形状） |
+| 上游协议 | OpenAI-compatible 与 Anthropic Messages；入口协议与上游协议任意组合 |
+| 跨协议转换 | 文本消息 / system / max_tokens / stop / usage / 流式事件双向转换；工具调用与多模态明确 400 |
+| 模型路由 | 公开模型名精确匹配、变体权重选择、显式 fallback；混合协议候选池可用 |
+| 请求体 | 上限 8 MiB，超限返回 HTTP 413；支持 chunked 请求体 |
+| 非流式响应 | 有界缓冲后回写，上限 16 MiB；上游 gzip 自动解压后以明文回写 |
+| SSE | 原始事件透传（同协议）或逐事件转换（跨协议）；响应开始后不切换 Provider；截断按客户端协议补错误终态 |
+| 失败降级 | 响应未开始时，网络异常及 408、429、5xx 切换下一候选；其他 4xx 不自动重试 |
+| 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
+| 限流 | 入口级 `rate-limit`（令牌桶）与 `max-concurrency`（在途上限），429 + Retry-After |
+| Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
+| 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
+| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/reload`、`/admin/console`；fail-closed（未配 key = 整体关闭） |
+| 配置热更新 | `POST /admin/reload`：校验失败不动运行时；成功后原子换代（在途请求不受影响） |
 
-集成测试已覆盖 JSON/SSE 转发、500/429 fallback、候选耗尽、SSE 断连取消、鉴权与 413 等路径。测试通过不等于生产级稳定性验收，Registry 关闭时在途请求等场景仍需继续补齐。
+集成测试覆盖：JSON/SSE 转发、500/408/429 降级、候选耗尽、SSE 断连取消、关闭时在途请求、鉴权、413、chunked/gzip/零长响应、双协议透传与跨协议转换、限流、热更新。
 
 ## 快速开始
 
@@ -124,7 +132,7 @@ java -Dferry.config=/path/to/ferry.yaml -jar target/ferry.jar
 FERRY_CONFIG=/path/to/ferry.yaml java -jar target/ferry.jar
 ```
 
-发起请求：
+发起请求（OpenAI 入口）：
 
 ```bash
 curl http://localhost:8080/v1/chat/completions \
@@ -137,6 +145,19 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
+Anthropic 入口（在 `model-apis` 里配 `protocol: anthropic`）：
+
+```bash
+curl http://localhost:8080/ant/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-ant-demo-0001" \
+  -d '{
+    "model": "claude-sonnet",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "你好"}]
+  }'
+```
+
 示例请求中的 `api-keys` 必须配置在对应的 `model-apis` 入口中。未配置 `api-keys` 时，入口不校验消费者 API Key。
 
 更完整的中台接入步骤与检查清单见 [接入指南](docs/product/access-guide.md)。
@@ -146,6 +167,26 @@ curl http://localhost:8080/v1/chat/completions \
 - `GET /healthz`：进程存活检查，不依赖上游服务。
 - `GET /readyz`：就绪检查，确认配置中的 Provider 连接客户端已初始化；不主动探测供应商 API。
 - 两个端点只接受 GET，其他方法返回 405。
+
+## 管理面
+
+在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则所有 `/admin` 路径返回 404）：
+
+| 端点 | 说明 |
+|---|---|
+| `GET /admin/usage` | 用量与延迟（api × model × service、消费者 keyHash 维度，JSON） |
+| `GET /admin/metrics` | Prometheus 文本格式 |
+| `GET /admin/status` | 运行状态（ready / inFlight / uptime） |
+| `GET /admin/config` | 当前生效配置（密钥掩码） |
+| `POST /admin/reload` | 热更新配置：校验失败返回 400 且运行时不变；成功后连接池与路由表原子换代 |
+| `GET /admin/console` | 单页控制台（浏览器访问，输入 admin key） |
+
+```bash
+# 用量
+curl -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/admin/usage
+# 热更新（改完 conf/ferry.yaml 之后）
+curl -X POST -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/admin/reload
+```
 
 ## 容器运行
 
@@ -163,7 +204,7 @@ docker run --rm -p 8080:8080 \
 
 ## 配置示例
 
-监听地址属于 Feat 框架配置；Ferry 业务配置只包含上游服务和模型 API 入口。
+监听地址属于 Feat 框架配置；Ferry 业务配置包含上游服务、模型 API 入口与管理面。
 
 ```yaml
 services:
@@ -174,10 +215,10 @@ services:
     timeout: 60s
     max-concurrency: 500
 
-  - name: deepseek
-    protocol: openai
-    base-url: https://api.deepseek.com/v1
-    api-key: REPLACE_WITH_DEEPSEEK_API_KEY
+  - name: claude
+    protocol: anthropic
+    base-url: https://api.anthropic.com
+    api-key: REPLACE_WITH_ANTHROPIC_API_KEY
 
 model-apis:
   - name: chat
@@ -185,23 +226,37 @@ model-apis:
     base-path: /
     api-keys:
       - sk-demo-client
+    rate-limit: 100          # 入口级 QPS（省略不限）
     models:
       - name: qwen-plus
         providers:
           - service: qwen
             weight: 100
-          - service: deepseek
-            model: deepseek-chat
-            weight: 30
     fallback:
       - service: deepseek
         model: deepseek-chat
+
+  - name: ant
+    protocol: anthropic
+    base-path: /ant
+    api-keys:
+      - sk-ant-demo-0001
+    models:
+      - name: claude-sonnet
+        providers:
+          - service: claude
+            model: claude-sonnet-4
+
+admin:
+  api-keys:
+    - sk-ferry-admin-0001    # 未配置则管理面整体关闭
 ```
 
-- `services` 描述上游连接：地址、凭证、超时和最大并发连接数。
-- `model-apis` 描述客户端入口：`base-path`、消费者 API Key、公开模型名及其 Provider 变体。
+- `services` 描述上游连接：协议、地址、凭证、超时和最大并发连接数。
+- `model-apis` 描述客户端入口：`base-path`、入口协议、消费者 API Key、限流、公开模型名及其 Provider 变体。
 - `providers[].model` 是发给上游的真实模型名；省略时使用公开模型名。
 - `fallback` 按配置顺序追加到候选链末尾，并对重复 Provider/模型组合去重。
+- 入口协议与上游协议任意组合：同协议透传，跨协议转换。
 
 完整配置见 [conf/ferry.yaml](conf/ferry.yaml)。字段与引用在启动时由 ConfigLoader 校验；未知字段或无效配置会导致启动失败。
 
@@ -215,11 +270,15 @@ ferry/
 │   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
-│   ├── controller/           # HTTP 入口与 Forwarder 执行层
+│   ├── controller/           # HTTP 入口、执行层（forward/）、管理面（admin/）
 │   ├── core/config/          # 配置模型与 YAML 加载校验
 │   ├── core/route/           # ModelRouter
+│   ├── metrics/              # UsageMetrics（用量与延迟统计）
+│   ├── protocol/             # 协议常量、接线表（Wire）
+│   ├── protocol/adapter/     # 跨协议转换（MessageConverter、StreamRelay）
 │   └── provider/             # ProviderConnection、ProviderRegistry
 ├── src/main/resources/feat.yaml
+├── src/main/resources/console.html  # 管理控制台单页
 ├── conf/ferry.yaml           # 业务配置示例
 ├── Dockerfile
 └── docker-compose.yml

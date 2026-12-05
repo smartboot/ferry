@@ -274,4 +274,112 @@ public class ConfigLoaderTest {
             Assert.assertTrue(e.getMessage().contains("重复"));
         }
     }
+
+    // ------------------------------------------------------------------ M2/M3 新字段
+
+    @Test
+    public void anthropicProtocolIsAcceptedForServicesAndApis() {
+        String yaml = ""
+                + "services:\n"
+                + "  - name: claude\n"
+                + "    protocol: anthropic\n"
+                + "    base-url: https://api.anthropic.com\n"
+                + "model-apis:\n"
+                + "  - name: ant\n"
+                + "    protocol: anthropic\n"
+                + "    models:\n"
+                + "      - name: m1\n"
+                + "        providers:\n"
+                + "          - service: claude\n";
+        FerryConfig config = ConfigLoader.load(yaml);
+        Assert.assertEquals("anthropic", config.services().values().iterator().next().protocol());
+        Assert.assertEquals("anthropic", config.modelApis().get(0).protocol());
+    }
+
+    @Test
+    public void unsupportedProtocolFailsFast() {
+        String yaml = MINIMAL.replace("    base-url: http://127.0.0.1:19181/v1\n",
+                "    base-url: http://127.0.0.1:19181/v1\n    protocol: gemini\n");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("不支持的协议应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("protocol"));
+        }
+    }
+
+    @Test
+    public void rateLimitAndConcurrencyAreLoaded() {
+        String yaml = MINIMAL + ""
+                + "    rate-limit: 100\n"
+                + "    max-concurrency: 50\n";
+        ModelApiConfig api = ConfigLoader.load(yaml).modelApis().get(0);
+        Assert.assertEquals(100, api.rateLimit());
+        Assert.assertEquals(50, api.maxConcurrency());
+    }
+
+    @Test
+    public void negativeRateLimitFailsFast() {
+        String yaml = MINIMAL + "    rate-limit: -1\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("负 rate-limit 应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("rate-limit"));
+        }
+    }
+
+    @Test
+    public void negativeMaxConcurrencyFailsFast() {
+        String yaml = MINIMAL + "    max-concurrency: -5\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("负 max-concurrency 应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("max-concurrency"));
+        }
+    }
+
+    @Test
+    public void adminSectionLoadsAndDefaultsToDisabled() {
+        Assert.assertFalse("没有 admin 段时管理面关闭", ConfigLoader.load(MINIMAL).admin().enabled());
+
+        String yaml = MINIMAL + "admin:\n  api-keys:\n    - sk-admin\n";
+        FerryConfig config = ConfigLoader.load(yaml);
+        Assert.assertTrue(config.admin().enabled());
+        Assert.assertEquals(1, config.admin().apiKeys().size());
+    }
+
+    @Test
+    public void emptyAdminKeyFailsFast() {
+        String yaml = MINIMAL + "admin:\n  api-keys:\n    - \"\"\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("空 admin key 应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("admin.api-keys"));
+        }
+    }
+
+    @Test
+    public void unknownAdminFieldFailsFast() {
+        String yaml = MINIMAL + "admin:\n  keys:\n    - sk\n";
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("admin 段未知字段应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("admin"));
+        }
+    }
+
+    @Test
+    public void reservedServiceNameFailsFast() {
+        String yaml = MINIMAL.replace("  - name: only\n", "  - name: \"-\"\n").replace("service: only", "service: \"-\"");
+        try {
+            ConfigLoader.load(yaml);
+            Assert.fail("保留服务名 - 应当报错");
+        } catch (ConfigException e) {
+            Assert.assertTrue(e.getMessage().contains("-"));
+        }
+    }
 }

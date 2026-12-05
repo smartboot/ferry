@@ -1,0 +1,307 @@
+/*
+ *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
+ *
+ *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
+ */
+
+package tech.smartboot.ferry.metrics;
+
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import tech.smartboot.feat.cloud.annotation.Bean;
+import tech.smartboot.ferry.core.config.ServiceConfig;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 进程内用量与延迟粗统计（M2：Token 粗统计与基础用量可见）。
+ * <p>
+ * 维度与口径：
+ * <ul>
+ *   <li><b>路由维度</b> {@code api × model × service}——回答"哪个入口的哪个模型走了哪个上游、
+ *       成功率多少、延迟多少、token 消耗多少"。<b>每个请求只在终态 service 行计数一次</b>；
+ *       一个候选都没连上的请求归到保留行 {@code service="-"}（ConfigLoader 禁止服务起名 "-"，
+ *       避免歧义）。</li>
+ *   <li><b>消费者维度</b> {@code api × keyHash}——key 只留 sha256 前 8 位，
+ *       审计能看到"是哪把 key"，但拿不回原文。</li>
+ *   <li>{@code inFlight} 是进程级 gauge，不分维度——它回答的是"现在有多少请求在路上"。</li>
+ * </ul>
+ * 计数口径：
+ * <ul>
+ *   <li>{@code requests}：终态请求数（进入转发层且已有终态）；</li>
+ *   <li>{@code retries}：候选切换次数（可重试状态码或网络错误导致的换上游）；</li>
+ *   <li>{@code upstreamFailures}：按"出错的候选"归到该 service 名下——统计哪个上游不稳；
+ *       终态 4xx 透传不算失败，只是终态；</li>
+ *   <li>{@code success}：终态 2xx；{@code failed}：终态非 2xx（含降级耗尽后的网关 502/503）；</li>
+ *   <li>token 只在上游响应带 usage 时可得（JSON 的 usage 字段 / SSE 的 usage 帧），
+ *       {@code withUsage} 反映覆盖率——不高不丢人，但要看得见。</li>
+ * </ul>
+ * 单进程内存计数，重启归零；不承诺精确计费，只承诺趋势可见。所有字段都是
+ * {@link AtomicLong}，读时快照——各字段之间可能有瞬间不一致，粗统计可接受。
+ */
+@Bean(value = "usageMetrics")
+public final class UsageMetrics {
+    /** 网关级行的 service 名（"一个候选都没连上"的归处）。ConfigLoader 禁止服务用它命名。 */
+    public static final String GATEWAY_ROW = ServiceConfig.RESERVED_NAME;
+    /** 不可见分隔符：api/model/service 名都不含它，拼接 key 不会歧义。 */
+    private static final String SEP = "\u0001";
+
+    private final long startedAtMillis = System.currentTimeMillis();
+    private final AtomicLong inFlight = new AtomicLong();
+    /** api × model × service -> 统计。key 用不可见分隔符拼接，维度值来自配置与请求体。 */
+    private final ConcurrentHashMap<String, UsageStat> byRoute = new ConcurrentHashMap<String, UsageStat>();
+    /** api × keyHash -> 统计。 */
+    private final ConcurrentHashMap<String, KeyStat> byKey = new ConcurrentHashMap<String, KeyStat>();
+
+    // ------------------------------------------------------------------ 记录
+
+    /**
+     * 请求进入转发层：inFlight +1，消费者维度计一次请求。终态由 {@link #requestCompleted} 对称收口。
+     */
+    public void requestStarted(String api, String model, String keyHash) {
+        inFlight.incrementAndGet();
+        keyStat(api, keyHash).requests.incrementAndGet();
+    }
+
+    /**
+     * 请求被网关拒绝（限流/并发上限，未进入转发层）：只计消费者维度，不动 inFlight。
+     */
+    public void requestRejected(String api, String keyHash) {
+        keyStat(api, keyHash).rejected.incrementAndGet();
+    }
+
+    /**
+     * 一个候选尝试失败（网络错误，或可重试状态码触发切换）：按出错候选的 service 归因。
+     */
+    public void upstreamAttemptFailed(String api, String model, String failedService) {
+        routeStat(api, model, failedService).upstreamFailures.incrementAndGet();
+    }
+
+    /**
+     * 候选切换：换下一个上游继续。
+     */
+    public void retrySwitch(String api, String model, String fromService) {
+        routeStat(api, model, fromService).retries.incrementAndGet();
+    }
+
+    /**
+     * 终态。status 是客户端最终收到的状态码（上游成功回包时是上游状态码，降级耗尽是网关自己的 502/503）。
+     * finalService 为 null 表示一个候选都没连上（归到保留行 {@link #GATEWAY_ROW}）。
+     * tokens 仅在解析到 usage 时非 null。
+     */
+    public void requestCompleted(String api, String model, String keyHash, String finalService,
+                                 int status, long durationMs, Long firstByteMs, long bytesOut,
+                                 Long promptTokens, Long completionTokens) {
+        inFlight.decrementAndGet();
+        UsageStat stat = routeStat(api, model, finalService == null ? GATEWAY_ROW : finalService);
+        stat.requests.incrementAndGet();
+        if (status >= 200 && status < 300) {
+            stat.success.incrementAndGet();
+        } else {
+            stat.failed.incrementAndGet();
+            keyStat(api, keyHash).failed.incrementAndGet();
+        }
+        long duration = Math.max(0, durationMs);
+        stat.durationSumMs.addAndGet(duration);
+        stat.durationCount.incrementAndGet();
+        stat.durationMaxMs.accumulateAndGet(duration, Math::max);
+        if (firstByteMs != null) {
+            long firstByte = Math.max(0, firstByteMs);
+            stat.firstByteSumMs.addAndGet(firstByte);
+            stat.firstByteCount.incrementAndGet();
+        }
+        stat.bytesOut.addAndGet(Math.max(0, bytesOut));
+        if (promptTokens != null && completionTokens != null) {
+            stat.withUsage.incrementAndGet();
+            stat.promptTokens.addAndGet(Math.max(0, promptTokens));
+            stat.completionTokens.addAndGet(Math.max(0, completionTokens));
+        }
+    }
+
+    // ------------------------------------------------------------------ 视图
+
+    /**
+     * {@code GET /admin/usage} 的 JSON 视图。
+     */
+    public String usageJson() {
+        JSONObject root = new JSONObject(new LinkedHashMap<String, Object>());
+        root.put("since", startedAtMillis);
+        root.put("uptimeSeconds", (System.currentTimeMillis() - startedAtMillis) / 1000);
+        root.put("inFlight", inFlight.get());
+
+        List<UsageStat> routes = new ArrayList<UsageStat>(byRoute.values());
+        routes.sort(Comparator.comparing((UsageStat s) -> s.api).thenComparing(s -> s.model)
+                .thenComparing(s -> s.service));
+        JSONArray routeArray = new JSONArray();
+        for (UsageStat stat : routes) {
+            routeArray.add(stat.toJson());
+        }
+        root.put("routes", routeArray);
+
+        List<KeyStat> keys = new ArrayList<KeyStat>(byKey.values());
+        keys.sort(Comparator.comparing((KeyStat s) -> s.api).thenComparing(s -> s.keyHash));
+        JSONArray keyArray = new JSONArray();
+        for (KeyStat stat : keys) {
+            keyArray.add(stat.toJson());
+        }
+        root.put("keys", keyArray);
+        return JSON.toJSONString(root, true);
+    }
+
+    /**
+     * {@code GET /admin/metrics} 的 Prometheus 文本视图。
+     * 指标名与标签维度和 JSON 视图一致，可被 Prometheus 抓取。
+     */
+    public String prometheus() {
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("# TYPE ferry_inflight gauge\n");
+        sb.append("ferry_inflight ").append(inFlight.get()).append('\n');
+        for (UsageStat stat : byRoute.values()) {
+            String labels = "api=\"" + escape(stat.api) + "\",model=\"" + escape(stat.model)
+                    + "\",service=\"" + escape(stat.service) + "\"";
+            sb.append("ferry_requests_total{").append(labels).append("} ").append(stat.requests.get()).append('\n');
+            sb.append("ferry_requests_success_total{").append(labels).append("} ").append(stat.success.get()).append('\n');
+            sb.append("ferry_requests_failed_total{").append(labels).append("} ").append(stat.failed.get()).append('\n');
+            sb.append("ferry_retries_total{").append(labels).append("} ").append(stat.retries.get()).append('\n');
+            sb.append("ferry_upstream_failures_total{").append(labels).append("} ")
+                    .append(stat.upstreamFailures.get()).append('\n');
+            if (stat.withUsage.get() > 0) {
+                sb.append("ferry_tokens_prompt_total{").append(labels).append("} ")
+                        .append(stat.promptTokens.get()).append('\n');
+                sb.append("ferry_tokens_completion_total{").append(labels).append("} ")
+                        .append(stat.completionTokens.get()).append('\n');
+            }
+            if (stat.durationCount.get() > 0) {
+                sb.append("ferry_duration_ms_avg{").append(labels).append("} ")
+                        .append(stat.durationSumMs.get() / stat.durationCount.get()).append('\n');
+                sb.append("ferry_duration_ms_max{").append(labels).append("} ")
+                        .append(stat.durationMaxMs.get()).append('\n');
+                sb.append("ferry_bytes_out_total{").append(labels).append("} ").append(stat.bytesOut.get()).append('\n');
+            }
+            if (stat.firstByteCount.get() > 0) {
+                sb.append("ferry_first_byte_ms_avg{").append(labels).append("} ")
+                        .append(stat.firstByteSumMs.get() / stat.firstByteCount.get()).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    public long startedAtMillis() {
+        return startedAtMillis;
+    }
+
+    public long totalInflight() {
+        return inFlight.get();
+    }
+
+    private UsageStat routeStat(String api, String model, String service) {
+        String key = api + SEP + model + SEP + service;
+        UsageStat stat = byRoute.get(key);
+        if (stat == null) {
+            stat = new UsageStat(api, model, service);
+            UsageStat existing = byRoute.putIfAbsent(key, stat);
+            return existing == null ? stat : existing;
+        }
+        return stat;
+    }
+
+    private KeyStat keyStat(String api, String keyHash) {
+        String key = api + SEP + keyHash;
+        KeyStat stat = byKey.get(key);
+        if (stat == null) {
+            stat = new KeyStat(api, keyHash);
+            KeyStat existing = byKey.putIfAbsent(key, stat);
+            return existing == null ? stat : existing;
+        }
+        return stat;
+    }
+
+    private static String escape(String value) {
+        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+    }
+
+    /** 路由维度的一组计数器。 */
+    static final class UsageStat {
+        final String api;
+        final String model;
+        final String service;
+        final AtomicLong requests = new AtomicLong();
+        final AtomicLong retries = new AtomicLong();
+        final AtomicLong upstreamFailures = new AtomicLong();
+        final AtomicLong success = new AtomicLong();
+        final AtomicLong failed = new AtomicLong();
+        final AtomicLong withUsage = new AtomicLong();
+        final AtomicLong promptTokens = new AtomicLong();
+        final AtomicLong completionTokens = new AtomicLong();
+        final AtomicLong durationSumMs = new AtomicLong();
+        final AtomicLong durationCount = new AtomicLong();
+        final AtomicLong durationMaxMs = new AtomicLong();
+        final AtomicLong firstByteSumMs = new AtomicLong();
+        final AtomicLong firstByteCount = new AtomicLong();
+        final AtomicLong bytesOut = new AtomicLong();
+
+        UsageStat(String api, String model, String service) {
+            this.api = api;
+            this.model = model;
+            this.service = service;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject(new LinkedHashMap<String, Object>());
+            json.put("api", api);
+            json.put("model", model);
+            json.put("service", service);
+            json.put("requests", requests.get());
+            json.put("success", success.get());
+            json.put("failed", failed.get());
+            json.put("retries", retries.get());
+            json.put("upstreamFailures", upstreamFailures.get());
+            long count = durationCount.get();
+            if (count > 0) {
+                json.put("avgDurationMs", durationSumMs.get() / count);
+                json.put("maxDurationMs", durationMaxMs.get());
+            }
+            long firstByte = firstByteCount.get();
+            if (firstByte > 0) {
+                json.put("avgFirstByteMs", firstByteSumMs.get() / firstByte);
+            }
+            json.put("bytesOut", bytesOut.get());
+            if (withUsage.get() > 0) {
+                json.put("withUsage", withUsage.get());
+                json.put("promptTokens", promptTokens.get());
+                json.put("completionTokens", completionTokens.get());
+            }
+            return json;
+        }
+    }
+
+    /** 消费者维度的一组计数器。 */
+    static final class KeyStat {
+        final String api;
+        final String keyHash;
+        final AtomicLong requests = new AtomicLong();
+        final AtomicLong rejected = new AtomicLong();
+        final AtomicLong failed = new AtomicLong();
+
+        KeyStat(String api, String keyHash) {
+            this.api = api;
+            this.keyHash = keyHash;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject(new LinkedHashMap<String, Object>());
+            json.put("api", api);
+            json.put("keyHash", keyHash);
+            json.put("requests", requests.get());
+            json.put("rejected", rejected.get());
+            json.put("failed", failed.get());
+            return json;
+        }
+    }
+}

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferry 控制台</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #1f2430; --sub: #6b7280;
+    --line: #e5e7eb; --accent: #2563eb; --ok: #059669; --bad: #dc2626; --warn: #d97706;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { background: var(--card); border-bottom: 1px solid var(--line);
+           padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--sub); font-size: 12px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; color: var(--sub); font-weight: 600;
+             text-transform: uppercase; letter-spacing: .04em; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+  .stat .label { color: var(--sub); font-size: 12px; }
+  .stat .value { font-size: 22px; font-weight: 600; margin-top: 2px; }
+  .stat .value.ok { color: var(--ok); } .stat .value.bad { color: var(--bad); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--sub); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  .scroll { overflow-x: auto; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type="password"] { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
+                           font-size: 13px; width: 240px; }
+  button { border: none; border-radius: 6px; padding: 7px 14px; font-size: 13px; cursor: pointer;
+           background: var(--accent); color: #fff; }
+  button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .msg { font-size: 13px; min-height: 20px; }
+  .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+         background: #eef2ff; color: #3730a3; }
+  .muted { color: var(--sub); }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111318; --card:#1a1e26; --ink:#e5e7eb; --sub:#8b93a3; --line:#2a303c;
+            --accent:#3b82f6; }
+    .tag { background:#1e293b; color:#a5b4fc; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ferry · 智渡 控制台</h1>
+  <span class="sub">用量 / 路由 / 热更新 —— 单进程内存态，重启归零</span>
+  <span style="flex:1"></span>
+  <input id="adminKey" type="password" placeholder="admin api-key">
+  <button id="btnRefresh">刷新</button>
+</header>
+<main>
+  <div class="card">
+    <div class="toolbar">
+      <button id="btnReload">热更新配置（POST /admin/reload）</button>
+      <span class="msg" id="reloadMsg"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>运行状态</h2>
+    <div class="stats" id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>用量与延迟（api × model × service）</h2>
+    <div class="scroll"><table id="routes">
+      <thead><tr>
+        <th>入口</th><th>模型</th><th>服务</th>
+        <th class="num">请求</th><th class="num">成功</th><th class="num">失败</th>
+        <th class="num">切换</th><th class="num">上游故障</th>
+        <th class="num">tokens 入/出</th><th class="num">均延迟</th><th class="num">首字</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h2>消费者 key（sha256 前 8 位）</h2>
+    <div class="scroll"><table id="keys">
+      <thead><tr>
+        <th>入口</th><th>keyHash</th>
+        <th class="num">请求</th><th class="num">被拒</th><th class="num">失败</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+
+  <div class="card">
+    <h2>当前配置</h2>
+    <div class="scroll"><table id="config">
+      <thead><tr><th>入口</th><th>base-path</th><th>鉴权</th><th>模型 → 服务变体</th><th>限流</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+</main>
+<script>
+(function () {
+  var keyInput = document.getElementById('adminKey');
+  keyInput.value = sessionStorage.getItem('ferryAdminKey') || '';
+  keyInput.addEventListener('change', function () {
+    sessionStorage.setItem('ferryAdminKey', keyInput.value);
+    refresh();
+  });
+  document.getElementById('btnRefresh').addEventListener('click', refresh);
+  document.getElementById('btnReload').addEventListener('click', reload);
+
+  function auth() { return 'Bearer ' + keyInput.value; }
+
+  function fetchJson(path, options) {
+    return fetch(path, Object.assign({ headers: { 'Authorization': auth() } }, options))
+      .then(function (response) {
+        if (response.status === 404) {
+          throw new Error('404：管理面未启用或 key 不正确');
+        }
+        if (!response.ok) {
+          return response.text().then(function (text) { throw new Error('HTTP ' + response.status + ' ' + text); });
+        }
+        return response.json();
+      });
+  }
+
+  function el(id) { return document.getElementById(id); }
+
+  function num(value) { return value === undefined || value === null ? '—' : String(value); }
+
+  function refresh() {
+    Promise.all([
+      fetchJson('/admin/status'),
+      fetchJson('/admin/usage'),
+      fetchJson('/admin/config')
+    ]).then(function (results) {
+      renderStatus(results[0]);
+      renderUsage(results[1]);
+      renderConfig(results[2]);
+    }).catch(function (error) {
+      document.querySelectorAll('.msg').forEach(function (node) { });
+      el('status').innerHTML = '<div class="msg bad">' + error.message + '</div>';
+    });
+  }
+
+  function renderStatus(status) {
+    var ready = status.ready;
+    el('status').innerHTML =
+      stat('ready', ready ? 'ready' : 'not ready', ready ? 'ok' : 'bad') +
+      stat('在途请求', status.inFlight, status.inFlight > 0 ? '' : '') +
+      stat('运行时长', Math.floor(status.uptimeSeconds / 60) + ' 分钟') +
+      stat('services', status.services) +
+      stat('model-apis', status.modelApis) +
+      stat('管理面', status.adminEnabled ? 'on' : 'off', status.adminEnabled ? 'ok' : 'bad');
+  }
+
+  function stat(label, value, cls) {
+    return '<div class="stat"><div class="label">' + label + '</div>' +
+      '<div class="value ' + (cls || '') + '">' + value + '</div></div>';
+  }
+
+  function renderUsage(usage) {
+    var routes = el('routes').querySelector('tbody');
+    routes.innerHTML = '';
+    (usage.routes || []).forEach(function (route) {
+      var tokens = route.withUsage === undefined
+        ? '—' : num(route.promptTokens) + ' / ' + num(route.completionTokens);
+      append(routes, [
+        route.api, route.model,
+        route.service === '-' ? '<span class="muted">-（网关）</span>' : route.service,
+        num(route.requests), num(route.success), num(route.failed),
+        num(route.retries), num(route.upstreamFailures),
+        tokens, num(route.avgDurationMs) + 'ms', num(route.avgFirstByteMs) + 'ms'
+      ]);
+    });
+    var keys = el('keys').querySelector('tbody');
+    keys.innerHTML = '';
+    (usage.keys || []).forEach(function (key) {
+      append(keys, [key.api, key.keyHash || '—', num(key.requests), num(key.rejected), num(key.failed)]);
+    });
+  }
+
+  function renderConfig(config) {
+    var body = el('config').querySelector('tbody');
+    body.innerHTML = '';
+    (config.modelApis || []).forEach(function (api) {
+      var variants = (api.models || []).map(function (model) {
+        var providers = (model.providers || []).map(function (variant) {
+          return variant.service + (variant.model !== model.name ? '（' + variant.model + '）' : '');
+        }).join('，');
+        return model.name + ' → ' + providers;
+      }).join('<br>');
+      append(body, [
+        api.name, api.basePath,
+        api.authEnabled ? '<span class="tag">key</span>' : '<span class="muted">无</span>',
+        variants, api.rateLimit ? api.rateLimit + ' QPS' + (api.maxConcurrency ? '，并发 ' + api.maxConcurrency : '') : (api.maxConcurrency ? '并发 ' + api.maxConcurrency : '<span class="muted">不限</span>')
+      ]);
+    });
+  }
+
+  function append(tbody, cells) {
+    var row = document.createElement('tr');
+    cells.forEach(function (value, index) {
+      var cell = document.createElement('td');
+      if (index >= 3) cell.className = 'num';
+      cell.innerHTML = value;
+      row.appendChild(cell);
+    });
+    tbody.appendChild(row);
+  }
+
+  function reload() {
+    var msg = el('reloadMsg');
+    msg.className = 'msg';
+    msg.textContent = 'reload 中…';
+    fetch('/admin/reload', { method: 'POST', headers: { 'Authorization': auth() } })
+      .then(function (response) { return response.json().then(function (json) { return { status: response.status, json: json }; }); })
+      .then(function (result) {
+        if (result.json.success) {
+          msg.className = 'msg ok';
+          msg.textContent = result.json.message;
+          refresh();
+        } else {
+          msg.className = 'msg bad';
+          msg.textContent = result.json.error || 'reload 失败';
+        }
+      })
+      .catch(function (error) {
+        msg.className = 'msg bad';
+        msg.textContent = error.message;
+      });
+  }
+
+  if (keyInput.value) refresh();
+})();
+</script>
+</body>
+</html>

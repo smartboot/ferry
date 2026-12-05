@@ -95,7 +95,7 @@ Gateway Core
 
 同一个 Provider Driver 可以服务多个 Provider 实例；多个不同厂商也可能都使用 OpenAI-compatible Driver。客户端协议与上游协议也不必相同。
 
-M1 只实现 OpenAI-compatible 客户端入口和 OpenAI-compatible 上游 Driver，走透明代理路径。跨协议转换只定义架构边界，等第二种协议的真实需求和语义范围明确后再实现，不提前建立庞大的通用消息模型。
+已实现两种客户端入口协议（OpenAI-compatible、Anthropic Messages）与两种上游协议的任意组合：同协议走透明代理路径（保留原始请求/响应字节与 SSE 事件语义）；跨协议走 Protocol Adapter（`protocol/adapter`：非流式语义转换 + 流式逐事件转换，无法无损映射的语义明确报错）。跨协议转换范围刻意克制（文本消息、system、采样参数、stop、usage），不建立庞大的通用消息模型。
 
 ## 6. 推荐代码包边界
 

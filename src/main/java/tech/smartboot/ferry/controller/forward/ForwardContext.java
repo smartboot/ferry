@@ -8,27 +8,57 @@ package tech.smartboot.ferry.controller.forward;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.server.HttpRequest;
+import tech.smartboot.ferry.provider.ProviderConnection;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Mutable state belonging to exactly one downstream request.
+ * <p>
+ * 除转发状态机外，还承载计量与访问日志需要的终态信息（状态码、最终 service、
+ * 首字延迟、字节数、token），在 {@code finish/writeFailure} 收口时一次性读走。
  */
 public final class ForwardContext {
     final HttpRequest request;
     final JSONObject payload;
     final CompletableFuture<Void> future;
+    /** 入口名 / 公开模型名 / keyHash，指标与日志的归因维度。 */
+    final RequestInfo info;
+    final long startedNanos;
     final AtomicBoolean finished = new AtomicBoolean();
     private final AtomicInteger generation = new AtomicInteger();
+    /** 响应字节累计（写多少给客户端记多少）。 */
+    final AtomicLong bytesOut = new AtomicLong();
     volatile HttpRest rest;
     volatile boolean responseStarted;
+    /** 首字节时间戳（首个响应字节提交给客户端时记一次，nanos；0 = 尚未发生）。 */
+    private volatile long firstByteNanos;
+    /** 客户端最终收到的状态码；0 = 上游响应头还没到。 */
+    private volatile int finalStatus;
+    /** 终态 service（当前候选名）；null = 一个候选都没连上。 */
+    private volatile String currentService;
+    /**
+     * 当前候选尝试绑定的上游连接（持有着它的在途计数）。绑定/释放都在本对象锁内串行，
+     * 保证每次 acquire 恰好配对一次 release——热更新退役连接靠它安全排干。
+     */
+    private ProviderConnection boundConnection;
+    /** 终态 token（解析到 usage 时设置；null = 无 usage）。 */
+    private volatile long[] tokens;
+    /** 跨协议请求体转换缓存（按上游模型名；见 {@link #convertedPayload}）。 */
+    private final Map<String, JSONObject> convertedPayloads = new HashMap<String, JSONObject>();
 
-    public ForwardContext(HttpRequest request, JSONObject payload, CompletableFuture<Void> future) {
+    public ForwardContext(HttpRequest request, JSONObject payload, CompletableFuture<Void> future,
+                          RequestInfo info, long startedNanos) {
         this.request = request;
         this.payload = payload;
         this.future = future;
+        this.info = info;
+        this.startedNanos = startedNanos;
     }
 
     int nextGeneration() {
@@ -44,14 +74,136 @@ public final class ForwardContext {
         return true;
     }
 
-    synchronized HttpRest cancel() {
-        if (!finished.compareAndSet(false, true)) {
-            return null;
-        }
+    /**
+     * 拿走终态收口权（true = 本次调用方负责记账，之后任何路径都不会再记），
+     * 与 {@link #finished} 的 CAS 等价，只是把"归属权"说清楚了。
+     */
+    synchronized boolean acquire() {
+        return finished.compareAndSet(false, true);
+    }
+
+    /** 当前在途 rest 的快照（可能为 null：还没挂上或已被收走）。 */
+    synchronized HttpRest restSnapshot() {
         return rest;
     }
 
     boolean isCurrent(int value) {
         return generation.get() == value && !finished.get();
+    }
+
+    /**
+     * 候选尝试登记：归因当前 service（终态归属），并持有连接的在途计数。
+     * 返回 false = 请求已终态（不要再往下走；这次调用没有 acquire，无需清理）。
+     */
+    synchronized boolean bindAttempt(ProviderConnection connection) {
+        if (finished.get()) {
+            return false;
+        }
+        this.boundConnection = connection;
+        connection.acquire();
+        return true;
+    }
+
+    /**
+     * 释放当前绑定的连接计数（换候选 / 尝试早夭时调用）。expected 是本次尝试的连接：
+     * 若 ctx 里绑定的已是别的（说明本连接已通过其他路径释放），本次调用是空操作——
+     * 这是"每次 acquire 恰好一次 release"不破的关键。
+     */
+    synchronized void releaseAttempt(ProviderConnection expected) {
+        if (boundConnection == expected) {
+            boundConnection = null;
+            expected.release();
+        }
+    }
+
+    /**
+     * 释放任何仍在绑定的连接计数（终态收口时调用，只可能有一个）。
+     */
+    synchronized void releaseBound() {
+        ProviderConnection current = boundConnection;
+        if (current != null) {
+            boundConnection = null;
+            current.release();
+        }
+    }
+
+    /**
+     * 跨协议请求体的转换缓存（按上游模型名）。同名上游模型的多个候选共享一次转换；
+     * 返回的对象<b>只读</b>——转发层只做序列化，不改它。
+     */
+    synchronized JSONObject convertedPayload(String upstreamModel,
+                                             java.util.function.Function<String, JSONObject> converter) {
+        String key = upstreamModel;
+        JSONObject cached = convertedPayloads.get(key);
+        if (cached == null) {
+            cached = converter.apply(key);
+            convertedPayloads.put(key, cached);
+        }
+        return cached;
+    }
+
+    /**
+     * 候选尝试登记：归因当前 service（终态归属）。
+     */
+    void attemptService(String service) {
+        this.currentService = service;
+    }
+
+    /**
+     * 上游响应头提交给客户端前登记终态状态码与首字时间（只记一次）。
+     */
+    void responseSubmitted(int status) {
+        if (finalStatus == 0) {
+            finalStatus = status;
+            firstByteNanos = System.nanoTime();
+        } else {
+            finalStatus = status;
+        }
+    }
+
+    /**
+     * 终态状态码兜底（网关自己写错误响应的路径，不经过上游响应头）。
+     */
+    void gatewayStatus(int status) {
+        finalStatus = status;
+    }
+
+    /**
+     * 登记解析到的 usage（prompt, completion）。
+     */
+    void usageTokens(long promptTokens, long completionTokens) {
+        this.tokens = new long[]{promptTokens, completionTokens};
+    }
+
+    long durationMs() {
+        return (System.nanoTime() - startedNanos) / 1_000_000L;
+    }
+
+    /**
+     * 候选尝试次数（含终态那次）。
+     */
+    int attempts() {
+        return generation.get();
+    }
+
+    Long firstByteMs() {
+        long value = firstByteNanos;
+        return value == 0 ? null : (value - startedNanos) / 1_000_000L;
+    }
+
+    int finalStatus() {
+        return finalStatus;
+    }
+
+    String currentService() {
+        return currentService;
+    }
+
+    Long promptTokens() {
+        return tokens == null ? null : tokens[0];
+    }
+
+    Long completionTokens() {
+        return tokens == null ? null : tokens[1];
     }
 }

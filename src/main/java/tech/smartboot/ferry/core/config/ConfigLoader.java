@@ -9,6 +9,7 @@ package tech.smartboot.ferry.core.config;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import tech.smartboot.ferry.protocol.Protocol;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -79,6 +80,10 @@ public final class ConfigLoader {
                 errors.add(at + ".name 不能为空");
                 continue;
             }
+            if (ServiceConfig.RESERVED_NAME.equals(name)) {
+                errors.add(at + ".name 不能叫 \"" + ServiceConfig.RESERVED_NAME + "\"（用量统计的网关级保留行）");
+                continue;
+            }
             if (services.containsKey(name)) {
                 errors.add(at + ".name 重复: " + name);
                 continue;
@@ -88,9 +93,8 @@ public final class ConfigLoader {
                 continue;
             }
             String protocol = str(node.get("protocol"), "openai");
-            if (!"openai".equals(protocol)) {
-                errors.add(at + ".protocol 目前只支持 openai（接 " + protocol
-                        + " 需要先做消息体映射）");
+            if (!Protocol.supported(protocol)) {
+                errors.add(at + ".protocol 目前支持 openai / anthropic，不支持: " + protocol);
                 continue;
             }
             int timeoutMs = durationMs(node.get("timeout"), 60000);
@@ -124,6 +128,8 @@ public final class ConfigLoader {
             }
         }
 
+        AdminConfig admin = parseAdmin(root, errors);
+
         if (!errors.isEmpty()) {
             StringBuilder sb = new StringBuilder("配置校验失败（").append(errors.size()).append(" 项）：");
             for (String error : errors) {
@@ -133,8 +139,36 @@ public final class ConfigLoader {
         }
 
         FerryConfig config = new FerryConfig();
-        config.populate(services, modelApis);
+        config.populate(services, modelApis, admin);
         return config;
+    }
+
+    // ------------------------------------------------------------------ 管理面
+
+    /**
+     * admin 段可整体缺省（管理面关闭）。只认 api-keys 一个字段。
+     */
+    private static AdminConfig parseAdmin(Map<String, Object> root, List<String> errors) {
+        if (!root.containsKey("admin")) {
+            return new AdminConfig(new ArrayList<String>());
+        }
+        Map<String, Object> node = asMap(root.get("admin"));
+        checkKeys(node, "admin", errors, "api-keys");
+        List<String> apiKeys = new ArrayList<String>();
+        List<Object> apiKeyList = asList(node.get("api-keys"));
+        for (int i = 0; i < apiKeyList.size(); i++) {
+            String key = str(apiKeyList.get(i), "");
+            if (key.isEmpty()) {
+                errors.add("admin.api-keys[" + i + "] 不能为空字符串");
+                continue;
+            }
+            if (apiKeys.contains(key)) {
+                errors.add("admin.api-keys[" + i + "] 重复");
+                continue;
+            }
+            apiKeys.add(key);
+        }
+        return new AdminConfig(apiKeys);
     }
 
     // ------------------------------------------------------------------ 模型 API
@@ -142,7 +176,8 @@ public final class ConfigLoader {
     private static ModelApiConfig parseModelApi(Map<String, Object> node, String at,
                                                 Map<String, ServiceConfig> services, List<String> errors,
                                                 List<String> apiNames, List<String> basePaths) {
-        checkKeys(node, at, errors, "name", "protocol", "base-path", "api-keys", "models", "fallback");
+        checkKeys(node, at, errors, "name", "protocol", "base-path", "api-keys", "models", "fallback",
+                "rate-limit", "max-concurrency");
         String name = str(node.get("name"), "");
         if (name.isEmpty()) {
             errors.add(at + ".name 不能为空");
@@ -168,8 +203,8 @@ public final class ConfigLoader {
         basePaths.add(normalized);
 
         String protocol = str(node.get("protocol"), "openai");
-        if (!"openai".equals(protocol)) {
-            errors.add(at + ".protocol 目前只支持 openai");
+        if (!Protocol.supported(protocol)) {
+            errors.add(at + ".protocol 目前支持 openai / anthropic，不支持: " + protocol);
         }
 
         // 消费者 apiKey：空列表/缺省 = 不鉴权。错误信息只露前 4 位，密钥全文不进日志
@@ -186,6 +221,16 @@ public final class ConfigLoader {
                 continue;
             }
             apiKeys.add(key);
+        }
+
+        // 入口级限流：0/省略 = 不限。负数在这里拦住，不让"配错变成不限流"。
+        int rateLimit = intVal(node.get("rate-limit"), 0);
+        int maxConcurrency = intVal(node.get("max-concurrency"), 0);
+        if (rateLimit < 0) {
+            errors.add(at + ".rate-limit 必须是非负整数（QPS，0 = 不限）");
+        }
+        if (maxConcurrency < 0) {
+            errors.add(at + ".max-concurrency 必须是非负整数（在途上限，0 = 不限）");
         }
 
         List<ModelConfig> models = new ArrayList<ModelConfig>();
@@ -283,7 +328,7 @@ public final class ConfigLoader {
             fallback.add(new FallbackConfig(serviceName, model));
         }
 
-        return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback);
+        return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback, rateLimit, maxConcurrency);
     }
 
     /**

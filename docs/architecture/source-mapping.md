@@ -1,6 +1,17 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
+>
+> **2026-12 增补**：M2 / M3 交付后，本文的历史审计段落（§2–§7）保留为 M1 阶段的记录；当前事实以本节为准：
+>
+> - **协议**：`protocol/` 包落地——`Protocol`（协议常量）、`Wire`（协议接线表）、`protocol/adapter/`（`MessageConverter` 非流式语义转换 + `StreamRelay` 四方向流式转换）。客户端协议与上游协议任意组合；同协议字节透传，跨协议转换；工具调用/多模态明确 400（§3.5 的"只允许 openai"已过时）。
+> - **Provider Driver 边界**：`ProviderConnection` 按 `ServiceConfig.protocol` 构建端点客户端并携带对应鉴权头（openai：Bearer；anthropic：`x-api-key` + `anthropic-version`）；执行层仍直接依赖 Feat HttpPost，Driver SPI 仍属后续。
+> - **治理面**：`metrics/UsageMetrics`（用量/延迟/keyHash 审计，in-process gauge）、`controller/RequestLimiter`（入口级 QPS 令牌桶 + 在途上限）、`controller/admin/AdminController`（usage/metrics/status/config/reload/console，fail-closed 鉴权）。
+> - **路由装配**：静态路由（健康与管理面）用 Feat Cloud 注解——`@Controller` + `@RequestMapping` 方法**返回 RouterHandler**（生成代码注册为精确路由，精确分支优先于数据面 `/*` 通配）。数据面路由表独立为 `@Bean("routerTable")`：model-apis 配置驱动、volatile 整体替换。Controller 实例不进 Bean 容器（生成代码证据：@Bean 走 `addBean`，@Controller 不走），所以两个 Controller 互不引用、只依赖 @Bean。
+> - **热更新**：`ProviderRegistry.reload`（新一代连接构建→原子替换→旧代 retire；在途请求按 `ProviderConnection` 引用计数排干后关闭）+ `RouterTable.applyConfig`（volatile 路由表重建）。`AdminController.reloadNow` 编排：先换连接池、再换路由表；管理面视图与鉴权从 `ProviderRegistry.config()` 读当前快照（换代后立即新鲜）。
+> - **转发层收口**：`Forwarder.recordCompletion` 是每请求唯一终态出口（指标 + 访问日志 + 准入租约释放 + 连接引用释放）；`ForwardContext` 的 acquire/release 归属权经过 synchronized 串行，热更新换代不会切断在途流。
+> - **测试**：40+ 项，新增 `EdgeCaseForwardingTest`、`OpenAiEndpointsTest`、`AdminEndpointsTest`、`RateLimitTest`、`ReloadTest`、`UsageMetricsTest`、`MessageConverterTest`、`StreamRelayTest`、`AnthropicProtocolTest`，以及真容器冒烟 `ContainerBootstrapTest`（`FeatCloud.cloudServer` 完整启动，验证注解装配链路）。集成测试用共享装配器 `GatewayTestHarness` 镜像注解装配语义。
+>
 > 当前实现复核：`master`，SSE 断连与截断检测提交 `8724b9b7ef3597654a76eddae1a6f286d317a6a1`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过；已验证客户端断连取消上游 SSE，以及上游缺少 `[DONE]` 时向客户端发送异常终态。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。

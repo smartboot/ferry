@@ -44,11 +44,14 @@ public final class MockUpstream {
      */
     private final AtomicReference<String> lastBody = new AtomicReference<String>("");
     private final AtomicReference<String> lastPath = new AtomicReference<String>("");
+    private final AtomicReference<String> lastAuth = new AtomicReference<String>("");
+    private final AtomicReference<String> lastAnthropicHeaders = new AtomicReference<String>("");
     private final CountDownLatch streamingRequestReceived = new CountDownLatch(1);
     private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
     private boolean gzipResponse;
     private boolean emptyResponse;
+    private boolean anthropicResponse;
 
     private MockUpstream() {
     }
@@ -62,6 +65,20 @@ public final class MockUpstream {
      */
     public String lastPath() {
         return lastPath.get();
+    }
+
+    /**
+     * 最近一次收到的 Authorization 头（openai 驱动应该发 Bearer）。
+     */
+    public String lastAuth() {
+        return lastAuth.get();
+    }
+
+    /**
+     * 最近一次收到的 anthropic 鉴权头（"x-api-key=...,version=..."；anthropic 驱动应该发这两个）。
+     */
+    public String lastAnthropicHeaders() {
+        return lastAnthropicHeaders.get();
     }
 
     public HttpServer server() {
@@ -98,14 +115,35 @@ public final class MockUpstream {
      * 零长度响应体专项：200 + Content-Length: 0。
      */
     public static MockUpstream startEmptyBody(final int port, final String name) {
-        return start(port, name, false, 0, false, true);
+        return start(port, name, false, 0, false, true, false);
+    }
+
+    /**
+     * Anthropic Messages 形态的上游：非流式返回 message JSON（content blocks + usage），
+     * 流式返回 message_start → content_block_delta* → message_delta → message_stop 事件。
+     */
+    public static MockUpstream startAnthropic(final int port, final String name) {
+        return start(port, name, false, 0, false, false, true);
+    }
+
+    private static MockUpstream start(final int port, final String name, final boolean fail) {
+        return start(port, name, fail, 0, false, false, false);
+    }
+
+    /**
+     * @param failStatus 大于 0 时优先于 {@code fail}，直接返回该 HTTP 状态码
+     */
+    public static MockUpstream start(final int port, final String name, final boolean fail, final int failStatus) {
+        return start(port, name, fail, failStatus, false, false, false);
     }
 
     private static MockUpstream start(final int port, final String name, final boolean fail,
-                                      final int failStatus, final boolean gzip, final boolean empty) {
+                                      final int failStatus, final boolean gzip, final boolean empty,
+                                      final boolean anthropic) {
         final MockUpstream mock = new MockUpstream();
         mock.gzipResponse = gzip;
         mock.emptyResponse = empty;
+        mock.anthropicResponse = anthropic;
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
         mock.server = Feat.httpServer(options).httpHandler(new HttpHandler() {
@@ -121,6 +159,9 @@ public final class MockUpstream {
                     String body = new String(raw, UTF8);
                     mock.lastBody.set(body);
                     mock.lastPath.set(request.getRequestURI());
+                    mock.lastAuth.set(nullToEmpty(request.getHeader("Authorization")));
+                    mock.lastAnthropicHeaders.set("x-api-key=" + nullToEmpty(request.getHeader("x-api-key"))
+                            + ",version=" + nullToEmpty(request.getHeader("anthropic-version")));
                     JSONObject payload = JSON.parseObject(body);
                     int status = failStatus > 0 ? failStatus : (fail ? 500 : 0);
                     if (status > 0) {
@@ -136,7 +177,13 @@ public final class MockUpstream {
                     String model = payload == null ? "" : payload.getString("model");
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
                     String path = request.getRequestURI();
-                    if (mock.gzipResponse) {
+                    if (mock.anthropicResponse) {
+                        if (stream) {
+                            writeAnthropicSse(request, model);
+                        } else {
+                            writeJson(request, 200, anthropicMessage(model), name);
+                        }
+                    } else if (mock.gzipResponse) {
                         writeGzip(request, model, name);
                     } else if (path.endsWith("/embeddings")) {
                         writeJson(request, 200, embedding(model), name);
@@ -160,6 +207,53 @@ public final class MockUpstream {
         });
         mock.server.listen(port);
         return mock;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String anthropicMessage(String model) {
+        return "{\"id\":\"msg-mock\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"" + model + "\","
+                + "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],"
+                + "\"stop_reason\":\"end_turn\",\"stop_sequence\":null,"
+                + "\"usage\":{\"input_tokens\":3,\"output_tokens\":5}}";
+    }
+
+    /**
+     * 标准 Anthropic SSE 序列：message_start → content_block_start → 3×content_block_delta →
+     * content_block_stop → message_delta（stop_reason + usage）→ message_stop。
+     */
+    private static void writeAnthropicSse(HttpRequest request, String model) {
+        HttpResponse response = request.getResponse();
+        try {
+            response.setHttpStatus(200, "OK");
+            response.setHeader("Content-Type", "text/event-stream;charset=utf-8");
+            response.setHeader("Cache-Control", "no-cache");
+            response.write(("event: message_start\n"
+                    + "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-mock\",\"type\":\"message\","
+                    + "\"role\":\"assistant\",\"model\":\"" + model + "\",\"content\":[],\"stop_reason\":null,"
+                    + "\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n").getBytes(UTF8));
+            response.write(("event: content_block_start\n"
+                    + "data: {\"type\":\"content_block_start\",\"index\":0,"
+                    + "\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n").getBytes(UTF8));
+            for (int i = 0; i < 3; i++) {
+                response.write(("event: content_block_delta\n"
+                        + "data: {\"type\":\"content_block_delta\",\"index\":0,"
+                        + "\"delta\":{\"type\":\"text_delta\",\"text\":\"part" + i + "\"}}\n\n").getBytes(UTF8));
+            }
+            response.write(("event: content_block_stop\n"
+                    + "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n").getBytes(UTF8));
+            response.write(("event: message_delta\n"
+                    + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\","
+                    + "\"stop_sequence\":null},\"usage\":{\"output_tokens\":5}}\n\n").getBytes(UTF8));
+            response.write(("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n").getBytes(UTF8));
+            response.getOutputStream().flush();
+        } catch (IOException ignored) {
+            // 客户端提前断开时忽略
+        } finally {
+            response.close();
+        }
     }
 
     private static void writeEmpty(HttpRequest request, String name) {
