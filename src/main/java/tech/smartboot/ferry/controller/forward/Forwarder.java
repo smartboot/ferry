@@ -191,10 +191,6 @@ public final class Forwarder {
     }
 
     /**
-     * Retry only transient upstream statuses. Authentication, malformed requests
-     * and unsupported endpoints are not repaired by sending the same request elsewhere.
-     */
-    /**
      * Detects the OpenAI Chat Completions terminal event without parsing or changing
      * the bytes relayed to the client. SSE lines may be split across network chunks.
      */
@@ -234,6 +230,10 @@ public final class Forwarder {
         }
     }
 
+    /**
+     * Retry only transient upstream statuses. Authentication, malformed requests
+     * and unsupported endpoints are not repaired by sending the same request elsewhere.
+     */
     private static boolean retryableStatus(int status) {
         return status == 408 || status == 429 || (status >= 500 && status < 600);
     }
