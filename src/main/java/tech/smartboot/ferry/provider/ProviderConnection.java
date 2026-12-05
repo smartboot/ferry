@@ -90,14 +90,14 @@ public final class ProviderConnection {
     /**
      * 在途计数 +1。转发层每次用本连接发起一次候选尝试配对一次 release。
      */
-    void acquire() {
+    public void acquire() {
         inflight.incrementAndGet();
     }
 
     /**
      * 在途计数 -1；归零且已退役则关闭本连接（幂等）。
      */
-    void release() {
+    public void release() {
         if (inflight.decrementAndGet() == 0 && retired.get()) {
             close();
         }

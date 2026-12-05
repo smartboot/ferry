@@ -40,7 +40,11 @@ public final class ProviderRegistry {
     /**
      * 当前生效配置。volatile：reload 在锁内换值，但请求线程（管理面视图、鉴权）
      * 是无锁读——没有可见性保证的话，读线程可能一直看到旧快照。
+     * {@code @Autowired}：容器装配阶段注入初始快照（Bean 名 "config"，order=0
+     * 先于本 Bean 完成装载）；缺了注解 feat-cloud 不会生成 setConfig 注入，
+     * 启动时这里的值是 null。
      */
+    @Autowired
     private volatile FerryConfig config;
 
     private volatile Map<String, ProviderConnection> connections = Collections.emptyMap();
@@ -163,7 +167,13 @@ public final class ProviderRegistry {
                 return thread;
             }
         });
-        channelGroup = AsynchronousChannelGroup.withThreadPool(ioExecutor);
+        try {
+            channelGroup = AsynchronousChannelGroup.withThreadPool(ioExecutor);
+        } catch (IOException e) {
+            ioExecutor.shutdownNow();
+            ioExecutor = null;
+            throw new IllegalStateException("创建上游 IO 线程组失败", e);
+        }
     }
 
     private Map<String, ProviderConnection> build(FerryConfig source) {

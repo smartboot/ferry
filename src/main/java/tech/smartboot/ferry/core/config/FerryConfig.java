@@ -93,6 +93,7 @@ public final class FerryConfig {
         }
         this.services = loaded.services;
         this.modelApis = loaded.modelApis;
+        this.admin = loaded.admin;
         printSummary(path);
     }
 

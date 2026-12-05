@@ -592,7 +592,9 @@ public abstract class StreamRelay {
                 } else if ("content_block_delta".equals(type)) {
                     JSONObject delta = json.getJSONObject("delta");
                     if (delta != null && "text_delta".equals(delta.getString("type"))) {
-                        chunk(delta.getString("text"), null);
+                        JSONObject contentDelta = new JSONObject();
+                        contentDelta.put("content", delta.getString("text"));
+                        chunk(contentDelta, null);
                     }
                 } else if ("message_delta".equals(type)) {
                     JSONObject delta = json.getJSONObject("delta");
