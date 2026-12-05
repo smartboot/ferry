@@ -70,7 +70,31 @@ public class GatewayController {
                 router.route(prefix + endpoint, handler);
             }
         }
+        router.route("/*", notFoundHandler());
         return router;
+    }
+
+    private static RouterHandler notFoundHandler() {
+        return new RouterHandler() {
+            @Override
+            public void onHeaderComplete(HttpEndpoint request) throws IOException {
+                Responder.error(request, 404, "unknown path: " + request.getRequestURI(),
+                        "invalid_request_error", "not_found");
+            }
+
+            @Override
+            public void handle(Context ctx) {
+            }
+
+            @Override
+            public void handle(Context ctx, CompletableFuture<Void> future) {
+                future.complete(null);
+            }
+
+            @Override
+            public void onClose(HttpEndpoint request) {
+            }
+        };
     }
 
 
