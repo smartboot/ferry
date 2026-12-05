@@ -67,6 +67,10 @@ public final class Forwarder {
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
                         List<RouteStrategy> candidates, JSONObject payload) {
+        if (providerRegistry == null || !providerRegistry.isReady()) {
+            writeGatewayError(request, future, 503, "gateway not ready");
+            return;
+        }
         if (candidates == null || candidates.isEmpty()) {
             writeGatewayError(request, future, 502, "no provider candidates");
             return;
