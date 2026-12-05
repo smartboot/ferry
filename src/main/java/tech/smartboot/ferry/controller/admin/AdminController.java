@@ -117,6 +117,21 @@ public class AdminController {
             throw new HttpException(HttpStatus.BAD_REQUEST,
                     "配置校验失败，运行时未变更: " + e.getMessage());
         }
+        swapRuntime(fresh);
+        JSONObject json = new JSONObject();
+        json.put("success", true);
+        json.put("message", "已生效: services=" + fresh.services().size()
+                + ", modelApis=" + fresh.modelApis().size()
+                + (fresh.admin().enabled() ? ", admin=on" : ", admin=off"));
+        return json;
+    }
+
+    /**
+     * 运行时换代。synchronized：并发 reload 必须串行，否则"换连接池"与"换路由表"
+     * 两个动作可能交错成"路由表 A + 连接池 B"的分裂态。注意不能把 synchronized 放在
+     * reload() 方法本身——AOT 为拦截器生成的子类覆盖方法，锁会失效。
+     */
+    private synchronized void swapRuntime(FerryConfig fresh) {
         // 编排顺序是契约：先换连接池，再换路由表——新路由表引用的服务必须先就位
         try {
             providerRegistry.reload(fresh);
@@ -125,12 +140,6 @@ public class AdminController {
             LOGGER.warn("reload failed: " + e);
             throw new HttpException(HttpStatus.BAD_REQUEST, "运行时替换失败: " + e.getMessage());
         }
-        JSONObject json = new JSONObject();
-        json.put("success", true);
-        json.put("message", "已生效: services=" + fresh.services().size()
-                + ", modelApis=" + fresh.modelApis().size()
-                + (fresh.admin().enabled() ? ", admin=on" : ", admin=off"));
-        return json;
     }
 
     /**

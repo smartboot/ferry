@@ -37,8 +37,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Bean(value = "providerRegistry", order = 100)
 public final class ProviderRegistry {
-    @Autowired
-    private FerryConfig config;
+    /**
+     * 当前生效配置。volatile：reload 在锁内换值，但请求线程（管理面视图、鉴权、
+     * 入口限流）是无锁读——没有可见性保证的话，读线程可能一直看到旧快照。
+     */
+    private volatile FerryConfig config;
 
     private volatile Map<String, ProviderConnection> connections = Collections.emptyMap();
     private ExecutorService ioExecutor;
