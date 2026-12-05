@@ -94,6 +94,7 @@ public final class Forwarder {
         final int generation = ctx.nextGeneration();
         final boolean streaming = Boolean.TRUE.equals(ctx.payload.getBoolean("stream"));
         final ByteArrayOutputStream buffered = new ByteArrayOutputStream(1024);
+        final SseCompletionDetector sseCompletion = streaming ? new SseCompletionDetector() : null;
         final java.util.concurrent.atomic.AtomicBoolean responseHeadersPrepared =
                 new java.util.concurrent.atomic.AtomicBoolean();
         HttpRest rest = null;
@@ -123,6 +124,7 @@ public final class Forwarder {
                         try {
                             if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
                                 if (bytes != null && bytes.length > 0) {
+                                    sseCompletion.accept(bytes);
                                     if (responseHeadersPrepared.compareAndSet(false, true)) {
                                         prepareDownstreamResponse(ctx, response);
                                     }
@@ -134,6 +136,13 @@ public final class Forwarder {
                                 if (end) {
                                     if (responseHeadersPrepared.compareAndSet(false, true)) {
                                         prepareDownstreamResponse(ctx, response);
+                                    }
+                                    if (!sseCompletion.isComplete()) {
+                                        ctx.responseStarted = true;
+                                        ctx.request.getResponse().write(("data: {\"error\":{\"message\":"
+                                                + JSON.toJSONString("upstream stream ended before [DONE]")
+                                                + "}}\\n\\n").getBytes(UTF8));
+                                        ctx.request.getResponse().getOutputStream().flush();
                                     }
                                     finish(ctx);
                                 }
@@ -185,6 +194,46 @@ public final class Forwarder {
      * Retry only transient upstream statuses. Authentication, malformed requests
      * and unsupported endpoints are not repaired by sending the same request elsewhere.
      */
+    /**
+     * Detects the OpenAI Chat Completions terminal event without parsing or changing
+     * the bytes relayed to the client. SSE lines may be split across network chunks.
+     */
+    private static final class SseCompletionDetector {
+        private final StringBuilder line = new StringBuilder(16);
+        private boolean overflow;
+        private boolean complete;
+
+        void accept(byte[] bytes) {
+            if (complete) {
+                return;
+            }
+            for (byte value : bytes) {
+                if (value == '\\n') {
+                    if (!overflow) {
+                        String current = line.toString();
+                        if (current.endsWith("\\r")) {
+                            current = current.substring(0, current.length() - 1);
+                        }
+                        if (current.startsWith("data:")
+                                && "[DONE]".equals(current.substring(5).trim())) {
+                            complete = true;
+                        }
+                    }
+                    line.setLength(0);
+                    overflow = false;
+                } else if (line.length() < 32) {
+                    line.append((char) (value & 0xff));
+                } else {
+                    overflow = true;
+                }
+            }
+        }
+
+        boolean isComplete() {
+            return complete;
+        }
+    }
+
     private static boolean retryableStatus(int status) {
         return status == 408 || status == 429 || (status >= 500 && status < 600);
     }
