@@ -26,7 +26,7 @@ Ferry **不** 替代 Ingress / Higress；它只做模型调用层。
 # 首次需要先安装 Feat（与 CI 固定提交一致）
 git clone https://github.com/smartboot/feat.git ../feat
 cd ../feat
-git checkout 559e06224771c2188738378424cae5955aa00d75
+git checkout 5b61e1390cd5c967562a850818e23c382e720bbf
 mvn -B -DskipTests install
 
 cd ../ferry
@@ -120,16 +120,20 @@ curl http://localhost:8080/v1/chat/completions \
 | `POST .../v1/completions` 等 | M1 返回 501 |
 | `GET /healthz` | 进程存活 |
 | `GET /readyz` | Provider 连接已初始化 |
+| 其他未注册路径 | 404 |
 
 常见状态码：
 
 | 码 | 含义 |
 |----|------|
+| 400 | 空 body / 非 JSON / 缺少 `model` |
 | 401 | API Key 无效 |
-| 404 | 模型名未配置 |
+| 404 | 模型名未配置，或路径未注册 |
 | 413 | 请求体超 8 MiB |
 | 415 | Content-Type 非 JSON |
+| 501 | 已规划但未实现的端点（completions / embeddings） |
 | 502 | 候选耗尽或无法建立上游请求（网络层失败） |
+| 503 | 网关未就绪、正在关闭，或 Registry 已 close |
 
 末候选若返回上游业务错误体（如 500 JSON），网关会**透传**该状态与正文，便于排查。
 
