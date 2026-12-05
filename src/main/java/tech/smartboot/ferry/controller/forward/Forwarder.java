@@ -141,7 +141,7 @@ public final class Forwarder {
                                         ctx.responseStarted = true;
                                         ctx.request.getResponse().write(("data: {\"error\":{\"message\":"
                                                 + JSON.toJSONString("upstream stream ended before [DONE]")
-                                                + "}}\\n\\n").getBytes(UTF8));
+                                                + "}}\n\n").getBytes(UTF8));
                                         ctx.request.getResponse().getOutputStream().flush();
                                     }
                                     finish(ctx);
@@ -208,10 +208,10 @@ public final class Forwarder {
                 return;
             }
             for (byte value : bytes) {
-                if (value == '\\n') {
+                if (value == '\n') {
                     if (!overflow) {
                         String current = line.toString();
-                        if (current.endsWith("\\r")) {
+                        if (current.endsWith("\r")) {
                             current = current.substring(0, current.length() - 1);
                         }
                         if (current.startsWith("data:")
