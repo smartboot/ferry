@@ -179,6 +179,150 @@ public class GatewayForwardingTest {
         }
     }
 
+    /**
+     * Primary returns 429 (retryable); gateway must switch to backup and succeed.
+     */
+    @Test
+    public void fallsBackWhenPrimaryReturns429() throws Exception {
+        int[] ports = freePorts(3);
+        int rateLimitedPort = ports[0];
+        int healthyPort = ports[1];
+        int gatewayPort = ports[2];
+
+        MockUpstream rateLimited = null;
+        MockUpstream healthy = null;
+        HttpServer gateway = null;
+        ProviderRegistry registry = null;
+        try {
+            rateLimited = MockUpstream.start(rateLimitedPort, "rate-limited", false, 429);
+            healthy = MockUpstream.start(healthyPort, "healthy", false);
+
+            String yaml = ""
+                    + "services:\n"
+                    + "  - name: limited\n"
+                    + "    base-url: http://127.0.0.1:" + rateLimitedPort + "/v1\n"
+                    + "  - name: backup\n"
+                    + "    base-url: http://127.0.0.1:" + healthyPort + "/v1\n"
+                    + "model-apis:\n"
+                    + "  - name: chat\n"
+                    + "    api-keys:\n"
+                    + "      - test-client\n"
+                    + "    models:\n"
+                    + "      - name: public-model\n"
+                    + "        providers:\n"
+                    + "          - service: limited\n"
+                    + "            model: limited-model\n"
+                    + "            weight: 100\n"
+                    + "          - service: backup\n"
+                    + "            model: upstream-model\n"
+                    + "            weight: 1\n";
+            FerryConfig config = ConfigLoader.load(yaml);
+            registry = new ProviderRegistry();
+            registry.setConfig(config);
+            registry.init();
+
+            Forwarder forwarder = new Forwarder();
+            forwarder.setProviderRegistry(registry);
+            Router router = new Router();
+            router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+
+            ServerOptions options = new ServerOptions();
+            options.host("127.0.0.1").port(gatewayPort);
+            gateway = Feat.httpServer(options).httpHandler(router);
+            gateway.listen();
+
+            HttpResult result = post(gatewayPort, "{\"model\":\"public-model\",\"stream\":false}");
+            Assert.assertEquals(200, result.status);
+            Assert.assertEquals("healthy", result.provider);
+            Assert.assertTrue(result.body.contains("\"model\":\"upstream-model\""));
+            Assert.assertTrue("rate-limited upstream should have been contacted",
+                    rateLimited.lastBody().contains("public-model") || rateLimited.lastBody().contains("limited-model"));
+        } finally {
+            if (gateway != null) {
+                gateway.shutdown();
+            }
+            if (rateLimited != null) {
+                rateLimited.server().shutdown();
+            }
+            if (healthy != null) {
+                healthy.server().shutdown();
+            }
+            if (registry != null) {
+                registry.close();
+            }
+        }
+    }
+
+    /**
+     * Every candidate fails: client must receive a gateway error, not hang.
+     */
+    @Test
+    public void returnsGatewayErrorWhenAllCandidatesFail() throws Exception {
+        int[] ports = freePorts(3);
+        int firstPort = ports[0];
+        int secondPort = ports[1];
+        int gatewayPort = ports[2];
+
+        MockUpstream first = null;
+        MockUpstream second = null;
+        HttpServer gateway = null;
+        ProviderRegistry registry = null;
+        try {
+            first = MockUpstream.start(firstPort, "first", false, 500);
+            second = MockUpstream.start(secondPort, "second", false, 503);
+
+            String yaml = ""
+                    + "services:\n"
+                    + "  - name: first\n"
+                    + "    base-url: http://127.0.0.1:" + firstPort + "/v1\n"
+                    + "  - name: second\n"
+                    + "    base-url: http://127.0.0.1:" + secondPort + "/v1\n"
+                    + "model-apis:\n"
+                    + "  - name: chat\n"
+                    + "    api-keys:\n"
+                    + "      - test-client\n"
+                    + "    models:\n"
+                    + "      - name: public-model\n"
+                    + "        providers:\n"
+                    + "          - service: first\n"
+                    + "            model: model-a\n"
+                    + "          - service: second\n"
+                    + "            model: model-b\n";
+            FerryConfig config = ConfigLoader.load(yaml);
+            registry = new ProviderRegistry();
+            registry.setConfig(config);
+            registry.init();
+
+            Forwarder forwarder = new Forwarder();
+            forwarder.setProviderRegistry(registry);
+            Router router = new Router();
+            router.route("/v1/chat/completions", new ModelApiHandler(forwarder, config.modelApis().get(0)));
+
+            ServerOptions options = new ServerOptions();
+            options.host("127.0.0.1").port(gatewayPort);
+            gateway = Feat.httpServer(options).httpHandler(router);
+            gateway.listen();
+
+            HttpResult result = post(gatewayPort, "{\"model\":\"public-model\",\"stream\":false}");
+            // Last candidate's non-2xx body is relayed; client must not hang and must see an error.
+            Assert.assertTrue("expected error status, got " + result.status, result.status >= 400);
+            Assert.assertTrue(result.body.contains("error") || result.body.length() > 0);
+        } finally {
+            if (gateway != null) {
+                gateway.shutdown();
+            }
+            if (first != null) {
+                first.server().shutdown();
+            }
+            if (second != null) {
+                second.server().shutdown();
+            }
+            if (registry != null) {
+                registry.close();
+            }
+        }
+    }
+
     private static HttpResult get(int port, String path) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(
                 "http://127.0.0.1:" + port + path).openConnection();
