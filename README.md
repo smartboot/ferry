@@ -6,14 +6,14 @@ Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有
 
 当前版本聚焦最小可用接入闭环：**OpenAI 兼容请求接入、模型路由、上游转发、JSON/SSE 响应回写和失败降级**，并提供健康检查、就绪检查与容器运行示例。配额、计量、可观测、控制台及更多协议属于后续阶段，不作为当前已交付能力宣传。
 
-[产品定义与路线图](docs/product/definition-and-roadmap.md) · [架构文档](docs/architecture/)
+[产品定义与路线图](docs/product/definition-and-roadmap.md) · [中台接入指南](docs/product/access-guide.md) · [架构文档](docs/architecture/)
 
 [![Gitee star](https://gitee.com/smartboot/ferry/badge/star.svg?theme=dark)](https://gitee.com/smartboot/ferry/stargazers)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Java](https://img.shields.io/badge/Java-8%2B-orange.svg)]()
 [![Status](https://img.shields.io/badge/status-early--stage-red.svg)]()
 
-> **项目状态：早期开发（M1）。** 当前最小数据面已具备 Java 8 CI 构建和 HTTP/SSE 集成测试，但配置格式与接口仍可能演进，暂不建议作为生产环境的稳定 1.0 版本使用。
+> **项目状态：早期开发（M1 → M1.5）。** 当前最小数据面已具备 Java 8 CI 构建和 HTTP/SSE 集成测试，正在打磨接入能力（异常降级、断连取消、接入文档）。配置格式与接口仍可能演进，暂不建议作为生产环境的稳定 1.0 版本使用。
 
 ## 为什么是 Ferry
 
@@ -43,7 +43,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 2. **P1 治理与可观测**：Token 粗统计、基础限流/配额、请求日志与关键指标
 3. **P2 体验与扩展**：配置热更新、简单管理能力、更多协议、Provider Driver 扩展
 
-详见 [产品定义与路线图](docs/product/definition-and-roadmap.md)。
+详见 [产品定义与路线图](docs/product/definition-and-roadmap.md)。中台接入请看 [接入指南](docs/product/access-guide.md)。
 
 ## 非目标
 
@@ -97,7 +97,7 @@ M1 先保持单 Maven 模块、单 JVM。API Protocol、Provider Driver 和执�
 | 配额、计量、观测 | 尚未实现 |
 | Anthropic / Gemini 等协议 | 后续阶段 |
 
-当前 Java 8 CI 已通过 24 项测试，覆盖配置校验、路由候选、Provider 生命周期、真实 HTTP JSON/SSE 转发、fallback、消费者鉴权、模型列表、健康/就绪检查、请求体超限和媒体类型校验。测试通过不等于生产级稳定性验收，断连竞争、408/429 等异常分支仍需继续补齐。
+集成测试已覆盖 JSON/SSE 转发、500/429 fallback、候选耗尽、SSE 断连取消、鉴权与 413 等路径。测试通过不等于生产级稳定性验收，Registry 关闭时在途请求等场景仍需继续补齐。
 
 ## 快速开始
 
@@ -138,6 +138,8 @@ curl http://localhost:8080/v1/chat/completions \
 ```
 
 示例请求中的 `api-keys` 必须配置在对应的 `model-apis` 入口中。未配置 `api-keys` 时，入口不校验消费者 API Key。
+
+更完整的中台接入步骤与检查清单见 [接入指南](docs/product/access-guide.md)。
 
 ## 运行状态检查
 
@@ -209,7 +211,7 @@ model-apis:
 ferry/
 ├── pom.xml
 ├── docs/
-│   ├── product/             # 产品定义与路线图
+│   ├── product/             # 产品定义、路线图、接入指南
 │   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
