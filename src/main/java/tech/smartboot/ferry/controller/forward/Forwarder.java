@@ -235,11 +235,12 @@ public final class Forwarder {
                             }
                             if (end) {
                                 byte[] body = buffered.toByteArray();
+                                // usage 从上游原始响应提取（applyUsageObject 兼容两种协议字段名），
+                                // 必须在跨协议转换之前做：转换后的 body 不再是上游原生形状
+                                applyJsonUsage(ctx, body);
                                 if (cross) {
                                     body = convertJsonResponse(info, upstreamProtocol, body,
                                             response.statusCode());
-                                } else if (body.length > 0) {
-                                    applyJsonUsage(ctx, body);
                                 }
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
                                     prepareDownstreamResponse(ctx, response);

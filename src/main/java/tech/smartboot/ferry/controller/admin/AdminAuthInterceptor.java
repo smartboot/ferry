@@ -7,9 +7,9 @@
 package tech.smartboot.ferry.controller.admin;
 
 import tech.smartboot.feat.cloud.annotation.Autowired;
-import tech.smartboot.feat.cloud.annotation.interceptor.AroundInvoke;
-import tech.smartboot.feat.cloud.annotation.interceptor.Interceptor;
+import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.interceptor.InvocationContext;
+import tech.smartboot.feat.cloud.interceptor.MethodInterceptor;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.router.Context;
@@ -29,14 +29,14 @@ import java.security.MessageDigest;
  * 管理面存在性不外泄。参数里没有 Context 的方法（启动期注册 RouterHandler 的调用）
  * 直接放行：那些方法的鉴权由各自的 handler 自行裁决或本就是公开静态页。
  */
-@Interceptor
-public class AdminAuthInterceptor {
+@Bean("adminAuthInterceptor")
+public class AdminAuthInterceptor implements MethodInterceptor {
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     @Autowired
     private ProviderRegistry providerRegistry;
 
-    @AroundInvoke
+    @Override
     public Object intercept(InvocationContext context) throws Exception {
         if (context.getTarget() instanceof AdminController) {
             for (Object param : context.getParameters()) {
