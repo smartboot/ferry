@@ -36,6 +36,21 @@ public final class ForwardContext {
         return generation.incrementAndGet();
     }
 
+    synchronized boolean attachRest(int value, HttpRest activeRest) {
+        if (!isCurrent(value)) {
+            return false;
+        }
+        rest = activeRest;
+        return true;
+    }
+
+    synchronized HttpRest cancel() {
+        if (!finished.compareAndSet(false, true)) {
+            return null;
+        }
+        return rest;
+    }
+
     boolean isCurrent(int value) {
         return generation.get() == value && !finished.get();
     }

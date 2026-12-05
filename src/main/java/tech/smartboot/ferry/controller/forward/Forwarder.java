@@ -68,7 +68,11 @@ public final class Forwarder {
         }
         ForwardContext forwardContext = new ForwardContext(request, payload, future);
         inflight.put(request, forwardContext);
-        attempt(forwardContext, candidates, 0);
+        try {
+            attempt(forwardContext, candidates, 0);
+        } catch (Throwable error) {
+            writeFailure(forwardContext, 502, "unable to start provider request");
+        }
     }
 
     private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
@@ -92,76 +96,89 @@ public final class Forwarder {
         final ByteArrayOutputStream buffered = new ByteArrayOutputStream(1024);
         final java.util.concurrent.atomic.AtomicBoolean responseHeadersPrepared =
                 new java.util.concurrent.atomic.AtomicBoolean();
-        final HttpPost post = connection.client();
-        final JSONObject outgoing = JSON.parseObject(ctx.payload.toJSONString());
-        String upstreamModel = route.upstreamModel();
-        if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
-            upstreamModel = ctx.payload.getString("model");
-        }
-        outgoing.put("model", upstreamModel);
-        HttpRest rest = post.postJson(outgoing)
-                .onResponseHeader(response -> {
-                    if (!ctx.isCurrent(generation)) {
-                        return;
-                    }
-                    int status = response.statusCode();
-                    if (retryableStatus(status) && index + 1 < candidates.size()) {
-                        // Starting the next generation invalidates all callbacks from this attempt.
-                        attempt(ctx, candidates, index + 1);
-                        post.close();
-                        return;
-                    }
-                })
-                .onResponseBody((response, bytes, end) -> {
-                    if (!ctx.isCurrent(generation)) {
-                        return;
-                    }
-                    try {
-                        if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
-                            if (bytes != null && bytes.length > 0) {
-                                if (responseHeadersPrepared.compareAndSet(false, true)) {
-                                    prepareDownstreamResponse(ctx, response);
+        HttpRest rest = null;
+        try {
+            final HttpPost post = connection.client();
+            final JSONObject outgoing = JSON.parseObject(ctx.payload.toJSONString());
+            String upstreamModel = route.upstreamModel();
+            if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
+                upstreamModel = ctx.payload.getString("model");
+            }
+            outgoing.put("model", upstreamModel);
+            rest = post.postJson(outgoing)
+                    .onResponseHeader(response -> {
+                        if (!ctx.isCurrent(generation)) {
+                            return;
+                        }
+                        int status = response.statusCode();
+                        if (retryableStatus(status) && index + 1 < candidates.size()) {
+                            attempt(ctx, candidates, index + 1);
+                            post.close();
+                        }
+                    })
+                    .onResponseBody((response, bytes, end) -> {
+                        if (!ctx.isCurrent(generation)) {
+                            return;
+                        }
+                        try {
+                            if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
+                                if (bytes != null && bytes.length > 0) {
+                                    if (responseHeadersPrepared.compareAndSet(false, true)) {
+                                        prepareDownstreamResponse(ctx, response);
+                                    }
+                                    // A write attempt may commit the response even when it throws.
+                                    ctx.responseStarted = true;
+                                    ctx.request.getResponse().write(bytes);
+                                    ctx.request.getResponse().getOutputStream().flush();
                                 }
-                                // Once a downstream write is attempted, never retry another provider:
-                                // the response may already have committed even if write/flush throws.
-                                ctx.responseStarted = true;
-                                ctx.request.getResponse().write(bytes);
-                                ctx.request.getResponse().getOutputStream().flush();
+                                if (end) {
+                                    if (responseHeadersPrepared.compareAndSet(false, true)) {
+                                        prepareDownstreamResponse(ctx, response);
+                                    }
+                                    finish(ctx);
+                                }
+                                return;
+                            }
+
+                            if (bytes != null && bytes.length > 0) {
+                                if (buffered.size() + bytes.length > MAX_RELAY_BODY) {
+                                    throw new IOException("upstream response exceeds " + MAX_RELAY_BODY + " bytes");
+                                }
+                                buffered.write(bytes);
                             }
                             if (end) {
                                 if (responseHeadersPrepared.compareAndSet(false, true)) {
                                     prepareDownstreamResponse(ctx, response);
                                 }
+                                tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
+                                byte[] body = buffered.toByteArray();
+                                if (body.length > 0) {
+                                    ctx.responseStarted = true;
+                                    downstream.write(body);
+                                }
                                 finish(ctx);
                             }
-                            return;
+                        } catch (Throwable error) {
+                            failAttempt(ctx, candidates, index, generation, streaming, error);
                         }
+                    })
+                    .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, error));
 
-                        if (bytes != null && bytes.length > 0) {
-                            if (buffered.size() + bytes.length > MAX_RELAY_BODY) {
-                                throw new IOException("upstream response exceeds " + MAX_RELAY_BODY + " bytes");
-                            }
-                            buffered.write(bytes);
-                        }
-                        if (end) {
-                            if (responseHeadersPrepared.compareAndSet(false, true)) {
-                                prepareDownstreamResponse(ctx, response);
-                            }
-                            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
-                            byte[] body = buffered.toByteArray();
-                            if (body.length > 0) {
-                                ctx.responseStarted = true;
-                                downstream.write(body);
-                            }
-                            finish(ctx);
-                        }
-                    } catch (Throwable e) {
-                        failAttempt(ctx, candidates, index, generation, streaming, e);
-                    }
-                })
-                .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, error));
-        ctx.rest = rest;
-        rest.submit();
+            if (!ctx.attachRest(generation, rest)) {
+                closeRest(rest);
+                return;
+            }
+            if (!ctx.isCurrent(generation)) {
+                closeRest(rest);
+                return;
+            }
+            rest.submit();
+        } catch (Throwable error) {
+            if (rest != null) {
+                closeRest(rest);
+            }
+            failAttempt(ctx, candidates, index, generation, streaming, error);
+        }
     }
 
     /**
@@ -222,7 +239,8 @@ public final class Forwarder {
                 try {
                     tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
                     response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
-                } catch (IOException ignored) {
+                    response.getOutputStream().flush();
+                } catch (Throwable ignored) {
                     // The downstream may have disconnected while the error frame was written.
                 }
             }
@@ -231,7 +249,9 @@ public final class Forwarder {
             return;
         }
         if (index + 1 < candidates.size()) {
+            HttpRest failedRest = ctx.rest;
             attempt(ctx, candidates, index + 1);
+            closeRest(failedRest);
         } else {
             writeFailure(ctx, 502, "upstream request failed");
         }
@@ -242,16 +262,12 @@ public final class Forwarder {
             return;
         }
         inflight.remove(ctx.request, ctx);
-        HttpRest activeRest = ctx.rest;
-        if (activeRest != null) {
-            try {
-                activeRest.close();
-            } catch (Throwable ignored) {
-                // The upstream may already have closed.
-            }
+        closeRest(ctx.rest);
+        try {
+            writeErrorResponse(ctx.request, status, message);
+        } finally {
+            ctx.future.complete(null);
         }
-        writeErrorResponse(ctx.request, status, message);
-        ctx.future.complete(null);
     }
 
     private void finish(ForwardContext ctx) {
@@ -259,8 +275,13 @@ public final class Forwarder {
             return;
         }
         inflight.remove(ctx.request, ctx);
-        ctx.request.getResponse().close();
-        ctx.future.complete(null);
+        try {
+            ctx.request.getResponse().close();
+        } catch (Throwable error) {
+            LOGGER.warn("Unable to close downstream response: " + error);
+        } finally {
+            ctx.future.complete(null);
+        }
     }
 
     /**
@@ -270,23 +291,30 @@ public final class Forwarder {
      */
     public void onConnectionClosed(HttpEndpoint request) {
         ForwardContext ctx = inflight.remove(request);
-        if (ctx == null || !ctx.finished.compareAndSet(false, true)) {
+        if (ctx == null) {
             return;
         }
-        HttpRest rest = ctx.rest;
-        if (rest != null) {
-            try {
-                rest.close();
-            } catch (Throwable ignored) {
-                // Best-effort cancellation.
-            }
+        closeRest(ctx.cancel());
+    }
+
+    private static void closeRest(HttpRest rest) {
+        if (rest == null) {
+            return;
+        }
+        try {
+            rest.close();
+        } catch (Throwable ignored) {
+            // Best-effort cancellation/cleanup.
         }
     }
 
     private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future,
                                    int status, String message) {
-        writeErrorResponse(request, status, message);
-        future.complete(null);
+        try {
+            writeErrorResponse(request, status, message);
+        } finally {
+            future.complete(null);
+        }
     }
 
     private void writeErrorResponse(HttpRequest request, int status, String message) {
@@ -298,7 +326,7 @@ public final class Forwarder {
             response.setHeader("Content-Type", "application/json;charset=utf-8");
             response.setContentLength(body.length);
             response.write(body);
-        } catch (IOException e) {
+        } catch (Throwable e) {
             LOGGER.warn("Unable to write gateway error response: " + e);
         } finally {
             response.close();

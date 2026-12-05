@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 一个假的 OpenAI 兼容上游，只做两件事：把收到的 model 原样回显、按 stream 决定返回 JSON 还是 SSE。
@@ -32,19 +33,25 @@ public final class MockUpstream {
     /**
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
      */
-    private static volatile String lastBody = "";
+    private final AtomicReference<String> lastBody = new AtomicReference<String>("");
+    private HttpServer server;
 
     private MockUpstream() {
     }
 
-    public static String lastBody() {
-        return lastBody;
+    public String lastBody() {
+        return lastBody.get();
     }
 
-    public static HttpServer start(final int port, final String name, final boolean fail) {
+    public HttpServer server() {
+        return server;
+    }
+
+    public static MockUpstream start(final int port, final String name, final boolean fail) {
+        final MockUpstream mock = new MockUpstream();
         ServerOptions options = new ServerOptions();
         options.setIdleTimeout(60000);
-        HttpServer server = Feat.httpServer(options).httpHandler(new HttpHandler() {
+        mock.server = Feat.httpServer(options).httpHandler(new HttpHandler() {
             @Override
             public void handle(HttpRequest request) {
                 handle(request, new CompletableFuture<Void>());
@@ -54,8 +61,9 @@ public final class MockUpstream {
             public void handle(HttpRequest request, CompletableFuture<Void> future) {
                 try {
                     byte[] raw = readBody(request);
-                    lastBody = new String(raw, UTF8);
-                    JSONObject payload = JSON.parseObject(lastBody);
+                    String body = new String(raw, UTF8);
+                    mock.lastBody.set(body);
+                    JSONObject payload = JSON.parseObject(body);
                     if (fail) {
                         writeJson(request, 500, "{\"error\":{\"message\":\"mock upstream " + name + " is down\"}}",
                                 name);
@@ -75,8 +83,8 @@ public final class MockUpstream {
                 }
             }
         });
-        server.listen(port);
-        return server;
+        mock.server.listen(port);
+        return mock;
     }
 
     private static String completion(String model) {
