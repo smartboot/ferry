@@ -20,6 +20,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -34,6 +36,7 @@ public final class MockUpstream {
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
      */
     private final AtomicReference<String> lastBody = new AtomicReference<String>("");
+    private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
 
     private MockUpstream() {
@@ -45,6 +48,10 @@ public final class MockUpstream {
 
     public HttpServer server() {
         return server;
+    }
+
+    public boolean awaitStreamingClientDisconnect(long timeout, TimeUnit unit) throws InterruptedException {
+        return streamingClientDisconnected.await(timeout, unit);
     }
 
     public static MockUpstream start(final int port, final String name, final boolean fail) {
@@ -71,7 +78,9 @@ public final class MockUpstream {
                     }
                     String model = payload == null ? "" : payload.getString("model");
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
-                    if (stream) {
+                    if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_disconnect"))) {
+                        writeSseUntilDisconnected(request, model, mock);
+                    } else if (stream) {
                         writeSse(request, model);
                     } else {
                         writeJson(request, 200, completion(model), name);
@@ -135,6 +144,32 @@ public final class MockUpstream {
             response.getOutputStream().flush();
         } catch (IOException ignored) {
             // 客户端提前断开时忽略
+        } finally {
+            response.close();
+        }
+    }
+
+    private static void writeSseUntilDisconnected(HttpRequest request, String model, MockUpstream mock) {
+        HttpResponse response = request.getResponse();
+        try {
+            response.setHttpStatus(200, "OK");
+            response.setHeader("Content-Type", "text/event-stream;charset=utf-8");
+            response.setHeader("Cache-Control", "no-cache");
+            for (int i = 0; i < 10000; i++) {
+                String chunk = "{\"id\":\"chatcmpl-mock\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                        + model + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part" + i
+                        + "\"}}]}";
+                response.write(("data: " + chunk + "\\n\\n").getBytes(UTF8));
+                response.getOutputStream().flush();
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        } catch (IOException e) {
+            mock.streamingClientDisconnected.countDown();
         } finally {
             response.close();
         }
