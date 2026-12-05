@@ -39,8 +39,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Executes an ordered list of provider candidates. The execution layer owns retries,
  * response relay, cancellation and per-request cleanup; it does not decide routes.
+ * <p>
+ * Bean order is lower than {@code ProviderRegistry} so that on shutdown this layer
+ * cancels in-flight work before upstream HttpClients are closed.
  */
-@Bean("forwarder")
+@Bean(value = "forwarder", order = 50)
 public final class Forwarder {
     private static final Logger LOGGER = LoggerFactory.getLogger(Forwarder.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
