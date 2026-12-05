@@ -159,7 +159,7 @@ public final class MockUpstream {
                 String chunk = "{\"id\":\"chatcmpl-mock\",\"object\":\"chat.completion.chunk\",\"model\":\""
                         + model + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part" + i
                         + "\"}}]}";
-                response.write(("data: " + chunk + "\\n\\n").getBytes(UTF8));
+                response.write(("data: " + chunk + "\n\n").getBytes(UTF8));
                 response.getOutputStream().flush();
                 try {
                     Thread.sleep(5);
