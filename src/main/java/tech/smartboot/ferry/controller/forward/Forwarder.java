@@ -9,6 +9,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
+import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.client.HttpResponse;
@@ -23,6 +24,7 @@ import tech.smartboot.ferry.provider.ProviderRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -113,6 +115,8 @@ public final class Forwarder {
                         }
                         int status = response.statusCode();
                         if (retryableStatus(status) && index + 1 < candidates.size()) {
+                            LOGGER.info("Upstream " + route.provider() + " returned " + status
+                                    + "; trying next candidate");
                             attempt(ctx, candidates, index + 1);
                             post.close();
                         }
@@ -347,6 +351,40 @@ public final class Forwarder {
         closeRest(ctx.cancel());
     }
 
+    /**
+     * Cancels every in-flight upstream exchange. Used on process shutdown so
+     * Provider clients are not closed while request state is still half-open.
+     */
+    public void cancelAllInflight() {
+        List<ForwardContext> pending = new ArrayList<ForwardContext>(inflight.values());
+        for (ForwardContext ctx : pending) {
+            if (inflight.remove(ctx.request, ctx)) {
+                HttpRest rest = ctx.cancel();
+                closeRest(rest);
+                if (!ctx.responseStarted) {
+                    try {
+                        writeErrorResponse(ctx.request, 503, "gateway shutting down");
+                    } catch (Throwable ignored) {
+                        // Downstream may already be gone.
+                    }
+                }
+                try {
+                    ctx.future.complete(null);
+                } catch (Throwable ignored) {
+                    // Future may already be completed.
+                }
+            }
+        }
+    }
+
+    /**
+     * Bean shutdown: cancel upstream work before ProviderRegistry closes clients.
+     */
+    @PreDestroy
+    public void destroy() {
+        cancelAllInflight();
+    }
+
     private static void closeRest(HttpRest rest) {
         if (rest == null) {
             return;
@@ -372,7 +410,10 @@ public final class Forwarder {
         try {
             byte[] body = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
                     + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
-            response.setHttpStatus(status, status == 502 ? "Bad Gateway" : "Gateway Error");
+            String reason = status == 502 ? "Bad Gateway"
+                    : status == 503 ? "Service Unavailable"
+                    : "Gateway Error";
+            response.setHttpStatus(status, reason);
             response.setHeader("Content-Type", "application/json;charset=utf-8");
             response.setContentLength(body.length);
             response.write(body);
