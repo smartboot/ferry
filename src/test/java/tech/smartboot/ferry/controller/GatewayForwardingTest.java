@@ -244,12 +244,12 @@ public class GatewayForwardingTest {
         socket.setSoTimeout(10000);
         try {
             java.io.OutputStream output = socket.getOutputStream();
-            output.write(("POST /v1/chat/completions HTTP/1.1\\r\\n"
-                    + "Host: 127.0.0.1\\r\\n"
-                    + "Authorization: Bearer test-client\\r\\n"
-                    + "Content-Type: application/json\\r\\n"
-                    + "Content-Length: " + body.length + "\\r\\n"
-                    + "Connection: close\\r\\n\\r\\n").getBytes(UTF8));
+            output.write(("POST /v1/chat/completions HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1\r\n"
+                    + "Authorization: Bearer test-client\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Content-Length: " + body.length + "\r\n"
+                    + "Connection: close\r\n\r\n").getBytes(UTF8));
             output.write(body);
             output.flush();
 
