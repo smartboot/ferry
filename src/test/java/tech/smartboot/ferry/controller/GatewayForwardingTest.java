@@ -148,6 +148,13 @@ public class GatewayForwardingTest {
             Assert.assertTrue("gateway did not cancel the upstream stream after client disconnect",
                     healthyUpstream.awaitStreamingClientDisconnect(10, TimeUnit.SECONDS));
 
+            HttpResult interruptedSse = post(gatewayPort,
+                    "{\"model\":\"public-model\",\"stream\":true,\"simulate_upstream_interrupt\":true}");
+            Assert.assertEquals(200, interruptedSse.status);
+            Assert.assertTrue(interruptedSse.body.contains("\"content\":\"partial\""));
+            Assert.assertTrue(interruptedSse.body.contains("upstream stream ended before [DONE]"));
+            Assert.assertFalse(interruptedSse.body.contains("data: [DONE]"));
+
             char[] oversizedBody = new char[8 * 1024 * 1024 + 1];
             Arrays.fill(oversizedBody, (char) 120);
             HttpResult oversized = post(gatewayPort, new String(oversizedBody));
