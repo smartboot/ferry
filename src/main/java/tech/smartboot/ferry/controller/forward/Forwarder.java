@@ -239,7 +239,8 @@ public final class Forwarder {
                 try {
                     tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
                     response.write("data: {\"error\":{\"message\":\"upstream interrupted\"}}\n\n".getBytes(UTF8));
-                } catch (IOException ignored) {
+                    response.getOutputStream().flush();
+                } catch (Throwable ignored) {
                     // The downstream may have disconnected while the error frame was written.
                 }
             }
