@@ -1,7 +1,7 @@
 # 当前源码映射与架构差距
 
 > 架构基线：`master`，架构文档提交 `a1a6b413b288e77c80311416c1c3e5325700f167`
-> 当前实现复核：`master`，Forwarder 生命周期与并发修复提交 `1514ba9b0756baaa7fee4d1a64fc7193e8817fa5`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过。
+> 当前实现复核：`master`，Forwarder 生命周期与 SSE 断连清理提交 `4cd757fc6ac5db26e95d7ea459ac3740cbfc2eeb`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过；本轮新增真实 TCP 客户端断连后上游 SSE 连接取消验证。
 >
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
@@ -50,7 +50,7 @@
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
 | `ModelRouterTest` | 模型路由候选、fallback 去重和不可变列表测试 | 测试 | 已随 ModelRouter 独立测试 |
-| `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 已接入 GatewayForwardingTest；`lastBody` 仍是静态状态，测试需串行或后续改为实例状态 |
+| `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 已接入 GatewayForwardingTest；`lastBody` 与 SSE 断连观测状态均为实例级 |
  
 ## 3. 关键问题与证据
 
@@ -64,7 +64,7 @@
 
 `Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider，而是发送终止错误事件。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
-**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态从静态共享字段改为每个 MockUpstream 实例独立保存。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、真实客户端断连取消、SSE 首包后中断，以及 Provider Registry 关闭时在途请求退出。
+**已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态改为实例级；`finish()` 现在会关闭当前上游 HttpRest。新增真实 TCP 集成测试：客户端收到首个 SSE 事件后主动断连，Mock 上游确认 Ferry 关闭了对应的上游流。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429、上游在首包后主动中断，以及 Provider Registry 关闭时在途请求退出。
 
 **Feat 依赖修复**：本轮还确认 Feat Core 的 `HttpRestImpl.submit()` 原先在提交请求体异常时只打印堆栈，未完成 future，导致 Ferry 的 `onFailure` 无法执行。该问题已在 Feat 合并修复（`5b61e1390cd5c967562a850818e23c382e720bbf`），Ferry CI 已将 Feat snapshot 固定到该提交。这样提交阶段异常会以 exceptional completion 进入 Forwarder 的失败/降级路径。
 
@@ -119,16 +119,16 @@ README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致
 
 ## 5. 后续交付改进
 
-M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、JSON Content-Type 校验、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。路由校验要求每个模型至少有一个正权重 Provider，零权重 Provider 只作为前序候选失败后的备选。Java 8 CI 24 项测试全部通过；Docker 镜像构建与容器健康检查也已通过。
+M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB 请求体上限及 HTTP 413、JSON Content-Type 校验、模型列表 JSON 转义、容器运行文件，并对默认示例入口启用演示消费者 Key。路由校验要求每个模型至少有一个正权重 Provider，零权重 Provider 只作为前序候选失败后的备选。Java 8 CI 24 项测试全部通过；Docker 镜像构建与容器健康检查也已通过。新增的 SSE 客户端断连测试包含在该 24 项测试中。
 
 ## 6. 推荐整改顺序
 
 ### 阶段 A：最小数据面端到端验收
 1. 已有 `ProviderRegistryTest` 验证 Provider 注册，`ModelRouterTest` 验证 fallback 去重、默认模型名和不可变候选列表。
 2. 已新增 `GatewayForwardingTest` 并接入 `MockUpstream`，覆盖 JSON 转发、模型改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧与 `[DONE]`。
-3. 尚需覆盖 SSE 首包后禁止切换、408/429、网络中断、Provider 缺失、候选耗尽和客户端断连。
-4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交，先安装 Feat，再在 Java 8 上执行 Ferry test/package；22 项测试全部通过。
-5. 已将同步异常、关闭异常纳入统一收尾，并保持 finished 原子门闩；仍需针对客户端断连、SSE 中断和超时增加端到端测试，验证请求/连接无泄漏。
+3. 已覆盖真实客户端 SSE 断连并验证上游流取消；尚需覆盖上游首包后主动中断、408/429、chunked/gzip、Provider 缺失、候选耗尽和 Registry 关闭时在途请求退出。
+4. GitHub Actions Maven CI 已通过：固定 Feat 2.4.3-SNAPSHOT 源码提交 `5b61e1390cd5c967562a850818e23c382e720bbf`，先安装 Feat，再在 Java 8 上执行 Ferry test/package；24 项测试全部通过。
+5. 已将同步异常、关闭异常纳入统一收尾，并保持 finished 原子门闩；真实客户端 SSE 断连已验证上游流被取消。仍需针对上游主动中断、超时和 Registry 关闭增加端到端测试，验证请求/连接无泄漏。
 
 ### 阶段 B：核心模型与职责收敛
 1. 当前执行层直接消费 ModelRouter 返回的不可变 RouteStrategy 列表，不再维护重复的候选包装类型。
