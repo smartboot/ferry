@@ -18,6 +18,7 @@ import tech.smartboot.ferry.controller.forward.Forwarder;
 import tech.smartboot.ferry.core.config.ModelApiConfig;
 import tech.smartboot.ferry.core.config.RouteStrategy;
 import tech.smartboot.ferry.core.route.ModelRouter;
+import tech.smartboot.ferry.provider.ProviderConnection;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -104,10 +105,6 @@ final class ModelApiHandler implements RouterHandler {
             Responder.error(request, 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
             return false;
         }
-        if (!EP_CHAT.equals(endpoint)) {
-            Responder.error(request, 501, "端点尚未实现: " + endpoint, "invalid_request_error", "not_implemented");
-            return false;
-        }
         String contentType = request.getHeader("Content-Type");
         if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
             Responder.error(request, 415, "Content-Type must be application/json", "invalid_request_error", "unsupported_media_type");
@@ -174,7 +171,21 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        forwarder.forward(request, future, candidates, payload);
+        forwarder.forward(request, future, candidates, payload, upstreamEndpoint(endpointOf(request)));
+    }
+
+    /**
+     * 客户端端点（{@code /v1/...}）到上游端点（相对 base-url）的映射。
+     * 三个端点共用同一条"模型名精确匹配 + 权重路由"逻辑。
+     */
+    private static String upstreamEndpoint(String endpoint) {
+        if (EP_CHAT.equals(endpoint)) {
+            return ProviderConnection.EP_CHAT_COMPLETIONS;
+        }
+        if (EP_COMPLETIONS.equals(endpoint)) {
+            return ProviderConnection.EP_COMPLETIONS;
+        }
+        return ProviderConnection.EP_EMBEDDINGS;
     }
 
     private String endpointOf(HttpRequest request) {

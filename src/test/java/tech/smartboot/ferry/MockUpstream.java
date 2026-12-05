@@ -43,6 +43,7 @@ public final class MockUpstream {
      * 最近一次收到的请求体原文。测试用它校验网关改写了什么、没改什么。
      */
     private final AtomicReference<String> lastBody = new AtomicReference<String>("");
+    private final AtomicReference<String> lastPath = new AtomicReference<String>("");
     private final CountDownLatch streamingRequestReceived = new CountDownLatch(1);
     private final CountDownLatch streamingClientDisconnected = new CountDownLatch(1);
     private HttpServer server;
@@ -54,6 +55,13 @@ public final class MockUpstream {
 
     public String lastBody() {
         return lastBody.get();
+    }
+
+    /**
+     * 最近一次收到的请求路径。测试用它断言"网关把请求发到了哪个上游端点"。
+     */
+    public String lastPath() {
+        return lastPath.get();
     }
 
     public HttpServer server() {
@@ -112,6 +120,7 @@ public final class MockUpstream {
                     byte[] raw = readBody(request);
                     String body = new String(raw, UTF8);
                     mock.lastBody.set(body);
+                    mock.lastPath.set(request.getRequestURI());
                     JSONObject payload = JSON.parseObject(body);
                     int status = failStatus > 0 ? failStatus : (fail ? 500 : 0);
                     if (status > 0) {
@@ -126,8 +135,13 @@ public final class MockUpstream {
                     }
                     String model = payload == null ? "" : payload.getString("model");
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
+                    String path = request.getRequestURI();
                     if (mock.gzipResponse) {
                         writeGzip(request, model, name);
+                    } else if (path.endsWith("/embeddings")) {
+                        writeJson(request, 200, embedding(model), name);
+                    } else if (path.endsWith("/completions") && !path.endsWith("/chat/completions")) {
+                        writeJson(request, 200, textCompletion(model), name);
                     } else if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_disconnect"))) {
                         writeSseUntilDisconnected(request, model, mock);
                     } else if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_upstream_interrupt"))) {
@@ -189,6 +203,19 @@ public final class MockUpstream {
                 + "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},"
                 + "\"finish_reason\":\"stop\"}],"
                 + "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}";
+    }
+
+    private static String textCompletion(String model) {
+        return "{\"id\":\"cmpl-mock\",\"object\":\"text_completion\",\"created\":1,"
+                + "\"model\":\"" + model + "\","
+                + "\"choices\":[{\"text\":\"ok\",\"index\":0,\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8}}";
+    }
+
+    private static String embedding(String model) {
+        return "{\"object\":\"list\",\"model\":\"" + model + "\","
+                + "\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0.1,0.2,0.3]}],"
+                + "\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}";
     }
 
     private static void writeJson(HttpRequest request, int status, String body, String name) {

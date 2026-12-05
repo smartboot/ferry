@@ -70,9 +70,12 @@ public final class Forwarder {
 
     /**
      * Executes the ordered provider candidates for this request.
+     *
+     * @param endpoint upstream endpoint path relative to the provider base-url,
+     *                 e.g. {@code /chat/completions} (see {@code ProviderConnection} constants)
      */
     public void forward(HttpRequest request, CompletableFuture<Void> future,
-                        List<RouteStrategy> candidates, JSONObject payload) {
+                        List<RouteStrategy> candidates, JSONObject payload, String endpoint) {
         if (providerRegistry == null || !providerRegistry.isReady()) {
             writeGatewayError(request, future, 503, "gateway not ready");
             return;
@@ -84,13 +87,14 @@ public final class Forwarder {
         ForwardContext forwardContext = new ForwardContext(request, payload, future);
         inflight.put(request, forwardContext);
         try {
-            attempt(forwardContext, candidates, 0);
+            attempt(forwardContext, candidates, 0, endpoint);
         } catch (Throwable error) {
             writeFailure(forwardContext, 502, "unable to start provider request");
         }
     }
 
-    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
+    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index,
+                         final String endpoint) {
         if (ctx.finished.get()) {
             return;
         }
@@ -102,7 +106,7 @@ public final class Forwarder {
         final RouteStrategy route = candidates.get(index);
         final ProviderConnection connection = providerRegistry.connection(route.provider());
         if (connection == null) {
-            attempt(ctx, candidates, index + 1);
+            attempt(ctx, candidates, index + 1, endpoint);
             return;
         }
 
@@ -114,7 +118,7 @@ public final class Forwarder {
                 new java.util.concurrent.atomic.AtomicBoolean();
         HttpRest rest = null;
         try {
-            final HttpPost post = connection.client();
+            final HttpPost post = connection.client(endpoint);
             final JSONObject outgoing = JSON.parseObject(ctx.payload.toJSONString());
             String upstreamModel = route.upstreamModel();
             if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
@@ -130,7 +134,7 @@ public final class Forwarder {
                         if (retryableStatus(status) && index + 1 < candidates.size()) {
                             LOGGER.info("Upstream " + route.provider() + " returned " + status
                                     + "; trying next candidate");
-                            attempt(ctx, candidates, index + 1);
+                            attempt(ctx, candidates, index + 1, endpoint);
                             post.close();
                         }
                     })
@@ -185,10 +189,10 @@ public final class Forwarder {
                                 finish(ctx);
                             }
                         } catch (Throwable error) {
-                            failAttempt(ctx, candidates, index, generation, streaming, error);
+                            failAttempt(ctx, candidates, index, generation, streaming, endpoint, error);
                         }
                     })
-                    .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, error));
+                    .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming, endpoint, error));
 
             if (!ctx.attachRest(generation, rest)) {
                 closeRest(rest);
@@ -203,7 +207,7 @@ public final class Forwarder {
             if (rest != null) {
                 closeRest(rest);
             }
-            failAttempt(ctx, candidates, index, generation, streaming, error);
+            failAttempt(ctx, candidates, index, generation, streaming, endpoint, error);
         }
     }
 
@@ -296,7 +300,7 @@ public final class Forwarder {
     }
 
     private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                             int generation, boolean streaming, Throwable error) {
+                             int generation, boolean streaming, String endpoint, Throwable error) {
         if (!ctx.isCurrent(generation)) {
             return;
         }
@@ -317,7 +321,7 @@ public final class Forwarder {
         }
         if (index + 1 < candidates.size()) {
             HttpRest failedRest = ctx.rest;
-            attempt(ctx, candidates, index + 1);
+            attempt(ctx, candidates, index + 1, endpoint);
             closeRest(failedRest);
         } else {
             writeFailure(ctx, 502, "upstream request failed");
