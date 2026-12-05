@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: smartboot/feat
-          ref: 559e06224771c2188738378424cae5955aa00d75
+          ref: 5b61e1390cd5c967562a850818e23c382e720bbf
           path: feat
 
       - name: Set up Java 8
