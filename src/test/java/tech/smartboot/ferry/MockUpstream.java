@@ -85,6 +85,8 @@ public final class MockUpstream {
                     boolean stream = payload != null && Boolean.TRUE.equals(payload.getBoolean("stream"));
                     if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_disconnect"))) {
                         writeSseUntilDisconnected(request, model, mock);
+                    } else if (stream && Boolean.TRUE.equals(payload.getBoolean("simulate_upstream_interrupt"))) {
+                        writeInterruptedSse(request, model);
                     } else if (stream) {
                         writeSse(request, model);
                     } else {
@@ -149,6 +151,23 @@ public final class MockUpstream {
             response.getOutputStream().flush();
         } catch (IOException ignored) {
             // 客户端提前断开时忽略
+        } finally {
+            response.close();
+        }
+    }
+
+    private static void writeInterruptedSse(HttpRequest request, String model) {
+        HttpResponse response = request.getResponse();
+        try {
+            response.setHttpStatus(200, "OK");
+            response.setHeader("Content-Type", "text/event-stream;charset=utf-8");
+            response.setHeader("Cache-Control", "no-cache");
+            String chunk = "{\"id\":\"chatcmpl-mock\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                    + model + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}";
+            response.write(("data: " + chunk + "\n\n").getBytes(UTF8));
+            response.getOutputStream().flush();
+        } catch (IOException ignored) {
+            // The test is concerned with the truncated upstream stream.
         } finally {
             response.close();
         }
