@@ -9,10 +9,9 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.ServiceConfig;
+import tech.smartboot.ferry.metrics.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
-
-import tech.smartboot.ferry.metrics.KeyHasher;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,10 +26,11 @@ import java.util.Map;
  * <ul>
  *   <li>{@link #loadFromDb}：DB 查询结果 → FerryConfig 快照（数据面读这个）</li>
  *   <li>{@link #seedFromYaml}：ferry.yaml → DB 种子导入（首次启动 DB 为空时）</li>
+ *   <li>{@link #needsSeed}：DB 为空时返回 true</li>
  * </ul>
  * <p>
  * 铁律：{@link FerryConfig} 结构不变——路由层和转发层只认快照，
- * 永远不知道数据来自 YAML 还是 DB（phase-1-backend.md §5.1）。
+ * 永远不知道数据来自 YAML 还是 DB（phase-1a-scenario-backend.md §4）。
  */
 public final class ConfigBridge {
     private final SqlSessionFactory sqlSessionFactory;
@@ -74,7 +74,6 @@ public final class ConfigBridge {
             List<ModelApiConfig> modelApis = new ArrayList<ModelApiConfig>();
             List<ApiModel> allApiModels = apiModelMapper.selectAll();
             List<RouteStrategyEntity> allRoutes = routeMapper.selectAll();
-            List<FallbackRoute> allFallbacks = fallbackMapper.selectAll();
 
             Map<Long, List<ApiModel>> modelsByApi = new HashMap<Long, List<ApiModel>>();
             for (ApiModel m : allApiModels) {
@@ -111,9 +110,8 @@ public final class ConfigBridge {
                             for (RouteStrategyEntity r : routes) {
                                 Provider provider = providerById.get(r.getProviderId());
                                 if (provider == null) {
-                                    continue; // provider 被禁用/删除——路由跳过
+                                    continue;
                                 }
-                                // model_id NULL = 透传 public_name；否则用 models 表里的名字
                                 String upstreamModel = r.getModelName() != null
                                         ? r.getModelName() : am.getPublicName();
                                 variants.add(new RouteStrategy(provider.getName(), upstreamModel, r.getWeight()));
@@ -126,33 +124,26 @@ public final class ConfigBridge {
                 }
 
                 if (models.isEmpty()) {
-                    continue; // 没有可用模型的入口不注册
+                    continue;
                 }
 
                 List<FallbackConfig> fallback = new ArrayList<FallbackConfig>();
-                List<FallbackRoute> fallbacks = allFallbacks; // 全量，按 apiId 过滤
-                for (FallbackRoute fr : fallbacks) {
-                    if (!fr.getApiId().equals(api.getId())) {
-                        continue;
-                    }
+                for (FallbackRoute fr : fallbackMapper.selectByApi(api.getId())) {
                     Provider provider = providerById.get(fr.getProviderId());
                     if (provider == null) {
                         continue;
                     }
-                    // model_id NULL = 沿用客户端请求模型名（空串语义）
                     String model = fr.getModelName() != null ? fr.getModelName() : "";
                     fallback.add(new FallbackConfig(provider.getName(), model));
                 }
 
-                // API Keys（DB 模式下鉴权走 hash 表——快照里放空列表，由 ModelApiHandler 直接查库）
                 List<String> apiKeys = new ArrayList<String>();
-
                 modelApis.add(new ModelApiConfig(api.getName(), api.getProtocol(),
                         api.getBasePath(), apiKeys, models, fallback));
             }
 
             FerryConfig config = new FerryConfig();
-            config.populate(services, modelApis, new AdminConfig(new ArrayList<String>()));
+            config.load(services, modelApis, new AdminConfig(new ArrayList<String>()));
             return config;
         }
     }
@@ -204,8 +195,8 @@ public final class ConfigBridge {
                     imported++;
 
                     for (ModelConfig model : api.models()) {
-                        ApiModel apiModel = new ApiModel(modelApi.getId(), model.name(), 0);
-                        apiModelMapper.insert(apiModel);
+                        ApiModel am = new ApiModel(modelApi.getId(), model.name(), 0);
+                        apiModelMapper.insert(am);
 
                         for (RouteStrategy route : model.variants()) {
                             Long providerId = providerIdByName.get(route.provider());
@@ -213,7 +204,7 @@ public final class ConfigBridge {
                                 continue;
                             }
                             RouteStrategyEntity r = new RouteStrategyEntity(
-                                    apiModel.getId(), providerId, null, route.weight(), 0);
+                                    am.getId(), providerId, null, route.weight(), 0);
                             routeMapper.insert(r);
                         }
                     }
@@ -231,7 +222,8 @@ public final class ConfigBridge {
                     // 3. api-keys → api_keys（hash 存储；明文丢弃）
                     for (String rawKey : api.apiKeys()) {
                         String hash = KeyHasher.sha256Hex(rawKey);
-                        ApiKey key = new ApiKey("imported", hash, rawKey.substring(0, Math.min(8, rawKey.length())), modelApi.getId());
+                        ApiKey key = new ApiKey("imported", hash,
+                                rawKey.substring(0, Math.min(8, rawKey.length())), modelApi.getId());
                         apiKeyMapper.insert(key);
                     }
                 }

@@ -83,20 +83,16 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- ==================== DB 模式（阶段一）：MyBatis + HikariCP + PostgreSQL ==================== -->
+        <!-- ==================== DB 模式（阶段一）：MyBatis + PostgreSQL（Feat Cloud 原生集成） ==================== -->
         <!--
-          DB 模式是可选的：不配置 ferry.db 时整个持久层不初始化（yaml 模式零依赖不受影响）。
-          mybatis-spring 不引入——Feat Cloud 不是 Spring，SqlSessionFactory 手工装配。
+          DB 模式是可选的：不配置 feat.mybatis 时整个持久层不初始化（yaml 模式零依赖不受影响）。
+          走 Feat Cloud 原生 MyBatis 集成（feat.mybatis.path → mybatis-config.xml），
+          数据源用 MyBatis POOLED（AOT 重建只支持该类型）。
         -->
         <dependency>
             <groupId>org.mybatis</groupId>
             <artifactId>mybatis</artifactId>
             <version>${mybatis.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.zaxxer</groupId>
-            <artifactId>HikariCP</artifactId>
-            <version>${hikari.version}</version>
         </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>

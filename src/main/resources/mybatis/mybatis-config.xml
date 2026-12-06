@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE configuration
+        PUBLIC "-//mybatis.org//DTD Config 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-config.dtd">
+<configuration>
+    <settings>
+        <setting name="logImpl" value="STDOUT_LOGGING"/>
+        <setting name="mapUnderscoreToCamelCase" value="true"/>
+        <setting name="cacheEnabled" value="false"/>
+    </settings>
+    <environments default="ferry">
+        <environment id="ferry">
+            <transactionManager type="JDBC"/>
+            <dataSource type="POOLED">
+                <property name="driver" value="org.postgresql.Driver"/>
+                <property name="url" value="${ferry.db.url}"/>
+                <property name="username" value="${ferry.db.username}"/>
+                <property name="password" value="${ferry.db.password}"/>
+                <property name="poolMaximumActiveConnections" value="${ferry.db.maximum-pool-size:8}"/>
+                <property name="poolMaximumIdleConnections" value="2"/>
+                <property name="poolMaximumCheckoutTime" value="30000"/>
+            </dataSource>
+        </environment>
+    </environments>
+    <mappers>
+        <package name="tech.smartboot.ferry.persistence.mapper"/>
+    </mappers>
+</configuration>

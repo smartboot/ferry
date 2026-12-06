@@ -11,7 +11,6 @@ import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.Value;
 import tech.smartboot.ferry.persistence.config.ConfigBridge;
-import tech.smartboot.ferry.persistence.config.PersistenceBean;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -19,6 +18,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.ibatis.session.SqlSessionFactory;
 
 /**
  * 一份完整配置快照，同时是容器里的装配 Bean（{@code @Bean("config")}）。
@@ -51,10 +51,12 @@ public final class FerryConfig {
     private String configPath = "conf/ferry.yaml";
 
     /**
-     * DB 模式桥接（order=-1 先初始化）。未配置 ferry.db 时 persistenceBean.isEnabled()=false。
+     * DB 模式判定：Feat Cloud 原生 MyBatis 集成生成的 {@code SqlSessionFactory} bean。
+     * feat.yml 未配置 {@code feat.mybatis} 时 AOT 不生成该 bean，注入为 null = YAML 模式。
+     * 注意：不要判空后使用——必须通过 {@link #dbMode} 标记，因为 null 可能是注入尚未完成。
      */
     @Autowired
-    private PersistenceBean persistenceBean;
+    private SqlSessionFactory sessionFactory;
 
     private Map<String, ServiceConfig> services;
     private List<ModelApiConfig> modelApis;
@@ -87,6 +89,17 @@ public final class FerryConfig {
     }
 
     /**
+     * 跨包装填入口（{@code ConfigBridge} 等持久层调用）。
+     * 与 {@link #populate(Map, List, AdminConfig)} 等价但 public。
+     */
+    public void load(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
+                     AdminConfig loadedAdmin) {
+        this.services = Collections.unmodifiableMap(new LinkedHashMap<String, ServiceConfig>(loadedServices));
+        this.modelApis = Collections.unmodifiableList(new ArrayList<ModelApiConfig>(loadedModelApis));
+        this.admin = loadedAdmin;
+    }
+
+    /**
      * 容器装配的装载钩子。{@code @Value} 已在 loadBean 阶段注入路径，这里完成装载；
      * 装载失败抛 {@code ConfigException}，容器启动失败，进程不带着半份配置对外服务。
      * 注意要重抛<b>不带 cause</b> 的副本：FeatException 会把 cause 链拍平到根，
@@ -94,15 +107,20 @@ public final class FerryConfig {
      */
     @PostConstruct
     public void init() {
-        // DB 模式优先：persistenceBean 已初始化（order=-1），直接读 DB
-        if (persistenceBean != null && persistenceBean.isEnabled()) {
+        // DB 模式优先：feat.yml 配了 feat.mybatis 时 Feat Cloud 会注入 SqlSessionFactory
+        if (sessionFactory != null) {
             dbMode = true;
-            ConfigBridge bridge = persistenceBean.configBridge();
+            ConfigBridge bridge = new ConfigBridge(sessionFactory);
+            // 首次启动 DB 为空时从 YAML 导入种子
+            if (bridge.needsSeed()) {
+                FerryConfig yamlConfig = ConfigLoader.loadFile(Paths.get(resolvePath()));
+                bridge.seedFromYaml(yamlConfig);
+            }
             FerryConfig loaded = bridge.loadFromDb();
             this.services = loaded.services;
             this.modelApis = loaded.modelApis;
             this.admin = loaded.admin;
-            printSummary("DB 模式 (" + persistenceBean.persistence().dataSourceUrl() + ")");
+            printSummary("DB 模式");
             return;
         }
 
@@ -129,8 +147,8 @@ public final class FerryConfig {
         this.configPath = configPath;
     }
 
-    public void setPersistenceBean(PersistenceBean persistenceBean) {
-        this.persistenceBean = persistenceBean;
+    public void setSessionFactory(SqlSessionFactory sessionFactory) {
+        this.sessionFactory = sessionFactory;
     }
 
     public boolean isDbMode() { return dbMode; }

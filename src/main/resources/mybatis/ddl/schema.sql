@@ -1,17 +1,16 @@
 -- ================================================================
--- Ferry 阶段一：DB 模式建表 DDL
+-- Ferry DB 模式建表 DDL（Feat Cloud MyBatis 集成的 initial-sql）
+-- 每次启动都执行——全部使用 IF NOT EXISTS，幂等安全
 -- 依赖：PostgreSQL 14+
--- 说明：DB 模式是可选的——不配置 ferry.db 时整个持久层不初始化。
---       首次启动若相关表为空，从 conf/ferry.yaml 导入种子数据。
 -- ================================================================
 
--- 管理员账户（JWT 认证）
+-- 管理员账户（JWT 认证，阶段一后启用）
 CREATE TABLE IF NOT EXISTS admin_users (
     id            BIGSERIAL PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,                    -- bcrypt
+    password_hash TEXT NOT NULL,
     display_name  TEXT,
-    status        TEXT NOT NULL DEFAULT 'active',   -- active | disabled
+    status        TEXT NOT NULL DEFAULT 'active',
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -20,24 +19,24 @@ CREATE TABLE IF NOT EXISTS admin_users (
 CREATE TABLE IF NOT EXISTS providers (
     id              BIGSERIAL PRIMARY KEY,
     name            TEXT NOT NULL UNIQUE,
-    protocol        TEXT NOT NULL,                   -- openai | anthropic
+    protocol        TEXT NOT NULL,
     base_url        TEXT NOT NULL,
-    api_key_encrypted TEXT,                          -- AES-256-GCM；接口永不回显
+    api_key_encrypted TEXT,
     timeout_ms      INTEGER NOT NULL DEFAULT 120000,
-    max_concurrency INTEGER,                         -- NULL = 不限制
-    status          TEXT NOT NULL DEFAULT 'active',  -- active | disabled
+    max_concurrency INTEGER,
+    status          TEXT NOT NULL DEFAULT 'active',
     description     TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 模型（供应商提供的能力清单；与 model-apis 解耦）
+-- 模型（供应商能力清单，与 model-apis 解耦）
 CREATE TABLE IF NOT EXISTS models (
     id              BIGSERIAL PRIMARY KEY,
     provider_id     BIGINT NOT NULL REFERENCES providers(id),
-    name            TEXT NOT NULL,                   -- 上游真实模型名
+    name            TEXT NOT NULL,
     display_name    TEXT,
-    model_type      TEXT,                            -- chat | completion | embedding | ...
+    model_type      TEXT,
     context_length  INTEGER,
     status          TEXT NOT NULL DEFAULT 'active',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -49,7 +48,7 @@ CREATE TABLE IF NOT EXISTS models (
 CREATE TABLE IF NOT EXISTS model_apis (
     id              BIGSERIAL PRIMARY KEY,
     name            TEXT NOT NULL UNIQUE,
-    protocol        TEXT NOT NULL,                   -- openai | anthropic
+    protocol        TEXT NOT NULL,
     base_path       TEXT NOT NULL DEFAULT '/',
     auth_enabled    BOOLEAN NOT NULL DEFAULT true,
     description     TEXT,
@@ -58,11 +57,11 @@ CREATE TABLE IF NOT EXISTS model_apis (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 入口下的公开模型（替代 model-apis[].models[]）
+-- 入口下的公开模型
 CREATE TABLE IF NOT EXISTS api_models (
     id              BIGSERIAL PRIMARY KEY,
     api_id          BIGINT NOT NULL REFERENCES model_apis(id) ON DELETE CASCADE,
-    public_name     TEXT NOT NULL,                   -- 业务方看到的模型名
+    public_name     TEXT NOT NULL,
     description     TEXT,
     status          TEXT NOT NULL DEFAULT 'active',
     position        INTEGER NOT NULL DEFAULT 0,
@@ -71,19 +70,19 @@ CREATE TABLE IF NOT EXISTS api_models (
     UNIQUE(api_id, public_name)
 );
 
--- 路由策略（替代 model-apis[].models[].providers[]）
+-- 路由策略
 CREATE TABLE IF NOT EXISTS route_strategies (
     id                BIGSERIAL PRIMARY KEY,
     api_model_id      BIGINT NOT NULL REFERENCES api_models(id) ON DELETE CASCADE,
     provider_id       BIGINT NOT NULL REFERENCES providers(id),
-    model_id          BIGINT REFERENCES models(id),  -- NULL = 同 public_name
+    model_id          BIGINT REFERENCES models(id),
     weight            INTEGER NOT NULL DEFAULT 100,
     position          INTEGER NOT NULL DEFAULT 0,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE(api_model_id, provider_id, model_id)
 );
 
--- Fallback 链（替代 model-apis[].fallback[]）
+-- Fallback 链
 CREATE TABLE IF NOT EXISTS fallback_routes (
     id              BIGSERIAL PRIMARY KEY,
     api_id          BIGINT NOT NULL REFERENCES model_apis(id) ON DELETE CASCADE,
@@ -93,14 +92,14 @@ CREATE TABLE IF NOT EXISTS fallback_routes (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 消费者 API Key（替代 model-apis[].api-keys[]；支持 CRUD）
+-- 消费者 API Key
 CREATE TABLE IF NOT EXISTS api_keys (
     id              BIGSERIAL PRIMARY KEY,
     name            TEXT NOT NULL,
-    key_hash        TEXT NOT NULL UNIQUE,            -- SHA-256 hex
-    key_prefix      TEXT NOT NULL,                   -- 展示用：sk-xxxx 前 8 位
+    key_hash        TEXT NOT NULL UNIQUE,
+    key_prefix      TEXT NOT NULL,
     api_id          BIGINT REFERENCES model_apis(id) ON DELETE CASCADE,
-    status          TEXT NOT NULL DEFAULT 'active',  -- active | disabled | revoked
+    status          TEXT NOT NULL DEFAULT 'active',
     last_used_at    TIMESTAMPTZ,
     created_by      BIGINT REFERENCES admin_users(id),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),

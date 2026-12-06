@@ -1,0 +1,195 @@
+package tech.smartboot.ferry.api;
+
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import tech.smartboot.feat.cloud.annotation.Autowired;
+import tech.smartboot.feat.cloud.annotation.Controller;
+import tech.smartboot.feat.cloud.annotation.RequestMapping;
+import tech.smartboot.feat.cloud.annotation.RequestMethod;
+import tech.smartboot.feat.cloud.annotation.Param;
+import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.core.common.HttpStatus;
+import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.ferry.persistence.entity.Model;
+import tech.smartboot.ferry.persistence.entity.Provider;
+import tech.smartboot.ferry.persistence.mapper.ModelMapper;
+import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 模型 CRUD API（DB 模式专属端点）。
+ * <p>
+ * 路由前缀：{@code /api/v1/models}
+ */
+@Controller("api/v1")
+public class ModelController {
+
+    @Autowired
+    private ModelMapper modelMapper;
+
+    @Autowired
+    private ProviderMapper providerMapper;
+
+    /**
+     * {@code GET /api/v1/models?providerId=&status=}：模型列表。
+     */
+    @RequestMapping(value = "/models", method = RequestMethod.GET)
+    public JSONObject list(@Param("providerId") Long providerId,
+                           @Param("status") String status) {
+        if (modelMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
+        }
+
+        List<Model> models;
+        if (providerId != null) {
+            models = modelMapper.selectByProvider(providerId);
+        } else {
+            models = modelMapper.selectAll();
+        }
+
+        if (status != null && !status.trim().isEmpty()) {
+            List<Model> filtered = new ArrayList<Model>();
+            for (Model m : models) {
+                if (status.trim().equalsIgnoreCase(m.getStatus())) {
+                    filtered.add(m);
+                }
+            }
+            models = filtered;
+        }
+
+        JSONObject response = new JSONObject();
+        response.put("total", models.size());
+
+        JSONArray items = new JSONArray();
+        for (Model m : models) {
+            items.add(toJson(m));
+        }
+        response.put("items", items);
+        return response;
+    }
+
+    /**
+     * {@code GET /api/v1/models/{id}}：模型详情。
+     */
+    @RequestMapping(value = "/models/{id}", method = RequestMethod.GET)
+    public JSONObject detail(@PathParam("id") Long id) {
+        if (modelMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        Model m = modelMapper.selectById(id);
+        if (m == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
+        }
+        return toJson(m);
+    }
+
+    /**
+     * {@code POST /api/v1/models}：创建模型。
+     */
+    @RequestMapping(value = "/models", method = RequestMethod.POST)
+    public JSONObject create(JSONObject body) {
+        if (modelMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+
+        List<String> errors = new ArrayList<String>();
+        Long providerId = body.getLong("providerId");
+        String name = body.getString("name");
+        if (providerId == null) {
+            errors.add("providerId: 所属供应商不能为空");
+        } else if (providerMapper.selectById(providerId) == null) {
+            errors.add("providerId: 供应商不存在: " + providerId);
+        }
+        if (name == null || name.trim().isEmpty()) {
+            errors.add("name: 模型名称不能为空");
+        }
+        if (!errors.isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, String.join("; ", errors));
+        }
+
+        Model model = new Model(providerId, name.trim(),
+                body.getString("displayName"), body.getString("modelType"),
+                body.getInteger("contextLength"));
+        modelMapper.insert(model);
+
+        JSONObject response = toJson(model);
+        response.put("message", "模型创建成功");
+        return response;
+    }
+
+    /**
+     * {@code PUT /api/v1/models/{id}}：更新模型。
+     */
+    @RequestMapping(value = "/models/{id}", method = RequestMethod.PUT)
+    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+        if (modelMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        Model existing = modelMapper.selectById(id);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
+        }
+
+        if (body.getString("displayName") != null) existing.setDisplayName(body.getString("displayName"));
+        if (body.getString("modelType") != null) existing.setModelType(body.getString("modelType"));
+        if (body.getInteger("contextLength") != null) existing.setContextLength(body.getInteger("contextLength"));
+        if (body.getString("status") != null) existing.setStatus(body.getString("status"));
+
+        modelMapper.update(existing);
+
+        JSONObject response = toJson(existing);
+        response.put("message", "模型更新成功");
+        return response;
+    }
+
+    /**
+     * {@code DELETE /api/v1/models/{id}}：删除模型（有路由引用时拒绝）。
+     */
+    @RequestMapping(value = "/models/{id}", method = RequestMethod.DELETE)
+    public JSONObject delete(@PathParam("id") Long id) {
+        if (modelMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        Model existing = modelMapper.selectById(id);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
+        }
+        int refs = modelMapper.countReferences(id);
+        if (refs > 0) {
+            throw new HttpException(HttpStatus.CONFLICT,
+                    "模型 " + existing.getName() + " 被 " + refs + " 处路由引用，先解除引用再删除");
+        }
+        modelMapper.deleteById(id);
+
+        JSONObject response = new JSONObject();
+        response.put("message", "模型已删除: " + existing.getName());
+        return response;
+    }
+
+    private JSONObject toJson(Model m) {
+        JSONObject json = new JSONObject();
+        json.put("id", m.getId());
+        json.put("providerId", m.getProviderId());
+        // 补充供应商名称（前端展示用）
+        if (providerMapper != null && m.getProviderId() != null) {
+            Provider p = providerMapper.selectById(m.getProviderId());
+            if (p != null) json.put("providerName", p.getName());
+        }
+        json.put("name", m.getName());
+        json.put("displayName", m.getDisplayName() != null ? m.getDisplayName() : m.getName());
+        json.put("modelType", m.getModelType());
+        json.put("contextLength", m.getContextLength());
+        json.put("status", m.getStatus());
+        return json;
+    }
+
+    public void setModelMapper(ModelMapper modelMapper) {
+        this.modelMapper = modelMapper;
+    }
+
+    public void setProviderMapper(ProviderMapper providerMapper) {
+        this.providerMapper = providerMapper;
+    }
+}
