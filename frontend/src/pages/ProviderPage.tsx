@@ -220,7 +220,7 @@ export function ProviderPage() {
             <AlertDialogAction
               variant="destructive"
               disabled={deleteMutation.isPending}
-              onClick={e => { e.preventDefault(); deleting && deleteMutation.mutate(deleting) }}
+              onClick={e => { e.preventDefault(); if (deleting) deleteMutation.mutate(deleting) }}
             >
               {deleteMutation.isPending ? '删除中…' : '删除'}
             </AlertDialogAction>
