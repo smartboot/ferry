@@ -32,7 +32,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 
 - **服务端使用 [Feat Cloud](https://gitee.com/smartboot/feat)**：负责应用启动、Bean 装配和 HTTP 入口。
 - **上游调用使用 Feat Core HttpClient**：透明转发优先保留请求 JSON 字段和 SSE 原始数据，不把 Ferry 的必经路径建立在 Feat AI ChatModel 的消息体映射上。
-- **模型路由独立于 HTTP Handler**：ModelRouter 将公开模型名解析为不可变的有序候选列表，Forwarder 直接执行候选列表。
+- **模型路由独立于 HTTP Handler**：RoutePlanner 将公开模型名解析为不可变的有序候选列表，Forwarder 直接执行候选列表。
 - **协议适配独立于驱动**：客户端协议与上游协议是两个维度——同协议字节透传，跨协议（OpenAI ↔ Anthropic）做语义转换；工具调用等无法无损映射的语义明确报 400，不静默丢弃。
 - **Provider Runtime 管理连接资源**：按配置初始化 HttpClient，共享异步 I/O 线程组由 ProviderRegistry 统一关闭；热更新换代时在途请求按引用计数安全排干。
 
@@ -65,11 +65,11 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 └─────────────┬──────────────┘
               ▼
 ┌────────────────────────────┐
-│ core / route                │  ModelRouter、RouteStrategy
+│ route                      │  RoutePlanner：模型 → 有序候选计划
 └─────────────┬──────────────┘
               ▼
 ┌────────────────────────────┐
-│ controller / forward        │  Forwarder：候选执行、重试、取消、响应回写
+│ forward                    │  Forwarder：候选执行、重试、取消、响应回写
 │        + protocol adapter   │  StreamRelay / MessageConverter（跨协议时）
 └─────────────┬──────────────┘
               ▼
@@ -268,11 +268,12 @@ ferry/
 │   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
-│   ├── controller/           # HTTP 入口、执行层（forward/）、管理面（admin/）
-│   ├── core/config/          # 配置模型与 YAML 加载校验
-│   ├── core/route/           # ModelRouter
-│   ├── metrics/              # UsageMetrics（用量与延迟统计）
-│   ├── protocol/             # 协议常量、接线表（Wire）
+│   ├── controller/           # HTTP 入口（ModelApiHandler）、管理面（admin/）、路由装配（RouterTable）
+│   ├── forward/              # Forwarder：候选执行状态机（重试、取消、响应回写）
+│   ├── route/                # RoutePlanner（模型 → 有序候选计划）
+│   ├── config/               # 配置模型与 YAML 加载校验
+│   ├── metrics/              # UsageMetrics（用量与延迟统计）、KeyHasher（审计指纹）
+│   ├── protocol/             # 协议常量、接线表（Wire）、Responder（协议响应写出）
 │   ├── protocol/adapter/     # 跨协议转换（MessageConverter、StreamRelay）
 │   └── provider/             # ProviderConnection、ProviderRegistry
 ├── src/main/resources/feat.yaml

@@ -14,12 +14,14 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.controller.forward.Forwarder;
-import tech.smartboot.ferry.controller.forward.RequestInfo;
-import tech.smartboot.ferry.core.config.ModelApiConfig;
-import tech.smartboot.ferry.core.config.RouteStrategy;
-import tech.smartboot.ferry.core.route.ModelRouter;
+import tech.smartboot.ferry.forward.Forwarder;
+import tech.smartboot.ferry.forward.RequestInfo;
+import tech.smartboot.ferry.config.ModelApiConfig;
+import tech.smartboot.ferry.config.RouteStrategy;
+import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.route.RoutePlanner;
 import tech.smartboot.ferry.protocol.Protocol;
+import tech.smartboot.ferry.protocol.Responder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -30,7 +32,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * 一个模型 API 内的协议入口：鉴权、端点分发和请求体解析；模型路由交给
- * {@link ModelRouter}，执行与上游转发交给 {@link Forwarder}。
+ * {@link RoutePlanner}，执行与上游转发交给 {@link Forwarder}。
  * <p>
  * 入口协议决定端点集合：openai（chat/completions、completions、embeddings、models）
  * 或 anthropic（messages、models）。鉴权统一走 {@code Authorization: Bearer}——
@@ -48,12 +50,12 @@ final class ModelApiHandler implements RouterHandler {
 
     private final Forwarder forwarder;
     private final ModelApiConfig api;
-    private final ModelRouter modelRouter;
+    private final RoutePlanner routePlanner;
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api) {
         this.forwarder = forwarder;
         this.api = api;
-        this.modelRouter = new ModelRouter(api);
+        this.routePlanner = new RoutePlanner(api);
     }
 
     @Override
@@ -183,7 +185,7 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        List<RouteStrategy> candidates = modelRouter.plan(model.trim());
+        List<RouteStrategy> candidates = routePlanner.plan(model.trim());
         if (candidates.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
                     "invalid_request_error", "model_not_found");

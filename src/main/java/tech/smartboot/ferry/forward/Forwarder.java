@@ -3,7 +3,7 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
-package tech.smartboot.ferry.controller.forward;
+package tech.smartboot.ferry.forward;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -17,7 +17,7 @@ import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
-import tech.smartboot.ferry.core.config.RouteStrategy;
+import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Wire;

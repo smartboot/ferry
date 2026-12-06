@@ -3,7 +3,7 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
-package tech.smartboot.ferry.controller.forward;
+package tech.smartboot.ferry.forward;
 
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.core.client.HttpRest;

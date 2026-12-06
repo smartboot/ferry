@@ -9,8 +9,8 @@ import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.PreDestroy;
-import tech.smartboot.ferry.core.config.FerryConfig;
-import tech.smartboot.ferry.core.config.ServiceConfig;
+import tech.smartboot.ferry.config.FerryConfig;
+import tech.smartboot.ferry.config.ServiceConfig;
 
 import java.io.IOException;
 import java.nio.channels.AsynchronousChannelGroup;

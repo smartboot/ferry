@@ -13,7 +13,7 @@ import tech.smartboot.feat.cloud.interceptor.MethodInterceptor;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.core.config.AdminConfig;
+import tech.smartboot.ferry.config.AdminConfig;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.nio.charset.Charset;
