@@ -61,6 +61,18 @@ export const api = {
   del: <T>(path: string) => request<T>(path, 'DELETE'),
 }
 
+/** 提取用户可读的错误消息（优先服务端 message） */
+export function errorMessage(e: unknown): string {
+  if (e instanceof RequestError) return e.serverMessage ?? e.message
+  if (e instanceof Error) return e.message
+  return String(e)
+}
+
+/** 判断查询错误是否为 YAML 模式降级（后端统一返回 409 + “YAML 模式”提示） */
+export function isYamlModeError(e: unknown): boolean {
+  return e instanceof RequestError && e.status === 409 && /YAML/.test(e.serverMessage ?? e.message)
+}
+
 // ---------------------------------------------------------------------------
 // 资源类型（与后端 JSON 响应对齐）
 // ---------------------------------------------------------------------------
@@ -143,4 +155,124 @@ export interface ApiKey {
 export interface CreateApiKeyResponse extends ApiKey {
   key: string  // 完整密钥，仅创建时返回
   message: string
+}
+
+// ---------------------------------------------------------------------------
+// 资源 API 封装（与后端 /api/v1/* Controller 一一对应）
+// ---------------------------------------------------------------------------
+
+export interface ListResponse<T> {
+  total: number
+  items: T[]
+}
+
+export interface ProviderListResponse extends ListResponse<Provider> {
+  mode: 'db' | 'yaml'
+}
+
+function withParams(path: string, params?: Record<string, string | number | undefined>): string {
+  const qs = Object.entries(params ?? {})
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+    .join('&')
+  return qs ? `${path}?${qs}` : path
+}
+
+export interface ProviderBody {
+  name: string
+  protocol: string
+  baseUrl: string
+  apiKey: string | null
+  timeoutMs: number
+  maxConcurrency: number
+  description: string | null
+}
+
+export const providersApi = {
+  list: (params?: { name?: string; status?: string }) =>
+    api.get<ProviderListResponse>(withParams('/api/v1/providers', params)),
+  create: (body: ProviderBody) => api.post<Provider & { message: string }>('/api/v1/providers', body),
+  update: (id: number, body: Partial<ProviderBody>) =>
+    api.put<Provider & { message: string }>(`/api/v1/providers/${id}`, body),
+  remove: (id: number) => api.del<{ message: string }>(`/api/v1/providers/${id}`),
+  enable: (id: number) => api.post<{ message: string }>(`/api/v1/providers/${id}/enable`),
+  disable: (id: number) => api.post<{ message: string }>(`/api/v1/providers/${id}/disable`),
+}
+
+export interface ModelBody {
+  providerId?: number
+  name?: string
+  displayName?: string | null
+  modelType?: string | null
+  contextLength?: number | null
+  status?: string
+}
+
+export const modelsApi = {
+  list: (params?: { providerId?: number; status?: string }) =>
+    api.get<ListResponse<Model>>(withParams('/api/v1/models', params)),
+  create: (body: ModelBody) => api.post<Model & { message: string }>('/api/v1/models', body),
+  update: (id: number, body: ModelBody) =>
+    api.put<Model & { message: string }>(`/api/v1/models/${id}`, body),
+  remove: (id: number) => api.del<{ message: string }>(`/api/v1/models/${id}`),
+}
+
+export interface ApiKeyBody {
+  name: string
+  apiId: number
+  /** ISO-8601 含时区偏移（如 2027-01-01T00:00:00.000Z），null 为永不过期 */
+  expiresAt: string | null
+}
+
+export const apiKeysApi = {
+  list: (params?: { apiId?: number; status?: string }) =>
+    api.get<ListResponse<ApiKey>>(withParams('/api/v1/api-keys', params)),
+  create: (body: ApiKeyBody) => api.post<CreateApiKeyResponse>('/api/v1/api-keys', body),
+  enable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/enable`),
+  disable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/disable`),
+  revoke: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/revoke`),
+  remove: (id: number) => api.del<{ message: string }>(`/api/v1/api-keys/${id}`),
+}
+
+/** 入口路由条目（route_strategies）提交体 */
+export interface RouteStrategyInput {
+  providerId: number
+  /** null = 沿用请求中的模型名原样转发 */
+  modelId: number | null
+  weight: number
+}
+
+/** 公开模型（api_models）提交体 */
+export interface ApiModelInput {
+  publicName: string
+  description: string | null
+  routes: RouteStrategyInput[]
+}
+
+/** fallback 链条目（fallback_routes）提交体 */
+export interface FallbackRouteInput {
+  providerId: number
+  modelId: number | null
+}
+
+/** 入口（model_apis）提交体：整体提交，PUT 为整体替换 */
+export interface ModelApiInput {
+  name: string
+  protocol: string
+  basePath: string
+  authEnabled: boolean
+  description: string | null
+  models: ApiModelInput[]
+  fallbacks: FallbackRouteInput[]
+}
+
+export const modelApisApi = {
+  list: () => api.get<ListResponse<ModelApi>>('/api/v1/model-apis'),
+  detail: (id: number) => api.get<ModelApi>(`/api/v1/model-apis/${id}`),
+  create: (body: ModelApiInput) => api.post<ModelApi & { message: string }>('/api/v1/model-apis', body),
+  update: (id: number, body: ModelApiInput) =>
+    api.put<ModelApi & { message: string }>(`/api/v1/model-apis/${id}`, body),
+  remove: (id: number) => api.del<{ message: string }>(`/api/v1/model-apis/${id}`),
+  enable: (id: number) => api.post<{ message: string }>(`/api/v1/model-apis/${id}/enable`),
+  disable: (id: number) => api.post<{ message: string }>(`/api/v1/model-apis/${id}/disable`),
 }

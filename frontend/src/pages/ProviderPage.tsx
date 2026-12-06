@@ -1,12 +1,19 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Server, Globe } from 'lucide-react'
-import { api, RequestError } from '../api'
+import { RequestError, errorMessage, providersApi } from '../api'
 import type { Provider } from '../api'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Badge } from '../components/ui/Badge'
 import { Select } from '../components/ui/Select'
+import { Table, THead, TBody, TR, TH, TD } from '../components/ui/Table'
+import { TableSkeleton } from '../components/ui/Skeleton'
+import { Pagination } from '../components/ui/Pagination'
+import { useToast } from '../components/ui/Toast'
+import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice } from '../components/list'
+import { StatusBadge, ProtocolBadge } from '../components/badges'
+import { CopyButton } from '../components/CopyButton'
+import { formatDateTime } from '../lib/format'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '../components/ui/Dialog'
@@ -15,115 +22,182 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '../components/ui/AlertDialog'
 
+const PAGE_SIZE = 20
+
+const STATUS_OPTIONS = [
+  { value: 'active', label: '启用中' },
+  { value: 'disabled', label: '已停用' },
+]
+
 export function ProviderPage() {
   const queryClient = useQueryClient()
+  const toast = useToast()
   const [showCreate, setShowCreate] = useState(false)
   const [editing, setEditing] = useState<Provider | null>(null)
   const [deleting, setDeleting] = useState<Provider | null>(null)
   const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [page, setPage] = useState(1)
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['providers'],
-    queryFn: () => api.get<{ mode: string; total: number; items: Provider[] }>('/api/v1/providers'),
+    queryKey: ['providers', statusFilter],
+    queryFn: () => providersApi.list({ status: statusFilter || undefined }),
+  })
+
+  const yamlMode = data?.mode === 'yaml'
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['providers'] })
+
+  const statusMutation = useMutation({
+    mutationFn: (p: Provider) => p.status === 'active'
+      ? providersApi.disable(p.id as number)
+      : providersApi.enable(p.id as number),
+    onSuccess: (_r, p) => {
+      toast.success(p.status === 'active' ? `已停用供应商：${p.name}` : `已启用供应商：${p.name}`)
+      invalidate()
+    },
+    onError: e => toast.error(errorMessage(e)),
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (p: Provider) => api.del(`/api/v1/providers/${p.id}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['providers'] })
+    mutationFn: (p: Provider) => providersApi.remove(p.id as number),
+    onSuccess: (_r, p) => {
+      toast.success(`供应商已删除：${p.name}`)
       setDeleting(null)
+      invalidate()
+    },
+    onError: e => {
+      // 引用冲突等业务错误展示在确认弹窗内，其余走全局通知
+      if (e instanceof RequestError && e.status === 409) return
+      toast.error(errorMessage(e))
     },
   })
 
-  const filtered = (data?.items ?? []).filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    p.baseUrl.toLowerCase().includes(search.toLowerCase())
-  )
+  const items = (data?.items ?? [])
+    .filter(p =>
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
+      p.baseUrl.toLowerCase().includes(search.toLowerCase())
+    )
+  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const pageItems = items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+
+  const setFilter = (value: string) => {
+    setStatusFilter(value)
+    setPage(1)
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between">
-        <div>
-          <h1 className="text-[22px] font-bold text-slate-800 m-0">供应商</h1>
-          <p className="text-[13px] text-slate-500 mt-0.5">管理上游 AI 服务接入（OpenAI / Anthropic / 私有部署）</p>
-        </div>
-        <Button onClick={() => setShowCreate(true)}>
-          <Plus className="w-3.5 h-3.5" /> 新增供应商
-        </Button>
-      </div>
-
-      <div className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5">
-        <div className="mb-4 max-w-xs relative">
-          <Input
-            placeholder="搜索供应商名称…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-        </div>
-
-        {isLoading ? (
-          <div className="text-center py-12 text-slate-400 text-[12px]">加载中…</div>
-        ) : error ? (
-          <div className="text-center py-12 text-red-400 text-[12px]">
-            {error instanceof RequestError ? error.serverMessage : error.message}
-          </div>
-        ) : !filtered.length ? (
-          <div className="text-center py-12">
-            <Server className="w-10 h-10 mx-auto text-slate-200 mb-3" />
-            <div className="text-[13px] text-slate-400">暂无供应商</div>
-            <div className="text-[11px] text-slate-300 mt-1 mb-4">添加上游服务后，场景即可路由到该供应商</div>
-            <Button size="sm" onClick={() => setShowCreate(true)}>
-              <Plus className="w-3 h-3" /> 新增供应商
-            </Button>
-          </div>
-        ) : (
-          <table className="w-full text-[12px]">
-            <thead>
-              <tr className="text-slate-400 border-b border-slate-100">
-                <th className="text-left py-2.5 px-2 font-medium">名称</th>
-                <th className="text-left py-2.5 px-2 font-medium">协议</th>
-                <th className="text-left py-2.5 px-2 font-medium">地址</th>
-                <th className="text-left py-2.5 px-2 font-medium">密钥</th>
-                <th className="text-right py-2.5 px-2 font-medium">超时</th>
-                <th className="text-left py-2.5 px-2 font-medium">状态</th>
-                <th className="text-right py-2.5 px-2 font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(p => (
-                <tr key={String(p.id)} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors">
-                  <td className="py-2.5 px-2">
-                    <div className="font-medium text-slate-800">{p.name}</div>
-                    {p.description && <div className="text-[10px] text-slate-400 mt-0.5">{p.description}</div>}
-                  </td>
-                  <td className="py-2.5 px-2">
-                    <Badge variant={p.protocol === 'openai' ? 'info' : 'secondary'}>{p.protocol}</Badge>
-                  </td>
-                  <td className="py-2.5 px-2">
-                    <span className="text-slate-600 font-mono text-[10px] flex items-center gap-1">
-                      <Globe className="w-3 h-3 text-slate-300" />
-                      {p.baseUrl.replace(/^https?:\/\//, '')}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-2 font-mono text-[10px] text-slate-500">{p.apiKey || '—'}</td>
-                  <td className="py-2.5 px-2 text-right text-slate-500">{(p.timeoutMs / 1000).toFixed(0)}s</td>
-                  <td className="py-2.5 px-2">
-                    <Badge variant={p.status === 'active' ? 'success' : 'warning'}>
-                      {p.status === 'active' ? '运行中' : '已停用'}
-                    </Badge>
-                  </td>
-                  <td className="py-2.5 px-2">
-                    <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(p)}>编辑</Button>
-                      <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50" onClick={() => setDeleting(p)}>删除</Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <PageHeader
+        title="供应商"
+        desc="管理上游 AI 服务接入（OpenAI / Anthropic / 私有部署）"
+        actions={!yamlMode && (
+          <Button onClick={() => setShowCreate(true)}>
+            <Plus className="w-3.5 h-3.5" /> 新增供应商
+          </Button>
         )}
-      </div>
+      />
+
+      {yamlMode && <YamlNotice snapshot />}
+
+      <ListCard
+        toolbar={
+          <>
+            <div className="max-w-xs">
+              <Input
+                placeholder="搜索名称或地址…"
+                value={search}
+                onChange={e => { setSearch(e.target.value); setPage(1) }}
+              />
+            </div>
+            <div className="w-[140px]">
+              <Select
+                placeholder="全部状态"
+                value={statusFilter}
+                onChange={setFilter}
+                options={STATUS_OPTIONS}
+              />
+            </div>
+          </>
+        }
+      >
+        {isLoading ? (
+          <TableSkeleton rows={6} cols={7} />
+        ) : error ? (
+          <ErrorState message={errorMessage(error)} />
+        ) : !pageItems.length ? (
+          items.length ? (
+            <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有供应商</div>
+          ) : (
+            <EmptyState
+              icon={Server}
+              title="暂无供应商"
+              hint="添加上游服务后，路由即可分发到该供应商"
+              action={!yamlMode && (
+                <EmptyAction icon={Plus} label="新增供应商" onClick={() => setShowCreate(true)} />
+              )}
+            />
+          )
+        ) : (
+          <>
+            <Table>
+              <THead>
+                <TR className="hover:bg-transparent">
+                  <TH>名称</TH>
+                  <TH>协议</TH>
+                  <TH>地址</TH>
+                  <TH>密钥</TH>
+                  <TH className="text-right">超时</TH>
+                  <TH>状态</TH>
+                  <TH>创建时间</TH>
+                  <TH className="text-right">操作</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {pageItems.map(p => (
+                  <TR key={p.id != null ? p.id : p.name}>
+                    <TD>
+                      <div className="font-medium text-slate-800">{p.name}</div>
+                      {p.description && <div className="text-[10px] text-slate-400 mt-0.5">{p.description}</div>}
+                    </TD>
+                    <TD><ProtocolBadge protocol={p.protocol} /></TD>
+                    <TD>
+                      <span className="text-slate-600 font-mono text-[10px] flex items-center gap-0.5">
+                        <Globe className="w-3 h-3 text-slate-300" />
+                        {p.baseUrl.replace(/^https?:\/\//, '')}
+                        <CopyButton text={p.baseUrl} title="复制完整地址" />
+                      </span>
+                    </TD>
+                    <TD className="font-mono text-[10px] text-slate-500">
+                      {p.apiKey || <span className="text-slate-300">未配置</span>}
+                    </TD>
+                    <TD className="text-right text-slate-500">{(p.timeoutMs / 1000).toFixed(0)}s</TD>
+                    <TD><StatusBadge status={p.status} /></TD>
+                    <TD className="text-slate-400 text-[11px] tabular-nums">{formatDateTime(p.createdAt)}</TD>
+                    <TD>
+                      <div className="flex justify-end gap-1">
+                        {!yamlMode && p.id != null && (
+                          <>
+                            <Button size="sm" variant="ghost" disabled={statusMutation.isPending}
+                              onClick={() => statusMutation.mutate(p)}>
+                              {p.status === 'active' ? '停用' : '启用'}
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setEditing(p)}>编辑</Button>
+                            <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50"
+                              onClick={() => setDeleting(p)}>删除</Button>
+                          </>
+                        )}
+                      </div>
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+            <Pagination page={currentPage} pageCount={pageCount} total={items.length} onChange={setPage} />
+          </>
+        )}
+      </ListCard>
 
       {/* 创建/编辑弹窗 */}
       {showCreate && <ProviderDialog onClose={() => setShowCreate(false)} />}
@@ -151,11 +225,9 @@ export function ProviderPage() {
               {deleteMutation.isPending ? '删除中…' : '删除'}
             </AlertDialogAction>
           </AlertDialogFooter>
-          {deleteMutation.error && (
+          {deleteMutation.error instanceof RequestError && (
             <div className="text-[11px] text-red-600 px-6 pb-3">
-              {deleteMutation.error instanceof RequestError
-                ? deleteMutation.error.serverMessage
-                : deleteMutation.error.message}
+              {deleteMutation.error.serverMessage}
             </div>
           )}
         </AlertDialogContent>
@@ -180,6 +252,7 @@ interface FormData {
 
 function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: () => void }) {
   const queryClient = useQueryClient()
+  const toast = useToast()
   const isEdit = provider != null
   const [form, setForm] = useState<FormData>({
     name: provider?.name ?? '',
@@ -204,11 +277,12 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
         description: form.description.trim() || null,
       }
       if (isEdit && provider?.id != null) {
-        return api.put(`/api/v1/providers/${provider.id}`, body)
+        return providersApi.update(provider.id, body)
       }
-      return api.post('/api/v1/providers', body)
+      return providersApi.create(body)
     },
     onSuccess: () => {
+      toast.success(isEdit ? `供应商已更新：${form.name.trim()}` : `供应商创建成功：${form.name.trim()}`)
       queryClient.invalidateQueries({ queryKey: ['providers'] })
       onClose()
     },
