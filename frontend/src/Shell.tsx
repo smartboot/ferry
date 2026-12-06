@@ -1,7 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import {
-  Home, Boxes, Cpu, Network, Receipt, Target,
-  BarChart3, Users, Settings, Bell, Search, ChevronRight
+  Home, Boxes, Cpu, Network, KeyRound, Settings, Bell, Search, ChevronRight
 } from 'lucide-react'
 
 interface NavItem { to: string; name: string; icon: typeof Home }
@@ -11,17 +10,12 @@ const NAV: { section: string; items: NavItem[] }[] = [
     { to: '/',            name: '首页',      icon: Home },
   ]},
   { section: '业务', items: [
-    { to: '/scenarios',   name: '场景管理',  icon: Boxes },
-    { to: '/models',      name: '模型管理',  icon: Cpu },
-    { to: '/api-gateway', name: 'API 网关',  icon: Network },
-  ]},
-  { section: '财务', items: [
-    { to: '/cost',        name: '费用管理',  icon: Receipt },
-    { to: '/budget',      name: '预算管理',  icon: Target },
-    { to: '/analysis',    name: '数据分析',  icon: BarChart3 },
+    { to: '/services',    name: '供应商',  icon: Cpu },
+    { to: '/models',      name: '模型',  icon: Boxes },
+    { to: '/keys',        name: 'API Keys',  icon: KeyRound },
+    { to: '/routing',     name: '路由策略',  icon: Network },
   ]},
   { section: '系统', items: [
-    { to: '/team',        name: '团队与权限', icon: Users },
     { to: '/settings',    name: '系统设置',  icon: Settings },
   ]},
 ]

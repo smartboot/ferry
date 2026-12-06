@@ -1,0 +1,287 @@
+import { useState } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus, Server, Globe } from 'lucide-react'
+import { api, Provider, RequestError } from '../api'
+import { Button } from '../components/ui/Button'
+import { Input } from '../components/ui/Input'
+import { Badge } from '../components/ui/Badge'
+import { Select } from '../components/ui/Select'
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+} from '../components/ui/Dialog'
+import {
+  AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
+} from '../components/ui/AlertDialog'
+
+export function ProviderPage() {
+  const queryClient = useQueryClient()
+  const [showCreate, setShowCreate] = useState(false)
+  const [editing, setEditing] = useState<Provider | null>(null)
+  const [deleting, setDeleting] = useState<Provider | null>(null)
+  const [search, setSearch] = useState('')
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => api.get<{ mode: string; total: number; items: Provider[] }>('/api/v1/providers'),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (p: Provider) => api.del(`/api/v1/providers/${p.id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['providers'] })
+      setDeleting(null)
+    },
+  })
+
+  const filtered = (data?.items ?? []).filter(p =>
+    p.name.toLowerCase().includes(search.toLowerCase()) ||
+    p.baseUrl.toLowerCase().includes(search.toLowerCase())
+  )
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-end justify-between">
+        <div>
+          <h1 className="text-[22px] font-bold text-slate-800 m-0">供应商</h1>
+          <p className="text-[13px] text-slate-500 mt-0.5">管理上游 AI 服务接入（OpenAI / Anthropic / 私有部署）</p>
+        </div>
+        <Button onClick={() => setShowCreate(true)}>
+          <Plus className="w-3.5 h-3.5" /> 新增供应商
+        </Button>
+      </div>
+
+      <div className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5">
+        <div className="mb-4 max-w-xs relative">
+          <Input
+            placeholder="搜索供应商名称…"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+
+        {isLoading ? (
+          <div className="text-center py-12 text-slate-400 text-[12px]">加载中…</div>
+        ) : error ? (
+          <div className="text-center py-12 text-red-400 text-[12px]">
+            {error instanceof RequestError ? error.serverMessage : error.message}
+          </div>
+        ) : !filtered.length ? (
+          <div className="text-center py-12">
+            <Server className="w-10 h-10 mx-auto text-slate-200 mb-3" />
+            <div className="text-[13px] text-slate-400">暂无供应商</div>
+            <div className="text-[11px] text-slate-300 mt-1 mb-4">添加上游服务后，场景即可路由到该供应商</div>
+            <Button size="sm" onClick={() => setShowCreate(true)}>
+              <Plus className="w-3 h-3" /> 新增供应商
+            </Button>
+          </div>
+        ) : (
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-slate-400 border-b border-slate-100">
+                <th className="text-left py-2.5 px-2 font-medium">名称</th>
+                <th className="text-left py-2.5 px-2 font-medium">协议</th>
+                <th className="text-left py-2.5 px-2 font-medium">地址</th>
+                <th className="text-left py-2.5 px-2 font-medium">密钥</th>
+                <th className="text-right py-2.5 px-2 font-medium">超时</th>
+                <th className="text-left py-2.5 px-2 font-medium">状态</th>
+                <th className="text-right py-2.5 px-2 font-medium">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(p => (
+                <tr key={String(p.id)} className="border-b border-slate-50 last:border-0 hover:bg-slate-50/50 transition-colors">
+                  <td className="py-2.5 px-2">
+                    <div className="font-medium text-slate-800">{p.name}</div>
+                    {p.description && <div className="text-[10px] text-slate-400 mt-0.5">{p.description}</div>}
+                  </td>
+                  <td className="py-2.5 px-2">
+                    <Badge variant={p.protocol === 'openai' ? 'info' : 'secondary'}>{p.protocol}</Badge>
+                  </td>
+                  <td className="py-2.5 px-2">
+                    <span className="text-slate-600 font-mono text-[10px] flex items-center gap-1">
+                      <Globe className="w-3 h-3 text-slate-300" />
+                      {p.baseUrl.replace(/^https?:\/\//, '')}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-2 font-mono text-[10px] text-slate-500">{p.apiKey || '—'}</td>
+                  <td className="py-2.5 px-2 text-right text-slate-500">{(p.timeoutMs / 1000).toFixed(0)}s</td>
+                  <td className="py-2.5 px-2">
+                    <Badge variant={p.status === 'active' ? 'success' : 'warning'}>
+                      {p.status === 'active' ? '运行中' : '已停用'}
+                    </Badge>
+                  </td>
+                  <td className="py-2.5 px-2">
+                    <div className="flex justify-end gap-1">
+                      <Button size="sm" variant="ghost" onClick={() => setEditing(p)}>编辑</Button>
+                      <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50" onClick={() => setDeleting(p)}>删除</Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* 创建/编辑弹窗 */}
+      {showCreate && <ProviderDialog onClose={() => setShowCreate(false)} />}
+      {editing && <ProviderDialog provider={editing} onClose={() => setEditing(null)} />}
+
+      {/* 删除确认 */}
+      <AlertDialog open={deleting != null} onOpenChange={(open) => !open && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认删除供应商</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div>
+                确定要删除 <b className="text-slate-700">{deleting?.name}</b> 吗？
+                <span className="block mt-1 text-slate-400">如果该供应商被路由引用，删除会被拒绝。</span>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={e => { e.preventDefault(); deleting && deleteMutation.mutate(deleting) }}
+            >
+              {deleteMutation.isPending ? '删除中…' : '删除'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+          {deleteMutation.error && (
+            <div className="text-[11px] text-red-600 px-6 pb-3">
+              {deleteMutation.error instanceof RequestError
+                ? deleteMutation.error.serverMessage
+                : deleteMutation.error.message}
+            </div>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 创建 / 编辑供应商
+// ---------------------------------------------------------------------------
+
+interface FormData {
+  name: string
+  protocol: string
+  baseUrl: string
+  apiKey: string
+  timeoutSeconds: string
+  maxConcurrency: string
+  description: string
+}
+
+function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const isEdit = provider != null
+  const [form, setForm] = useState<FormData>({
+    name: provider?.name ?? '',
+    protocol: provider?.protocol ?? 'openai',
+    baseUrl: provider?.baseUrl ?? '',
+    apiKey: '',
+    timeoutSeconds: String((provider?.timeoutMs ?? 120000) / 1000),
+    maxConcurrency: String(provider?.maxConcurrency ?? 500),
+    description: provider?.description ?? '',
+  })
+  const [errors, setErrors] = useState<Partial<Record<keyof FormData, string>>>({})
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const body = {
+        name: form.name.trim(),
+        protocol: form.protocol,
+        baseUrl: form.baseUrl.trim(),
+        apiKey: form.apiKey.trim() || null,
+        timeoutMs: Number(form.timeoutSeconds) * 1000,
+        maxConcurrency: Number(form.maxConcurrency),
+        description: form.description.trim() || null,
+      }
+      if (isEdit && provider?.id != null) {
+        return api.put(`/api/v1/providers/${provider.id}`, body)
+      }
+      return api.post('/api/v1/providers', body)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['providers'] })
+      onClose()
+    },
+  })
+
+  const set = (key: keyof FormData, value: string) => {
+    setForm(f => ({ ...f, [key]: value }))
+    setErrors(e => ({ ...e, [key]: undefined }))
+  }
+
+  const submit = () => {
+    const errs: Partial<Record<keyof FormData, string>> = {}
+    if (!form.name.trim()) errs.name = '供应商名称不能为空'
+    if (!form.baseUrl.trim()) errs.baseUrl = '上游地址不能为空'
+    else if (!/^https?:\/\//.test(form.baseUrl.trim())) errs.baseUrl = '必须以 http:// 或 https:// 开头'
+    if (form.timeoutSeconds && (isNaN(Number(form.timeoutSeconds)) || Number(form.timeoutSeconds) <= 0)) {
+      errs.timeoutSeconds = '必须是正数'
+    }
+    setErrors(errs)
+    if (Object.keys(errs).length > 0) return
+    mutation.mutate()
+  }
+
+  const serverError = mutation.error instanceof RequestError ? mutation.error.serverMessage : null
+
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent className="max-w-[520px]">
+        <DialogHeader>
+          <DialogTitle>{isEdit ? '编辑供应商' : '新增供应商'}</DialogTitle>
+        </DialogHeader>
+
+        <div className="px-6 py-4 space-y-4">
+          {serverError && (
+            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+              {serverError}
+            </div>
+          )}
+
+          <Input label="供应商名称" placeholder="如：openai-official" value={form.name}
+            onChange={e => set('name', e.target.value)} error={errors.name} />
+
+          <Select label="协议" value={form.protocol} onChange={v => set('protocol', v)}
+            options={[
+              { value: 'openai', label: 'OpenAI 兼容' },
+              { value: 'anthropic', label: 'Anthropic Messages' },
+            ]} />
+
+          <Input label="上游地址" placeholder="https://api.openai.com/v1" value={form.baseUrl}
+            onChange={e => set('baseUrl', e.target.value)} error={errors.baseUrl}
+            hint="OpenAI 协议写到 /v1；Anthropic 写到根地址" />
+
+          <Input label={isEdit ? 'API Key（留空不修改）' : 'API Key'} type="password"
+            placeholder={isEdit ? 'sk-****（保留原值）' : 'sk-xxx…'} value={form.apiKey}
+            onChange={e => set('apiKey', e.target.value)} hint="加密存储，永不回显" />
+
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="超时（秒）" type="number" value={form.timeoutSeconds}
+              onChange={e => set('timeoutSeconds', e.target.value)} error={errors.timeoutSeconds} />
+            <Input label="最大并发" type="number" value={form.maxConcurrency}
+              onChange={e => set('maxConcurrency', e.target.value)} />
+          </div>
+
+          <Input label="描述" placeholder="这个供应商用于什么业务？" value={form.description}
+            onChange={e => set('description', e.target.value)} />
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>取消</Button>
+          <Button onClick={submit} loading={mutation.isPending}>
+            {isEdit ? '保存修改' : '创建供应商'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
