@@ -90,8 +90,6 @@ export function Dashboard({ data, loading }: { data: { status?: Status; usage?: 
   const totalReq = rows.reduce((s, r) => s + (r.requests ?? 0), 0)
   const totalOk = rows.reduce((s, r) => s + (r.success ?? 0), 0)
   const totalFail = rows.reduce((s, r) => s + (r.failed ?? 0), 0)
-  const promptT = rows.reduce((s, r) => s + (r.promptTokens ?? 0), 0)
-  const completionT = rows.reduce((s, r) => s + (r.completionTokens ?? 0), 0)
 
   const byService: Record<string, number> = {}
   rows.forEach(r => { const k = r.service === '-' ? '网关' : r.service; byService[k] = (byService[k] ?? 0) + (r.requests ?? 0) })
@@ -303,7 +301,10 @@ export function Dashboard({ data, loading }: { data: { status?: Status; usage?: 
               </div>
             </div>
           ) : (
-            <EmptyState text="暂无动态" />
+            <EmptyState
+              icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>}
+              text="暂无动态"
+            />
           )}
         </Card>
       </div>

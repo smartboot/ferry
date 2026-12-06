@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient } from '@tanstack/react-query'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,11 +23,6 @@ export async function fetchJson<T>(path: string): Promise<T> {
 // ---------------------------------------------------------------------------
 // CRUD 操作：写路径 + 错误规范化
 // ---------------------------------------------------------------------------
-
-interface ApiError {
-  code: number
-  message: string
-}
 
 export class RequestError extends Error {
   status: number
