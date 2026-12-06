@@ -25,7 +25,7 @@ import tech.smartboot.feat.core.server.HttpServer;
  */
 public final class Ferry {
     public static void main(String[] args) {
-        HttpServer server = FeatCloud.cloudServer(opt -> opt.setPackages("tech.smartboot.ferry"));
+        HttpServer server = FeatCloud.cloudServer(opt -> opt.setPackages("tech.smartboot.ferry").debug(true));
         server.listen();
     }
 }
