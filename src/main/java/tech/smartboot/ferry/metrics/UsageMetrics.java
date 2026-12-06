@@ -10,7 +10,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Bean;
-import tech.smartboot.ferry.core.config.ServiceConfig;
+import tech.smartboot.ferry.config.ServiceConfig;
 
 import java.util.ArrayList;
 import java.util.Comparator;

@@ -8,7 +8,7 @@ package tech.smartboot.ferry.provider;
 import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.common.FeatUtils;
-import tech.smartboot.ferry.core.config.ServiceConfig;
+import tech.smartboot.ferry.config.ServiceConfig;
 import tech.smartboot.ferry.protocol.Protocol;
 
 import java.nio.channels.AsynchronousChannelGroup;

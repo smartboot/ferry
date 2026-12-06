@@ -14,11 +14,13 @@
 >
 > 当前实现复核：`master`，SSE 断连与截断检测提交 `8724b9b7ef3597654a76eddae1a6f286d317a6a1`。Java 8 Maven CI 24 项测试通过，Docker 构建及容器启动检查通过；已验证客户端断连取消上游 SSE，以及上游缺少 `[DONE]` 时向客户端发送异常终态。
 >
+> **2026-12-06 包结构重排**：`core/` 解散——`core/config` → `config/`、`core/route` → `route/`（`ModelRouter` 更名 `RoutePlanner`，与 feat `Router`、`RouterTable` 彻底区分）；`controller/forward/` 提升为顶层 `forward/`（转发执行引擎不嵌在入口层下）；`Responder` 移入 `protocol/`、`KeyHasher` 移入 `metrics/`。`controller/` 现只含 HTTP 入口（`GatewayController`、`ModelApiHandler`、`admin/`）与路由装配 `RouterTable`。§2–§7 历史段落中的旧类名/包名按此对照。
+>
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论
 
-当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾、SSE `[DONE]` 截断检测和独立 ModelRouter。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；24 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
+当前仓库是一个单 Maven 模块、单 JVM 的最小数据面实现。最近一轮补齐了 Provider 启动注册、Chat Completions 上游地址、非流式/SSE 响应回写、候选重试、终态收尾、SSE `[DONE]` 截断检测和独立 RoutePlanner。GitHub Actions 已在 Java 8 环境完成 Feat 2.4.3-SNAPSHOT 安装、Ferry test/package；24 项测试全部通过，其中真实 HTTP 集成测试覆盖 JSON 透传、fallback 和 SSE usage/[DONE]。这证明当前最小链路具备可重复构建和基本集成验证，但尚不代表生产级稳定性或所有异常分支已经验收。下一步继续补齐异常场景，再扩展 Provider Driver 能力。
 
 现有代码与目标架构的主要偏差：
 
@@ -43,10 +45,10 @@
 |---|---|---|---|
 | `Ferry` | Feat Cloud 启动入口 | `bootstrap` | 保留；补齐优雅关闭与资源生命周期装配 |
 | `GatewayController` | 创建 Feat Router、注册入口路径、分发连接关闭事件 | `api` 接入装配 | 保留并精简；避免承载协议业务逻辑 |
-| `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析；委托 ModelRouter 解析模型与候选计划 | `api/openai` | 已完成第一轮职责拆分；后续可将协议端点处理与通用入口进一步分离 |
+| `ModelApiHandler` | 认证、端点分发、读 body、JSON 解析；委托 RoutePlanner 解析模型与候选计划 | `api/openai` | 已完成第一轮职责拆分；后续可将协议端点处理与通用入口进一步分离 |
 | `Responder` | OpenAI 风格 JSON 错误和基础响应输出 | `api/openai` | 保留并限定为协议响应工具；完善状态码、头和响应已提交状态约束 |
 | `ForwardContext` | 单请求状态：HttpRequest、请求体、future、活动 HttpRest、generation 和响应状态 | `gateway/execution` | 仅在转发包内部使用，不持有 Feat Router Context |
-| `Forwarder` | 按有序 `List<RouteStrategy>` 调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 直接消费 ModelRouter 的不可变候选列表；暂不增加 Driver 抽象 |
+| `Forwarder` | 按有序 `List<RouteStrategy>` 调用 Provider、回写响应、处理重试与取消 | `gateway/execution` | 直接消费 RoutePlanner 的不可变候选列表；暂不增加 Driver 抽象 |
 | `ConfigException` | 配置异常 | `config` | 保留 |
 | `ConfigLoader` | YAML 解析、字段/引用校验、创建快照 | `config` | 保留；继续保持无网络副作用、可单测 |
 | `FerryConfig` | Feat Bean 装配配置并暴露不可变快照 | `config/bootstrap` | 保留；明确配置装配与纯配置模型的边界 |
@@ -54,13 +56,13 @@
 | `ModelApiConfig` | 客户端入口、协议、basePath、apiKeys、模型及 fallback | `api/config` 或 `gateway/model` | 拆分配置语义；入口配置与模型目录不应长期混成一个类 |
 | `ModelConfig` | 公开模型名和变体列表 | `gateway/model` | 保留，语义可收敛为 ModelDefinition |
 | `RouteStrategy` | Provider 标识、上游模型名、权重 | `gateway/routing` | 作为配置项和运行时候选共用的数据类型；Forwarder 不使用权重字段 |
-| `ModelRouter` | 将公开模型名、权重变体和显式 fallback 解析为不可变 `List<RouteStrategy>` | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
+| `RoutePlanner` | 将公开模型名、权重变体和显式 fallback 解析为不可变 `List<RouteStrategy>` | `gateway/routing` | 已从 ModelApiHandler 抽离；保持纯配置决策，不访问网络和 Provider Runtime |
 | `RouteCandidate` / `RoutePlan` | 曾用于包装运行时目标和候选列表 | `gateway/routing` | 已删除；当前直接使用 `RouteStrategy` 列表，避免重复模型 |
 | `FallbackConfig` | 显式 fallback Provider 与模型 | `gateway/routing` 配置 | 保留为配置声明；与候选计划的去重和顺序规则统一 |
 | `ProviderConnection` | 每 Provider 一个 Feat Core HttpClient，URL 指向 `/chat/completions`，使用 Registry 注入的共享 I/O 线程组；提供 close | `provider/runtime` | 保留概念；将 Driver 与连接池生命周期分开 |
 | `ProviderRegistry` | 启动时创建共享 I/O 线程组及 Provider 连接；`@PreDestroy` 关闭客户端、线程组 | `provider/runtime` | 已完成第一版资源生命周期；仍需验证 Cloud 销毁回调及在途请求退出顺序 |
 | `ConfigLoaderTest` | YAML 解析和校验测试 | 测试 | 保留并扩充配置边界用例 |
-| `ModelRouterTest` | 模型路由候选、fallback 去重和不可变列表测试 | 测试 | 已随 ModelRouter 独立测试 |
+| `ModelRouterTest` | 模型路由候选、fallback 去重和不可变列表测试 | 测试 | 已随 RoutePlanner 独立测试 |
 | `MockUpstream` | Mock HTTP 上游，返回 JSON/SSE | 测试 | 已接入 GatewayForwardingTest；`lastBody` 与 SSE 断连观测状态均为实例级 |
  
 ## 3. 关键问题与证据
@@ -73,7 +75,7 @@
 
 ### 3.2 Forwarder 已有第一版执行闭环，尚未端到端验收
 
-`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 ModelRouter 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush；只额外检测 OpenAI Chat Completions 的 `data: [DONE]` 终止行，不解析或改写业务事件。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider；若上游结束时没有 `[DONE]`，向客户端追加明确的 SSE 错误终态，而不是把截断流伪装成正常完成。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
+`Forwarder` 当前通过 Feat Core HttpPost 发起上游请求，直接消费 RoutePlanner 返回的不可变候选列表；每个请求维护独立 generation，旧候选回调会被丢弃。非流式响应使用 16 MiB 上限的缓冲后回写；SSE 响应按收到的原始 chunk 回写并 flush；只额外检测 OpenAI Chat Completions 的 `data: [DONE]` 终止行，不解析或改写业务事件。只有 408、429 和 5xx 状态会触发状态码重试；网络/响应中断可在响应尚未开始时切换候选。SSE 已经写出数据后不再切换 Provider；若上游结束时没有 `[DONE]`，向客户端追加明确的 SSE 错误终态，而不是把截断流伪装成正常完成。响应头延迟到候选确认后、首个 SSE chunk 或非流式响应结束时再写入，避免重试候选遗留响应头；同时过滤 Connection 声明的 hop-by-hop 字段、保留 Content-Encoding，并支持多值响应头。候选耗尽、Provider 缺失和失败路径会返回 502 并完成 future；客户端断连会关闭当前 HttpRest。
 
 **已验证**：Java 8 CI 的 `GatewayForwardingTest` 通过，覆盖真实 HTTP 非流式转发、模型名改写、扩展字段透传、主 Provider 500 后 fallback，以及 SSE usage 帧和 `[DONE]`。整个测试集 24 项通过，0 failures / 0 errors / 0 skipped。**本轮补充**：同步请求构造/提交异常进入统一失败收尾；上游 HttpRest 只有在请求仍处于活动 generation 时才能挂入上下文，客户端断连与挂载操作通过上下文同步；重试时主动关闭上一候选；响应关闭异常不会阻止 future 完成；流式中断错误帧会 flush。新增 6 路并发请求集成覆盖，并将 MockUpstream 请求体状态改为实例级；`finish()` 现在会关闭当前上游 HttpRest。新增真实 TCP 集成测试：客户端收到首个 SSE 事件后主动断连，Mock 上游确认 Ferry 关闭了对应的上游流；另一个集成场景验证上游只发出部分事件便关闭时，客户端收到明确的异常终态且不会收到 `[DONE]`。**仍需补充**：零长度响应、chunked/gzip、非 2xx 错误体、408/429，以及 Provider Registry 关闭时在途请求退出。
 
@@ -81,15 +83,15 @@
 
 ### 3.3 API Handler 与路由决策已完成第一轮拆分
 
-`ModelRouter` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `List<RouteStrategy>`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 直接消费该列表。
+`RoutePlanner` 独立负责公开模型名匹配、权重主选、其余变体排序、fallback 展开与去重，并返回不可变 `List<RouteStrategy>`。`ModelApiHandler` 只负责 HTTP 入口、鉴权、端点分发、请求体读取和协议 JSON 解析；`Forwarder` 直接消费该列表。
 
 **后续方向**：若新增第二种客户端入口，再把协议无关的 GatewayRequest 与通用入口编排抽离；当前不提前引入通用 Filter 链或第三方 Router SPI。
 
 ### 3.4 候选配置与运行时结果重复
 
-`RouteStrategy` 同时作为配置项和运行时候选，包含 Provider、上游模型和权重。此前额外引入的 `RoutePlan` 与 `RouteCandidate` 没有提供足够独立的业务语义，现已删除；`ModelRouter` 负责归一化模型名并返回不可变列表，`Forwarder` 不使用权重字段。
+`RouteStrategy` 同时作为配置项和运行时候选，包含 Provider、上游模型和权重。此前额外引入的 `RoutePlan` 与 `RouteCandidate` 没有提供足够独立的业务语义，现已删除；`RoutePlanner` 负责归一化模型名并返回不可变列表，`Forwarder` 不使用权重字段。
 
-**当前约束**：路由算法保持在 ModelRouter 内；只有出现第二种实际运行时表示或明确扩展需求时，才考虑引入独立候选模型，不为类型隔离而增加包装类。
+**当前约束**：路由算法保持在 RoutePlanner 内；只有出现第二种实际运行时表示或明确扩展需求时，才考虑引入独立候选模型，不为类型隔离而增加包装类。
 
 ### 3.5 Provider Driver 尚未形成独立边界
 
@@ -105,7 +107,7 @@
 
 ### 3.7 Java 运行版本声明仍需实测
 
-此前 `Forwarder` 对 `List` 调用 `removeFirst()` 的 Java 8 兼容问题已随执行层重写消除；ModelRouter 使用 `ArrayList` 整理候选，Forwarder 使用索引遍历不可变列表。`pom.xml` 仍声明 source/target 1.8，但这并不能单独证明运行时兼容性。
+此前 `Forwarder` 对 `List` 调用 `removeFirst()` 的 Java 8 兼容问题已随执行层重写消除；RoutePlanner 使用 `ArrayList` 整理候选，Forwarder 使用索引遍历不可变列表。`pom.xml` 仍声明 source/target 1.8，但这并不能单独证明运行时兼容性。
 
 **整改方向**：继续以 Java 8 为暂定基线，执行实际 JDK 8 编译与运行测试；未验证前不要扩大 README 的兼容承诺。
 
@@ -120,7 +122,7 @@
 README 已完成第一轮校准，当前说明与已验证 M1 能力保持一致：
 
 - 上游调用明确为 Feat Core HttpClient，不再声称 Ferry 使用 Feat AI ChatModel 作为透明代理必经层。
-- 架构图和代码目录使用真实的 `controller`、`core/config`、`core/route`、`provider` package。
+- 架构图和代码目录使用真实的 `controller`、`forward`、`route`、`config`、`protocol`、`provider`、`metrics` package。
 - 明确当前仅支持 OpenAI-compatible 上游，completions / embeddings 端点暂返回 501。
 - 明确 M1 已支持入口级 API Key 白名单、JSON/SSE 转发、模型权重选择和有限 fallback。
 - 移除不存在的 `X-Ferry-Route`、`first-token-timeout` 和 `--config` 命令行参数示例。
@@ -142,9 +144,9 @@ M1 已补充 `/healthz` 与 `/readyz`、Provider Registry 就绪状态、8 MiB �
 5. 已将同步异常、关闭异常纳入统一收尾，并保持 finished 原子门闩；真实客户端 SSE 断连已验证上游流被取消，上游缺少 `[DONE]` 也已验证会返回异常终态。仍需针对超时和 Registry 关闭增加端到端测试，验证请求/连接无泄漏。
 
 ### 阶段 B：核心模型与职责收敛
-1. 当前执行层直接消费 ModelRouter 返回的不可变 RouteStrategy 列表，不再维护重复的候选包装类型。
+1. 当前执行层直接消费 RoutePlanner 返回的不可变 RouteStrategy 列表，不再维护重复的候选包装类型。
 2. 已删除仓库内无引用的旧 Candidate 类。
-3. 已将模型匹配、权重选择、fallback 展开从 ModelApiHandler 移入 ModelRouter，并增加独立单测。
+3. 已将模型匹配、权重选择、fallback 展开从 ModelApiHandler 移入 RoutePlanner，并增加独立单测。
 4. 下一步只需评估 ProviderConfig、ModelDefinition 的命名和配置边界，不做无必要的全量类迁移。
 
 ### 阶段 C：Provider Driver 与资源生命周期

@@ -45,7 +45,7 @@ Protocol Adapter 不属于某一个 Provider 品牌。同一个 Adapter 可配�
 
 - `GatewayRequest`：客户端请求元信息、原始请求体/可读视图、请求上下文。
 - `ModelConfig`：公开模型名及其 Provider 变体配置。
-- `ModelRouter`：按权重选择主候选、整理其余变体，并追加显式 fallback。
+- `RoutePlanner`：按权重选择主候选、整理其余变体，并追加显式 fallback。
 - `List<RouteStrategy>`：当前实现使用的不可变有序候选列表；不再额外包装 `RoutePlan` 或 `RouteCandidate`。
 - `ProviderRequest`：执行层交给 Provider Driver 的上游请求描述。
 - `ExecutionResult`：终态、上游响应信息和可供后续计量的元数据。

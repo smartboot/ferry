@@ -49,10 +49,15 @@ services:
     api-key: REPLACE_WITH_ANTHROPIC_API_KEY
     timeout: 120s
 
-  - name: private                       # 自建 vLLM / SGLang（OpenAI 兼容）
+  - name: private                       # 局域网真实上游（OpenAI 兼容，GLM-5.2）
     protocol: openai
-    base-url: http://10.0.0.10:8000/v1
-    api-key: REPLACE_WITH_PRIVATE_API_KEY
+    base-url: http://192.168.5.191:15721/v1
+    timeout: 120s                       # GLM 带 reasoning，流式首字可能慢
+
+  - name: glm-ant                       # 同一地址的 Anthropic 协议面
+    protocol: anthropic
+    base-url: http://192.168.5.191:15721
+    timeout: 120s
 
 # ------------------------------------------------------------
 # 模型 API（阿里云：Model API）—— 客户端的调用入口
@@ -86,7 +91,7 @@ model-apis:
           - service: qwen
             weight: 100
           - service: private
-            model: qwen2-72b-instruct   # 发给上游的真实模型名
+            model: glm-5.2            # 发给上游的真实模型名
             weight: 30
 
       - name: deepseek-chat
@@ -97,11 +102,21 @@ model-apis:
         providers:
           - service: qwen
 
+      # 同一模型两种上游协议，权重各半：
+      # 命中 private = 同协议字节透传；命中 glm-ant = anthropic 转换为 openai
+      - name: glm-5.2
+        providers:
+          - service: private
+            weight: 50
+          - service: glm-ant
+            model: glm-5.2
+            weight: 50
+
     fallback:                           # 变体池全部失败后依次尝试（按序，可复用同一服务）
       - service: deepseek
         model: deepseek-chat
       - service: private
-        model: qwen2-72b-instruct
+        model: glm-5.2
 
   # 独立入口：同名模型在这里只走自建。给"内网专用入口 / 要独立鉴权的入口"用。
   - name: internal
@@ -113,7 +128,7 @@ model-apis:
       - name: qwen-plus
         providers:
           - service: private
-            model: qwen2-72b-instruct
+            model: glm-5.2
 
   # Anthropic 协议入口：Anthropic SDK 直接调 {base-path}/v1/messages。
   # 客户端鉴权仍用 Authorization: Bearer（Anthropic SDK 传自定义头 default_headers 即可）。
@@ -131,8 +146,22 @@ model-apis:
             model: claude-sonnet-4
             weight: 100
           - service: private            # openai 兼容上游也能当 anthropic 模型的候选
-            model: qwen2-72b-instruct
+            model: glm-5.2
             weight: 20
+          - service: glm-ant            # anthropic 上游，透传
+            model: glm-5.2
+            weight: 20
+
+      # anthropic 入口 + 双协议上游：命中 private = openai 转换为 anthropic；
+      # 命中 glm-ant = 同协议字节透传
+      - name: glm-5.2
+        providers:
+          - service: private
+            model: glm-5.2
+            weight: 50
+          - service: glm-ant
+            model: glm-5.2
+            weight: 50
 
 # ------------------------------------------------------------
 # 管理面：/admin/*
@@ -148,4 +177,4 @@ model-apis:
 # ------------------------------------------------------------
 admin:
   api-keys:
-    - sk-ferry-admin-0001 # 部署前必须替换
+#    - sk-ferry-admin-0001 # 部署前必须替换

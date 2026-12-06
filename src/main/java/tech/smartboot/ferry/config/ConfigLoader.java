@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.core.config;
+package tech.smartboot.ferry.config;
 
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;

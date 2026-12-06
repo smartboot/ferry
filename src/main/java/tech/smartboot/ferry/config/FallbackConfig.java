@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.core.config;
+package tech.smartboot.ferry.config;
 
 /**
  * 模型 API 的兜底目标（阿里云 Fallback 策略的一条）：打到哪个服务、用哪个模型名。
