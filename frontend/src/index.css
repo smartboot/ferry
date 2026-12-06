@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@theme {
+  /* ---- 颜色（GitLab/Stripe/Linear 克制风） ---- */
+  --color-sidebar: #333238;
+  --color-sidebar-hover: #403f45;
+  --color-sidebar-active: #4b4a50;
+  --color-bg: #f6f6f7;
+  --color-card: #ffffff;
+  --color-ink: #212124;
+  --color-sub: #6b6e76;
+  --color-muted: #999ca3;
+  --color-line: #dcdcdf;
+  --color-line-soft: #eeeff1;
+  --color-accent: #1068bf;
+  --color-accent-soft: #e1f0ff;
+  --color-accent-hover: #0a4f99;
+  --color-ok: #1f883d;
+  --color-ok-soft: #d6f2dc;
+  --color-warn: #bf8700;
+  --color-warn-soft: #fdf1ce;
+  --color-bad: #d1293d;
+  --color-bad-soft: #fce4e9;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- 滚动条克制 ---- */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- 基础按钮/输入覆盖 ---- */
+button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+input, select, textarea { font: inherit; color: inherit; }
+
+/* ---- Mono ---- */
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
