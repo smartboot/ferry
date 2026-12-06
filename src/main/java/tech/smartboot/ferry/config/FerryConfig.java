@@ -6,9 +6,12 @@
 
 package tech.smartboot.ferry.config;
 
+import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.Value;
+import tech.smartboot.ferry.persistence.config.ConfigBridge;
+import tech.smartboot.ferry.persistence.config.PersistenceBean;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -47,9 +50,16 @@ public final class FerryConfig {
     @Value("${ferry.config:conf/ferry.yaml}")
     private String configPath = "conf/ferry.yaml";
 
+    /**
+     * DB 模式桥接（order=-1 先初始化）。未配置 ferry.db 时 persistenceBean.isEnabled()=false。
+     */
+    @Autowired
+    private PersistenceBean persistenceBean;
+
     private Map<String, ServiceConfig> services;
     private List<ModelApiConfig> modelApis;
     private AdminConfig admin;
+    private boolean dbMode;
 
     /**
      * 无参构造。feat-cloud-aot 生成代码与 {@link ConfigLoader} 共用；
@@ -84,6 +94,20 @@ public final class FerryConfig {
      */
     @PostConstruct
     public void init() {
+        // DB 模式优先：persistenceBean 已初始化（order=-1），直接读 DB
+        if (persistenceBean != null && persistenceBean.isEnabled()) {
+            dbMode = true;
+            ConfigBridge bridge = persistenceBean.configBridge();
+            FerryConfig loaded = bridge.loadFromDb();
+            this.services = loaded.services;
+            this.modelApis = loaded.modelApis;
+            this.admin = loaded.admin;
+            printSummary("DB 模式 (" + persistenceBean.persistence().dataSourceUrl() + ")");
+            return;
+        }
+
+        // YAML 模式：读配置文件
+        dbMode = false;
         String path = resolvePath();
         FerryConfig loaded;
         try {
@@ -104,6 +128,12 @@ public final class FerryConfig {
     public void setConfigPath(String configPath) {
         this.configPath = configPath;
     }
+
+    public void setPersistenceBean(PersistenceBean persistenceBean) {
+        this.persistenceBean = persistenceBean;
+    }
+
+    public boolean isDbMode() { return dbMode; }
 
     /**
      * 运行期覆盖通道在前（sysprop / env），feat.yaml 烘入值兜底。

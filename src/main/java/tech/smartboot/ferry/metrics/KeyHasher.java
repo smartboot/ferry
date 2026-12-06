@@ -28,15 +28,33 @@ public final class KeyHasher {
         if (key == null || key.isEmpty()) {
             return null;
         }
+        byte[] digest = digest(key);
+        StringBuilder sb = new StringBuilder(8);
+        for (int i = 0; i < 4; i++) {
+            sb.append(HEX[(digest[i] >> 4) & 0xf]).append(HEX[digest[i] & 0xf]);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 全量 SHA-256 hex（DB 存储鉴权用；{@link #hash} 只取前 8 位用于日志）。
+     */
+    public static String sha256Hex(String key) {
+        if (key == null || key.isEmpty()) {
+            return null;
+        }
+        byte[] digest = digest(key);
+        StringBuilder sb = new StringBuilder(64);
+        for (byte b : digest) {
+            sb.append(HEX[(b >> 4) & 0xf]).append(HEX[b & 0xf]);
+        }
+        return sb.toString();
+    }
+
+    private static byte[] digest(String key) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(key.getBytes(UTF8));
-            StringBuilder sb = new StringBuilder(8);
-            for (int i = 0; i < 4; i++) {
-                sb.append(HEX[(digest[i] >> 4) & 0xf]).append(HEX[digest[i] & 0xf]);
-            }
-            return sb.toString();
+            return MessageDigest.getInstance("SHA-256").digest(key.getBytes(UTF8));
         } catch (NoSuchAlgorithmException e) {
-            // JDK 必带 SHA-256；到这一步说明 JVM 有问题，直接失败比静默丢审计好
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
     }

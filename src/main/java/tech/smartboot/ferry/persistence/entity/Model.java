@@ -1,0 +1,54 @@
+package tech.smartboot.ferry.persistence.entity;
+
+import java.time.OffsetDateTime;
+
+/** models 表实体 */
+public final class Model {
+    private Long id;
+    private Long providerId;
+    private String name;
+    private String displayName;
+    private String modelType;
+    private Integer contextLength;
+    private String status;
+    private OffsetDateTime createdAt;
+    private OffsetDateTime updatedAt;
+
+    public Model() {}
+
+    public Model(Long providerId, String name, String displayName, String modelType, Integer contextLength) {
+        this.providerId = providerId;
+        this.name = name;
+        this.displayName = displayName;
+        this.modelType = modelType;
+        this.contextLength = contextLength;
+        this.status = "active";
+    }
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Long getProviderId() { return providerId; }
+    public void setProviderId(Long providerId) { this.providerId = providerId; }
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public String getDisplayName() { return displayName; }
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+
+    public String getModelType() { return modelType; }
+    public void setModelType(String modelType) { this.modelType = modelType; }
+
+    public Integer getContextLength() { return contextLength; }
+    public void setContextLength(Integer contextLength) { this.contextLength = contextLength; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public OffsetDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }
+
+    public OffsetDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(OffsetDateTime updatedAt) { this.updatedAt = updatedAt; }
+}

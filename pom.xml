@@ -31,6 +31,9 @@
         <feat.version>2.4.3-SNAPSHOT</feat.version>
         <fastjson2.version>2.0.64</fastjson2.version>
         <snakeyaml.version>2.3</snakeyaml.version>
+        <mybatis.version>3.5.16</mybatis.version>
+        <hikari.version>4.0.3</hikari.version>
+        <postgresql.version>42.7.4</postgresql.version>
         <junit.version>4.13.2</junit.version>
         <maven.compiler.source>1.8</maven.compiler.source>
         <maven.compiler.target>1.8</maven.compiler.target>
@@ -78,6 +81,27 @@
             <artifactId>junit</artifactId>
             <version>${junit.version}</version>
             <scope>test</scope>
+        </dependency>
+
+        <!-- ==================== DB 模式（阶段一）：MyBatis + HikariCP + PostgreSQL ==================== -->
+        <!--
+          DB 模式是可选的：不配置 ferry.db 时整个持久层不初始化（yaml 模式零依赖不受影响）。
+          mybatis-spring 不引入——Feat Cloud 不是 Spring，SqlSessionFactory 手工装配。
+        -->
+        <dependency>
+            <groupId>org.mybatis</groupId>
+            <artifactId>mybatis</artifactId>
+            <version>${mybatis.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <version>${hikari.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${postgresql.version}</version>
         </dependency>
     </dependencies>
 
