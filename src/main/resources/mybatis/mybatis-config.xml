@@ -12,11 +12,18 @@
         <environment id="ferry">
             <transactionManager type="JDBC"/>
             <dataSource type="POOLED">
+                <!-- 本地开发：H2 文件库（进程重启数据保留） -->
+                <property name="driver" value="org.h2.Driver"/>
+                <property name="url" value="jdbc:h2:file:./data/ferry;AUTO_SERVER=TRUE"/>
+                <property name="username" value="sa"/>
+                <property name="password" value=""/>
+                <!-- 生产切 PostgreSQL 时改为：
                 <property name="driver" value="org.postgresql.Driver"/>
                 <property name="url" value="${ferry.db.url}"/>
                 <property name="username" value="${ferry.db.username}"/>
                 <property name="password" value="${ferry.db.password}"/>
-                <property name="poolMaximumActiveConnections" value="${ferry.db.maximum-pool-size:8}"/>
+                -->
+                <property name="poolMaximumActiveConnections" value="8"/>
                 <property name="poolMaximumIdleConnections" value="2"/>
                 <property name="poolMaximumCheckoutTime" value="30000"/>
             </dataSource>

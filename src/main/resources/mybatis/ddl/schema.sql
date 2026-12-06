@@ -1,109 +1,117 @@
 -- ================================================================
 -- Ferry DB 模式建表 DDL（Feat Cloud MyBatis 集成的 initial-sql）
 -- 每次启动都执行——全部使用 IF NOT EXISTS，幂等安全
--- 依赖：PostgreSQL 14+
+-- 本地：H2 文件库（PostgreSQL 兼容模式）
+-- 生产：PostgreSQL
 -- ================================================================
 
 -- 管理员账户（JWT 认证，阶段一后启用）
 CREATE TABLE IF NOT EXISTS admin_users (
-    id            BIGSERIAL PRIMARY KEY,
-    username      TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    display_name  TEXT,
-    status        TEXT NOT NULL DEFAULT 'active',
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    id            BIGINT AUTO_INCREMENT PRIMARY KEY,
+    username      VARCHAR(255) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    display_name  VARCHAR(255),
+    status        VARCHAR(20) NOT NULL DEFAULT 'active',
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 供应商（替代 ferry.yaml services[]）
 CREATE TABLE IF NOT EXISTS providers (
-    id              BIGSERIAL PRIMARY KEY,
-    name            TEXT NOT NULL UNIQUE,
-    protocol        TEXT NOT NULL,
-    base_url        TEXT NOT NULL,
-    api_key_encrypted TEXT,
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name            VARCHAR(255) NOT NULL UNIQUE,
+    protocol        VARCHAR(20) NOT NULL,
+    base_url        VARCHAR(1024) NOT NULL,
+    api_key_encrypted VARCHAR(2048),
     timeout_ms      INTEGER NOT NULL DEFAULT 120000,
     max_concurrency INTEGER,
-    status          TEXT NOT NULL DEFAULT 'active',
-    description     TEXT,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',
+    description     VARCHAR(1024),
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 模型（供应商能力清单，与 model-apis 解耦）
 CREATE TABLE IF NOT EXISTS models (
-    id              BIGSERIAL PRIMARY KEY,
-    provider_id     BIGINT NOT NULL REFERENCES providers(id),
-    name            TEXT NOT NULL,
-    display_name    TEXT,
-    model_type      TEXT,
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    provider_id     BIGINT NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    display_name    VARCHAR(255),
+    model_type      VARCHAR(50),
     context_length  INTEGER,
-    status          TEXT NOT NULL DEFAULT 'active',
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE(provider_id, name)
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(provider_id, name),
+    FOREIGN KEY (provider_id) REFERENCES providers(id)
 );
 
 -- 模型 API 入口（替代 ferry.yaml model-apis[]）
 CREATE TABLE IF NOT EXISTS model_apis (
-    id              BIGSERIAL PRIMARY KEY,
-    name            TEXT NOT NULL UNIQUE,
-    protocol        TEXT NOT NULL,
-    base_path       TEXT NOT NULL DEFAULT '/',
-    auth_enabled    BOOLEAN NOT NULL DEFAULT true,
-    description     TEXT,
-    status          TEXT NOT NULL DEFAULT 'active',
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name            VARCHAR(255) NOT NULL UNIQUE,
+    protocol        VARCHAR(20) NOT NULL,
+    base_path       VARCHAR(255) NOT NULL DEFAULT '/',
+    auth_enabled    BOOLEAN NOT NULL DEFAULT TRUE,
+    description     VARCHAR(1024),
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 入口下的公开模型
 CREATE TABLE IF NOT EXISTS api_models (
-    id              BIGSERIAL PRIMARY KEY,
-    api_id          BIGINT NOT NULL REFERENCES model_apis(id) ON DELETE CASCADE,
-    public_name     TEXT NOT NULL,
-    description     TEXT,
-    status          TEXT NOT NULL DEFAULT 'active',
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    api_id          BIGINT NOT NULL,
+    public_name     VARCHAR(255) NOT NULL,
+    description     VARCHAR(1024),
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',
     position        INTEGER NOT NULL DEFAULT 0,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE(api_id, public_name)
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(api_id, public_name),
+    FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
 );
 
 -- 路由策略
 CREATE TABLE IF NOT EXISTS route_strategies (
-    id                BIGSERIAL PRIMARY KEY,
-    api_model_id      BIGINT NOT NULL REFERENCES api_models(id) ON DELETE CASCADE,
-    provider_id       BIGINT NOT NULL REFERENCES providers(id),
-    model_id          BIGINT REFERENCES models(id),
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+    api_model_id      BIGINT NOT NULL,
+    provider_id       BIGINT NOT NULL,
+    model_id          BIGINT,
     weight            INTEGER NOT NULL DEFAULT 100,
     position          INTEGER NOT NULL DEFAULT 0,
-    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE(api_model_id, provider_id, model_id)
+    created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (api_model_id) REFERENCES api_models(id) ON DELETE CASCADE,
+    FOREIGN KEY (provider_id) REFERENCES providers(id)
 );
 
 -- Fallback 链
 CREATE TABLE IF NOT EXISTS fallback_routes (
-    id              BIGSERIAL PRIMARY KEY,
-    api_id          BIGINT NOT NULL REFERENCES model_apis(id) ON DELETE CASCADE,
-    provider_id     BIGINT NOT NULL REFERENCES providers(id),
-    model_id        BIGINT REFERENCES models(id),
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    api_id          BIGINT NOT NULL,
+    provider_id     BIGINT NOT NULL,
+    model_id        BIGINT,
     position        INTEGER NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE,
+    FOREIGN KEY (provider_id) REFERENCES providers(id)
 );
 
 -- 消费者 API Key
 CREATE TABLE IF NOT EXISTS api_keys (
-    id              BIGSERIAL PRIMARY KEY,
-    name            TEXT NOT NULL,
-    key_hash        TEXT NOT NULL UNIQUE,
-    key_prefix      TEXT NOT NULL,
-    api_id          BIGINT REFERENCES model_apis(id) ON DELETE CASCADE,
-    status          TEXT NOT NULL DEFAULT 'active',
-    last_used_at    TIMESTAMPTZ,
-    created_by      BIGINT REFERENCES admin_users(id),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    expires_at      TIMESTAMPTZ
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name            VARCHAR(255) NOT NULL,
+    key_hash        VARCHAR(255) NOT NULL UNIQUE,
+    key_prefix      VARCHAR(16) NOT NULL,
+    api_id          BIGINT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',
+    last_used_at    TIMESTAMP,
+    created_by      BIGINT,
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at      TIMESTAMP,
+    FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
 );
+
 CREATE INDEX IF NOT EXISTS api_keys_by_hash ON api_keys(key_hash);
 CREATE INDEX IF NOT EXISTS api_keys_by_api ON api_keys(api_id);
