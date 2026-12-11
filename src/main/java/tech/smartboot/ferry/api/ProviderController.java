@@ -118,6 +118,7 @@ public class ProviderController {
         provider.setMaxConcurrency(body.getInteger("maxConcurrency") != null ? body.getInteger("maxConcurrency") : 500);
         provider.setStatus("active");
         provider.setDescription(body.getString("description"));
+        provider.setVendor(normalizeVendor(body.getString("vendor")));
 
         if (providerMapper.selectByName(provider.getName()) != null) {
             throw new HttpException(HttpStatus.CONFLICT, "供应商名称已存在: " + provider.getName());
@@ -156,6 +157,7 @@ public class ProviderController {
         if (body.getString("protocol") != null) existing.setProtocol(body.getString("protocol"));
         if (body.getString("baseUrl") != null) existing.setBaseUrl(body.getString("baseUrl"));
         if (body.getString("description") != null) existing.setDescription(body.getString("description"));
+        if (body.getString("vendor") != null) existing.setVendor(normalizeVendor(body.getString("vendor")));
 
         String apiKey = body.getString("apiKey");
         if (apiKey != null && !apiKey.isEmpty()) {
@@ -276,6 +278,7 @@ public class ProviderController {
         json.put("maxConcurrency", p.getMaxConcurrency());
         json.put("status", p.getStatus());
         json.put("description", p.getDescription());
+        json.put("vendor", p.getVendor());
         json.put("createdAt", p.getCreatedAt() != null ? p.getCreatedAt().toString() : null);
         json.put("updatedAt", p.getUpdatedAt() != null ? p.getUpdatedAt().toString() : null);
         return json;
@@ -299,12 +302,18 @@ public class ProviderController {
             json.put("maxConcurrency", service.maxConcurrency());
             json.put("status", "active");
             json.put("description", null);
+            json.put("vendor", null);
             json.put("createdAt", null);
             json.put("updatedAt", null);
             items.add(json);
         }
         response.put("items", items);
         return response;
+    }
+
+    /** vendor 为纯展示元数据：空串归一为 null */
+    private static String normalizeVendor(String vendor) {
+        return vendor == null || vendor.trim().isEmpty() ? null : vendor.trim();
     }
 
     private void validateCreate(JSONObject body) {

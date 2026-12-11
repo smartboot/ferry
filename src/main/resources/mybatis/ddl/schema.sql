@@ -27,9 +27,13 @@ CREATE TABLE IF NOT EXISTS providers (
     max_concurrency INTEGER,
     status          VARCHAR(20) NOT NULL DEFAULT 'active',
     description     VARCHAR(1024),
+    vendor          VARCHAR(100),
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- vendor（品牌归属，对标阿里云"关联供应商"）：纯管理元数据，便于按供应商统计消耗；
+-- 数据面不使用。存量库幂等迁移。
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS vendor VARCHAR(100);
 
 -- 模型（供应商能力清单，与 model-apis 解耦）
 CREATE TABLE IF NOT EXISTS models (

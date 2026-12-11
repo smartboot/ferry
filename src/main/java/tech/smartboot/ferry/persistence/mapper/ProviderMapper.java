@@ -8,10 +8,10 @@ import java.util.List;
 @Mapper
 public interface ProviderMapper {
 
-    String COLS = "id, name, protocol, base_url, api_key_encrypted, timeout_ms, max_concurrency, status, description, created_at, updated_at";
+    String COLS = "id, name, protocol, base_url, api_key_encrypted, timeout_ms, max_concurrency, status, description, vendor, created_at, updated_at";
 
-    @Insert("INSERT INTO providers (name, protocol, base_url, api_key_encrypted, timeout_ms, max_concurrency, status, description) " +
-            "VALUES (#{name}, #{protocol}, #{baseUrl}, #{apiKeyEncrypted}, #{timeoutMs}, #{maxConcurrency}, #{status}, #{description})")
+    @Insert("INSERT INTO providers (name, protocol, base_url, api_key_encrypted, timeout_ms, max_concurrency, status, description, vendor) " +
+            "VALUES (#{name}, #{protocol}, #{baseUrl}, #{apiKeyEncrypted}, #{timeoutMs}, #{maxConcurrency}, #{status}, #{description}, #{vendor})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(Provider provider);
 
@@ -30,7 +30,7 @@ public interface ProviderMapper {
     @Update("UPDATE providers SET name = #{name}, protocol = #{protocol}, base_url = #{baseUrl}, " +
             "api_key_encrypted = COALESCE(#{apiKeyEncrypted}, api_key_encrypted), " +
             "timeout_ms = #{timeoutMs}, max_concurrency = #{maxConcurrency}, status = #{status}, " +
-            "description = #{description}, updated_at = now() WHERE id = #{id}")
+            "description = #{description}, vendor = #{vendor}, updated_at = now() WHERE id = #{id}")
     int update(Provider provider);
 
     @Update("UPDATE providers SET status = #{status}, updated_at = now() WHERE id = #{id}")

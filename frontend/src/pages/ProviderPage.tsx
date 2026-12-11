@@ -158,7 +158,14 @@ export function ProviderPage() {
                 {pageItems.map(p => (
                   <TR key={p.id != null ? p.id : p.name}>
                     <TD>
-                      <div className="font-medium text-slate-800">{p.name}</div>
+                      <div className="font-medium text-slate-800">
+                        {p.name}
+                        {p.vendor && (
+                          <span className="ml-1.5 align-middle text-[10px] font-normal text-[#a78bfa] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5">
+                            {p.vendor}
+                          </span>
+                        )}
+                      </div>
                       {p.description && <div className="text-[10px] text-slate-400 mt-0.5">{p.description}</div>}
                     </TD>
                     <TD><ProtocolBadge protocol={p.protocol} /></TD>
@@ -248,6 +255,7 @@ interface FormData {
   timeoutSeconds: string
   maxConcurrency: string
   description: string
+  vendor: string
 }
 
 function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: () => void }) {
@@ -262,6 +270,7 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
     timeoutSeconds: String((provider?.timeoutMs ?? 120000) / 1000),
     maxConcurrency: String(provider?.maxConcurrency ?? 500),
     description: provider?.description ?? '',
+    vendor: provider?.vendor ?? '',
   })
   const [errors, setErrors] = useState<Partial<Record<keyof FormData, string>>>({})
 
@@ -275,6 +284,7 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
         timeoutMs: Number(form.timeoutSeconds) * 1000,
         maxConcurrency: Number(form.maxConcurrency),
         description: form.description.trim() || null,
+        vendor: form.vendor.trim() || null,
       }
       if (isEdit && provider?.id != null) {
         return providersApi.update(provider.id, body)
@@ -310,7 +320,7 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="max-w-[520px]">
+      <DialogContent className="max-w-[540px]">
         <DialogHeader>
           <DialogTitle>{isEdit ? '编辑供应商' : '新增供应商'}</DialogTitle>
         </DialogHeader>
@@ -325,19 +335,23 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
           <Input label="供应商名称" placeholder="如：openai-official" value={form.name}
             onChange={e => set('name', e.target.value)} error={errors.name} />
 
-          <Select label="协议" value={form.protocol} onChange={v => set('protocol', v)}
+          <Select label="模型协议" value={form.protocol} onChange={v => set('protocol', v)}
             options={[
-              { value: 'openai', label: 'OpenAI 兼容' },
-              { value: 'anthropic', label: 'Anthropic Messages' },
+              { value: 'openai', label: 'OpenAI/v1 兼容（大多数供应商）' },
+              { value: 'anthropic', label: 'Anthropic 原生协议' },
             ]} />
 
-          <Input label="上游地址" placeholder="https://api.openai.com/v1" value={form.baseUrl}
+          <Input label="服务接入点（BaseURL）" placeholder="https://api.openai.com/v1" value={form.baseUrl}
             onChange={e => set('baseUrl', e.target.value)} error={errors.baseUrl}
             hint="OpenAI 协议写到 /v1；Anthropic 写到根地址" />
 
           <Input label={isEdit ? 'API Key（留空不修改）' : 'API Key'} type="password"
             placeholder={isEdit ? 'sk-****（保留原值）' : 'sk-xxx…'} value={form.apiKey}
             onChange={e => set('apiKey', e.target.value)} hint="加密存储，永不回显" />
+
+          <Input label="品牌归属（可选）" placeholder="如：aliyun / deepseek / 自建" value={form.vendor}
+            onChange={e => set('vendor', e.target.value)}
+            hint="仅用于按供应商统计消耗与成本，不影响路由与鉴权" />
 
           <div className="grid grid-cols-2 gap-3">
             <Input label="超时（秒）" type="number" value={form.timeoutSeconds}
@@ -348,6 +362,11 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
 
           <Input label="描述" placeholder="这个供应商用于什么业务？" value={form.description}
             onChange={e => set('description', e.target.value)} />
+
+          <div className="text-[10px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
+            本供应商提供的大模型能力由第三方服务提供，并非由 Ferry 直接提供。使用前请自行评估该服务的适用性与可靠性，
+            并确保使用行为符合相关法律法规与服务协议。
+          </div>
         </div>
 
         <DialogFooter>

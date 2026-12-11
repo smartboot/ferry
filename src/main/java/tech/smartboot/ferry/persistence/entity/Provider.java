@@ -23,6 +23,8 @@ public final class Provider {
     private Integer maxConcurrency;    // NULL = 不限制
     private String status;             // active | disabled
     private String description;
+    /** 品牌归属（对标阿里云"关联供应商"）：纯管理元数据，数据面不使用 */
+    private String vendor;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
@@ -68,6 +70,9 @@ public final class Provider {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public String getVendor() { return vendor; }
+    public void setVendor(String vendor) { this.vendor = vendor; }
 
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(OffsetDateTime createdAt) { this.createdAt = createdAt; }

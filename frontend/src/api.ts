@@ -92,6 +92,8 @@ export interface Provider {
   maxConcurrency?: number
   status: string
   description?: string
+  /** 品牌归属（管理元数据，便于按供应商统计） */
+  vendor?: string | null
   createdAt?: string
   updatedAt?: string
 }
@@ -202,6 +204,8 @@ export interface ProviderBody {
   timeoutMs: number
   maxConcurrency: number
   description: string | null
+  /** 品牌归属（可选，空串按 null 处理） */
+  vendor?: string | null
 }
 
 export const providersApi = {
