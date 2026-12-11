@@ -2,6 +2,8 @@ package tech.smartboot.ferry.api;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
@@ -12,10 +14,13 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.metrics.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
+import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
+import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.persistence.mapper.ModelApiMapper;
 
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -43,6 +48,12 @@ public class ApiKeyController {
     @Autowired
     private ModelApiMapper modelApiMapper;
 
+    @Autowired
+    private ApiKeyGrantMapper apiKeyGrantMapper;
+
+    @Autowired
+    private SqlSessionFactory sessionFactory;
+
     // ------------------------------------------------------------------ GET
 
     /**
@@ -57,7 +68,14 @@ public class ApiKeyController {
 
         List<ApiKey> keys;
         if (apiId != null) {
-            keys = apiKeyMapper.selectByApi(apiId);
+            // 过滤口径与鉴权一致：api_id 主授权 ∪ grants 多选授权
+            keys = new ArrayList<ApiKey>(apiKeyMapper.selectByApi(apiId));
+            for (ApiKeyGrant g : apiKeyGrantMapper.selectByApi(apiId)) {
+                ApiKey k = apiKeyMapper.selectById(g.getApiKeyId());
+                if (k != null && !keys.contains(k)) {
+                    keys.add(k);
+                }
+            }
         } else {
             keys = apiKeyMapper.selectAll();
         }
@@ -83,12 +101,41 @@ public class ApiKeyController {
         return response;
     }
 
+    /**
+     * {@code GET /api/v1/api-keys/{id}/grants}：某把 key 的授权关系列表。
+     */
+    @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
+    public JSONObject listGrants(@PathParam("id") Long id) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        if (apiKeyMapper.selectById(id) == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
+        }
+        List<ApiKeyGrant> grants = apiKeyGrantMapper.selectByApiKey(id);
+        JSONObject response = new JSONObject();
+        response.put("total", grants.size());
+        JSONArray items = new JSONArray();
+        for (ApiKeyGrant g : grants) {
+            JSONObject j = new JSONObject();
+            j.put("id", g.getId());
+            j.put("apiId", g.getApiId());
+            j.put("apiName", g.getApiName());
+            j.put("basePath", g.getBasePath());
+            j.put("createdAt", g.getCreatedAt() != null ? g.getCreatedAt().toString() : null);
+            items.add(j);
+        }
+        response.put("items", items);
+        return response;
+    }
+
     // ------------------------------------------------------------------ POST
 
     /**
      * {@code POST /api/v1/api-keys}：创建密钥（唯一一次返回完整 key）。
      * <p>
-     * 请求体：{"name": "客服前端", "apiId": 1}
+     * 请求体：{"name": "客服前端", "apiId": 1} 或多选授权 {"name": "...", "apiIds": [1, 2]}，
+     * expiresAt 为 ISO-8601（可选）。apiId 语义上等于单元素 apiIds（向后兼容）。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
@@ -97,15 +144,17 @@ public class ApiKeyController {
         }
 
         String name = body.getString("name");
-        Long apiId = body.getLong("apiId");
         if (name == null || name.trim().isEmpty()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "name: 密钥名称不能为空");
         }
-        if (apiId == null) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "apiId: 关联的模型 API 入口不能为空");
+        List<Long> apiIds = resolveApiIds(body);
+        if (apiIds.isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 至少授权一个 Model API");
         }
-        if (modelApiMapper.selectById(apiId) == null) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "apiId: 模型 API 入口不存在: " + apiId);
+        for (Long apiId : apiIds) {
+            if (modelApiMapper.selectById(apiId) == null) {
+                throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 模型 API 入口不存在: " + apiId);
+            }
         }
 
         // 生成密钥：sk_ + 32 字节随机 hex
@@ -113,15 +162,118 @@ public class ApiKeyController {
         String keyHash = KeyHasher.sha256Hex(rawKey);
         String keyPrefix = rawKey.substring(0, 8);
 
-        ApiKey key = new ApiKey(name.trim(), keyHash, keyPrefix, apiId);
+        ApiKey key = new ApiKey(name.trim(), keyHash, keyPrefix, apiIds.get(0));
         key.setExpiresAt(body.getString("expiresAt") != null
                 ? java.time.OffsetDateTime.parse(body.getString("expiresAt")) : null);
         apiKeyMapper.insert(key);
+
+        // 授权关系（N:M）：鉴权 = api_keys.api_id 单选 ∪ api_key_grants 多选的并集
+        for (Long apiId : apiIds) {
+            apiKeyGrantMapper.insert(new ApiKeyGrant(key.getId(), apiId));
+        }
 
         // 返回完整密钥（唯一一次）
         JSONObject response = toJson(key);
         response.put("key", rawKey);
         response.put("message", "密钥创建成功。请立即保存——完整密钥仅此一次显示，之后无法找回。");
+        return response;
+    }
+
+    /**
+     * 解析授权入口集合：优先 apiIds 数组，回落到旧 apiId 单选。
+     */
+    private static List<Long> resolveApiIds(JSONObject body) {
+        List<Long> apiIds = new ArrayList<Long>();
+        JSONArray idsJson = body.getJSONArray("apiIds");
+        if (idsJson != null) {
+            for (int i = 0; i < idsJson.size(); i++) {
+                Long id = idsJson.getLong(i);
+                if (id != null && !apiIds.contains(id)) {
+                    apiIds.add(id);
+                }
+            }
+        }
+        if (apiIds.isEmpty() && body.getLong("apiId") != null) {
+            apiIds.add(body.getLong("apiId"));
+        }
+        return apiIds;
+    }
+
+    /**
+     * {@code PUT /api/v1/api-keys/{id}/grants}：整体替换授权关系（对标阿里云"授权面板"的
+     * 已选集合语义）。请求体：{"apiIds": [1, 2]}。鉴权逐请求查库，替换即时生效。
+     */
+    @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
+    public JSONObject replaceGrants(@PathParam("id") Long id, JSONObject body) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        ApiKey existing = apiKeyMapper.selectById(id);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
+        }
+        List<Long> apiIds = resolveApiIds(body);
+        if (apiIds.isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 至少授权一个 Model API（要拒绝访问请直接禁用或吊销密钥）");
+        }
+        for (Long apiId : apiIds) {
+            if (modelApiMapper.selectById(apiId) == null) {
+                throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 模型 API 入口不存在: " + apiId);
+            }
+        }
+
+        // 事务内整体替换：授权表先删后插，api_id 主授权同步为首个选中项
+        // （api_id 与授权表是 UNION 关系，不同步的话主授权永远无法解除）
+        try (SqlSession session = sessionFactory.openSession(false)) {
+            try {
+                ApiKeyGrantMapper grantMapper = session.getMapper(ApiKeyGrantMapper.class);
+                grantMapper.deleteByApiKey(id);
+                for (Long apiId : apiIds) {
+                    grantMapper.insert(new ApiKeyGrant(id, apiId));
+                }
+                ApiKeyMapper keyMapper = session.getMapper(ApiKeyMapper.class);
+                keyMapper.updateApiId(id, apiIds.get(0));
+                session.commit();
+            } catch (Exception e) {
+                session.rollback();
+                throw e;
+            }
+        }
+
+        List<ApiKeyGrant> grants = apiKeyGrantMapper.selectByApiKey(id);
+        JSONObject response = new JSONObject();
+        response.put("total", grants.size());
+        JSONArray items = new JSONArray();
+        for (ApiKeyGrant g : grants) {
+            items.add(g.getApiId());
+        }
+        response.put("apiIds", items);
+        response.put("message", "授权已更新: " + existing.getName() + " 可访问 " + grants.size() + " 个 Model API（即时生效）");
+        return response;
+    }
+
+    /**
+     * {@code DELETE /api/v1/api-keys/{id}/grants/{apiId}}：解除单条授权（对标阿里云"解除授权"）。
+     */
+    @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
+    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        ApiKey existing = apiKeyMapper.selectById(id);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
+        }
+        // 授权表删空会让 key 回退到 api_id 主授权（语义复活），守卫最后一条
+        if (apiKeyGrantMapper.selectByApiKey(id).size() <= 1) {
+            throw new HttpException(HttpStatus.BAD_REQUEST,
+                    "至少保留一个授权（要拒绝全部访问请直接禁用或吊销密钥）");
+        }
+        int removed = apiKeyGrantMapper.deleteOne(id, apiId);
+        JSONObject response = new JSONObject();
+        response.put("message", removed > 0
+                ? "已解除授权（即时生效）: " + existing.getName() + " -> API " + apiId
+                : "授权关系不存在: " + existing.getName() + " -> API " + apiId);
         return response;
     }
 
@@ -207,6 +359,20 @@ public class ApiKeyController {
         json.put("lastUsedAt", k.getLastUsedAt() != null ? k.getLastUsedAt().toString() : null);
         json.put("createdAt", k.getCreatedAt() != null ? k.getCreatedAt().toString() : null);
         json.put("expiresAt", k.getExpiresAt() != null ? k.getExpiresAt().toString() : null);
+        // 授权集合（api_id 主授权 ∪ grants 多选），去重后的名称列表
+        List<String> granted = new ArrayList<String>();
+        if (k.getApiId() != null) {
+            tech.smartboot.ferry.persistence.entity.ModelApi primary = modelApiMapper.selectById(k.getApiId());
+            if (primary != null) {
+                granted.add(primary.getName());
+            }
+        }
+        for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKey(k.getId())) {
+            if (g.getApiName() != null && !granted.contains(g.getApiName())) {
+                granted.add(g.getApiName());
+            }
+        }
+        json.put("grantedApis", granted);
         return json;
     }
 
@@ -216,5 +382,13 @@ public class ApiKeyController {
 
     public void setModelApiMapper(ModelApiMapper modelApiMapper) {
         this.modelApiMapper = modelApiMapper;
+    }
+
+    public void setApiKeyGrantMapper(ApiKeyGrantMapper apiKeyGrantMapper) {
+        this.apiKeyGrantMapper = apiKeyGrantMapper;
+    }
+
+    public void setSessionFactory(SqlSessionFactory sessionFactory) {
+        this.sessionFactory = sessionFactory;
     }
 }

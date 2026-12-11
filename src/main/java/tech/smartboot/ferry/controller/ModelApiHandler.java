@@ -20,6 +20,7 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
+import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.route.RoutePlanner;
 import tech.smartboot.ferry.protocol.Protocol;
@@ -57,16 +58,20 @@ final class ModelApiHandler implements RouterHandler {
     /**
      * DB 模式下非 null（RouterTable 注入的 mapper bean）：消费者鉴权逐请求查
      * api_keys 表——创建/禁用/吊销/过期实时生效，无需热更新配合。
-     * null = YAML 模式，回退到快照明文白名单比对。代价是每次鉴权一次 DB 查询，
-     * 换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
+     * null = YAML 模式，回退到快照明文白名单比对。代价是每次鉴权两次 DB 查询
+     * （身份 + 授权），换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
      */
     private final ApiKeyMapper apiKeyMapper;
+    /** DB 模式下非 null：授权关系（key ↔ 多个 Model API，含权限校验） */
+    private final ApiKeyGrantMapper apiKeyGrantMapper;
 
-    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper) {
+    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper,
+                    ApiKeyGrantMapper apiKeyGrantMapper) {
         this.forwarder = forwarder;
         this.api = api;
         this.routePlanner = new RoutePlanner(api);
         this.apiKeyMapper = apiKeyMapper;
+        this.apiKeyGrantMapper = apiKeyGrantMapper;
     }
 
     @Override
@@ -81,12 +86,13 @@ final class ModelApiHandler implements RouterHandler {
     }
 
     /**
-     * 消费者鉴权（对标阿里云 Model API 消费者认证）。
+     * 消费者鉴权（对标阿里云 Model API 消费者认证：身份验证 + 权限校验）。
      * <p>
-     * DB 模式（mapper 非 null）：sha-256(凭证) 查 api_keys——状态、过期逐请求实时生效，
-     * 成功后顺手 touch last_used_at（供管理页"最近使用"）。DB 存哈希、比较的是哈希查询，
-     * 凭证原文不出库。
-     * YAML 模式：快照白名单明文常量时间比对（配置原值）。
+     * DB 模式（mapper 非 null）：sha-256(凭证) 查 api_keys 验证身份（状态、过期逐请求实时生效），
+     * 再校验该 key 被授权访问<b>当前入口</b>（api_keys.api_id 单选 + api_key_grants 多选授权的并集；
+     * 未授权 = 403，对标"解除授权后无法访问"）。成功后顺手 touch last_used_at（供管理页
+     * "最近使用"）。DB 存哈希、比较的是哈希查询，凭证原文不出库。
+     * YAML 模式：快照白名单明文常量时间比对（配置原值，入口级无授权粒度）。
      */
     private boolean authorized(HttpRequest request) {
         if (!api.authEnabled()) {
@@ -113,8 +119,12 @@ final class ModelApiHandler implements RouterHandler {
             return false;
         }
         ApiKey key;
+        List<String> grantedApiNames;
         try {
             key = apiKeyMapper.selectActiveByHash(hash);
+            grantedApiNames = key == null
+                    ? java.util.Collections.<String>emptyList()
+                    : apiKeyGrantMapper.selectGrantedApiNamesByHash(hash);
         } catch (RuntimeException e) {
             // fail-closed：鉴权依赖的 DB 不可用时不放行
             Responder.error(request, 500, "鉴权查询失败: " + e.getMessage(), "server_error", "auth_db_error");
@@ -122,6 +132,12 @@ final class ModelApiHandler implements RouterHandler {
         }
         if (key == null || isExpired(key)) {
             Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+            return false;
+        }
+        if (!grantedApiNames.contains(api.name())) {
+            // 身份有效但未授权本入口（对标阿里云"解除授权后无法访问"）
+            Responder.error(request, 403, "api key not authorized for this api",
+                    "invalid_request_error", "key_not_authorized");
             return false;
         }
         // 最近使用时间：尽力而为，失败不影响请求

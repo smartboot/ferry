@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, KeyRound, Copy, Check } from 'lucide-react'
+import { Plus, KeyRound, Copy, Check, ShieldCheck } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, apiKeysApi, modelApisApi } from '../api'
 import type { ApiKey, CreateApiKeyResponse, ModelApi } from '../api'
 import { Button } from '../components/ui/Button'
@@ -14,6 +14,7 @@ import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice }
 import { StatusBadge, ExpiryBadge } from '../components/badges'
 import { formatDateTime } from '../lib/format'
 import { CopyButton } from '../components/CopyButton'
+import { cn } from '../lib/utils'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '../components/ui/Dialog'
@@ -29,6 +30,7 @@ export function ApiKeyPage() {
   const toast = useToast()
   const [showCreate, setShowCreate] = useState(false)
   const [createdKey, setCreatedKey] = useState<CreateApiKeyResponse | null>(null)
+  const [managing, setManaging] = useState<ApiKey | null>(null)
   const [revoking, setRevoking] = useState<ApiKey | null>(null)
   const [deleting, setDeleting] = useState<ApiKey | null>(null)
   const [search, setSearch] = useState('')
@@ -171,7 +173,7 @@ export function ApiKeyPage() {
                 <TR className="hover:bg-transparent">
                   <TH>名称</TH>
                   <TH>密钥前缀</TH>
-                  <TH>Model API</TH>
+                  <TH>授权 Model API</TH>
                   <TH>状态</TH>
                   <TH>有效期</TH>
                   <TH>最近使用</TH>
@@ -189,8 +191,22 @@ export function ApiKeyPage() {
                         <CopyButton text={k.keyPrefix} title="复制前缀" />
                       </span>
                     </TD>
-                    <TD className="text-slate-600">
-                      {modelApis.find(a => a.id === k.apiId)?.name ?? k.apiId}
+                    <TD>
+                      {k.grantedApis?.length ? (
+                        <span className="inline-flex items-center gap-1.5 flex-wrap">
+                          {k.grantedApis.slice(0, 2).map(name => (
+                            <span key={name}
+                              className="text-[#047857] bg-[#ECFDF5] border border-[#D1FAE5] rounded-full px-2 py-0.5 text-[10px] font-medium">
+                              {name}
+                            </span>
+                          ))}
+                          {k.grantedApis.length > 2 && (
+                            <span className="text-slate-400 text-[10px]">+{k.grantedApis.length - 2}</span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-red-400">未授权（无法访问任何 API）</span>
+                      )}
                     </TD>
                     <TD><StatusBadge status={k.status} /></TD>
                     <TD><ExpiryBadge expiresAt={k.expiresAt} /></TD>
@@ -204,6 +220,7 @@ export function ApiKeyPage() {
                       <div className="flex justify-end gap-1">
                         {k.status !== 'revoked' && (
                           <>
+                            <Button size="sm" variant="ghost" onClick={() => setManaging(k)}>管理授权</Button>
                             <Button size="sm" variant="ghost" disabled={statusMutation.isPending}
                               onClick={() => statusMutation.mutate(k)}>
                               {k.status === 'active' ? '禁用' : '启用'}
@@ -240,6 +257,13 @@ export function ApiKeyPage() {
 
       {/* 创建成功 → 一次性显示完整密钥 */}
       {createdKey && <KeyDisplayDialog key={createdKey.id} response={createdKey} onClose={() => setCreatedKey(null)} />}
+
+      {/* 管理授权（对标阿里云"消费者授权"面板：整体替换已选集合） */}
+      {managing && (
+        <GrantsDialog apiKey={managing} modelApis={modelApis}
+          onDone={() => { setManaging(null); invalidate() }}
+          onClose={() => setManaging(null)} />
+      )}
 
       {/* 吊销确认 */}
       <AlertDialog open={revoking != null} onOpenChange={(open) => !open && setRevoking(null)}>
@@ -292,6 +316,54 @@ export function ApiKeyPage() {
 }
 
 // ---------------------------------------------------------------------------
+// Model API 复选列表（创建密钥 / 管理授权共用，对标阿里云授权面板的"可选/已选"）
+// ---------------------------------------------------------------------------
+
+function ApiCheckList({ modelApis, selected, onToggle, error }: {
+  modelApis: ModelApi[]
+  selected: number[]
+  onToggle: (apiId: number) => void
+  error?: string
+}) {
+  return (
+    <div>
+      <label className="block text-[12px] font-medium text-slate-700 mb-1.5">授权 Model API</label>
+      <div className={cn(
+        "rounded-lg border max-h-[220px] overflow-y-auto divide-y divide-slate-50",
+        error ? "border-red-400" : "border-[#E8EDF5]"
+      )}>
+        {modelApis.map(a => {
+          const checked = selected.includes(a.id)
+          return (
+            <label key={a.id}
+              className={cn(
+                "flex items-center gap-2.5 px-3 py-2 cursor-pointer transition-colors",
+                checked ? 'bg-[#EFF6FF]/60' : 'hover:bg-slate-50'
+              )}>
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onToggle(a.id)}
+                className="w-3.5 h-3.5 accent-[#3478F6]"
+              />
+              <span className="text-[12px] font-medium text-slate-700">{a.name}</span>
+              <span className="font-mono text-[10px] text-slate-400">{a.basePath || '/'}</span>
+              <span className="ml-auto text-[10px] text-slate-400">{a.models.length} 个模型</span>
+            </label>
+          )
+        })}
+      </div>
+      {error && <p className="text-[10px] text-red-600 mt-0.5">{error}</p>}
+      {!error && (
+        <p className="text-[10px] text-slate-400 mt-0.5">
+          已选 {selected.length} 个；保存后授权即时生效，解除授权的入口会立即拒绝该密钥
+        </p>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // 创建密钥
 // ---------------------------------------------------------------------------
 
@@ -301,24 +373,30 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
   onClose: () => void
 }) {
   const [name, setName] = useState('')
-  const [apiId, setApiId] = useState('')
+  const [selectedApis, setSelectedApis] = useState<number[]>([])
   const [expiresAt, setExpiresAt] = useState('')  // datetime-local 值（本地时区）
   const [errors, setErrors] = useState<Partial<Record<string, string>>>({})
 
   const mutation = useMutation({
     mutationFn: () => apiKeysApi.create({
       name: name.trim(),
-      apiId: Number(apiId),
+      apiIds: selectedApis,
       // datetime-local → Date（按本地时区解析）→ ISO UTC（后端 OffsetDateTime.parse 可解析）
       expiresAt: expiresAt ? new Date(expiresAt).toISOString() : null,
     }),
     onSuccess: onCreated,
   })
 
+  const toggle = (apiId: number) => {
+    setSelectedApis(list =>
+      list.includes(apiId) ? list.filter(id => id !== apiId) : [...list, apiId])
+    setErrors(errs => ({ ...errs, apis: undefined }))
+  }
+
   const submit = () => {
     const errs: Partial<Record<string, string>> = {}
     if (!name.trim()) errs.name = '密钥名称不能为空'
-    if (!apiId) errs.apiId = '必须选择关联入口'
+    if (selectedApis.length === 0) errs.apis = '至少授权一个 Model API'
     if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
       errs.expiresAt = '过期时间必须晚于当前时间'
     }
@@ -331,7 +409,7 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="max-w-[440px]">
+      <DialogContent className="max-w-[460px]">
         <DialogHeader>
           <DialogTitle>创建 API Key</DialogTitle>
         </DialogHeader>
@@ -347,17 +425,14 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
             onChange={e => { setName(e.target.value); setErrors(errs => ({ ...errs, name: undefined })) }}
             error={errors.name} />
 
-          <Select label="关联 Model API" value={apiId}
-            onChange={v => { setApiId(v); setErrors(errs => ({ ...errs, apiId: undefined })) }}
-            error={errors.apiId}
-            options={modelApis.map(a => ({ value: String(a.id), label: `${a.name} (${a.basePath})` }))} />
+          <ApiCheckList modelApis={modelApis} selected={selectedApis} onToggle={toggle} error={errors.apis} />
 
           <Input label="有效期（可选）" type="datetime-local" value={expiresAt}
             onChange={e => { setExpiresAt(e.target.value); setErrors(errs => ({ ...errs, expiresAt: undefined })) }}
             error={errors.expiresAt} hint="留空表示永不过期；按本地时区解析" />
 
           <div className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
-            密钥使用 <b>SHA-256</b> 不可逆存储，创建后<b>立即生效</b>（鉴权逐请求实时校验，禁用/吊销/过期即时拦截）。
+            密钥使用 <b>SHA-256</b> 不可逆存储，创建后<b>立即生效</b>（鉴权逐请求实时校验，禁用/吊销/过期/解除授权即时拦截）。
             完整密钥只在创建成功后显示一次，请立即保存。
           </div>
         </div>
@@ -365,6 +440,79 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>取消</Button>
           <Button onClick={submit} loading={mutation.isPending}>创建密钥</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 管理授权（整体替换已选集合，对标阿里云消费者授权面板）
+// ---------------------------------------------------------------------------
+
+function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
+  apiKey: ApiKey
+  modelApis: ModelApi[]
+  onDone: () => void
+  onClose: () => void
+}) {
+  const toast = useToast()
+  // 初始勾选 = 列表响应的授权集合（服务端口径：api_id 主授权 ∪ grants 多选，名称去重），
+  // 映射回 id；名字找不到（入口已被删）的授权忽略
+  const [selected, setSelected] = useState<number[]>(() =>
+    (apiKey.grantedApis ?? [])
+      .map(name => modelApis.find(a => a.name === name)?.id)
+      .filter((id): id is number => id != null))
+  const [error, setError] = useState<string | undefined>()
+
+  const mutation = useMutation({
+    mutationFn: (apiIds: number[]) => apiKeysApi.replaceGrants(apiKey.id, apiIds),
+    onSuccess: r => {
+      toast.success(r.message)
+      onDone()
+    },
+    onError: e => setError(errorMessage(e)),
+  })
+
+  const toggle = (apiId: number) => {
+    setSelected(list => list.includes(apiId)
+      ? list.filter(id => id !== apiId)
+      : [...list, apiId])
+    setError(undefined)
+  }
+
+  const submit = () => {
+    if (selected.length === 0) {
+      setError('至少授权一个 Model API（要拒绝访问请直接禁用或吊销密钥）')
+      return
+    }
+    mutation.mutate(selected)
+  }
+
+  const serverError = mutation.error instanceof RequestError ? mutation.error.serverMessage : null
+
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent className="max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-[#3478F6]" /> 管理授权：{apiKey.name}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="px-6 py-4 space-y-4">
+          {(serverError || error) && (
+            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+              {serverError ?? error}
+            </div>
+          )}
+
+          <ApiCheckList modelApis={modelApis} selected={selected} onToggle={toggle} />
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>取消</Button>
+          <Button onClick={submit} loading={mutation.isPending}>保存授权</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

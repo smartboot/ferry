@@ -33,6 +33,10 @@ public interface ApiKeyMapper {
     @Update("UPDATE api_keys SET status = #{status} WHERE id = #{id}")
     int updateStatus(@Param("id") Long id, @Param("status") String status);
 
+    /** 整体替换授权时同步主授权列（api_id 与授权表是 UNION 关系，需一起换） */
+    @Update("UPDATE api_keys SET api_id = #{apiId} WHERE id = #{id}")
+    int updateApiId(@Param("id") Long id, @Param("apiId") Long apiId);
+
     @Update("UPDATE api_keys SET last_used_at = now() WHERE id = #{id}")
     int touchLastUsed(@Param("id") Long id);
 

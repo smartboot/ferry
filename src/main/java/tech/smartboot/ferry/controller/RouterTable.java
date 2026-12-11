@@ -58,6 +58,11 @@ public final class RouterTable {
      */
     @Autowired
     private tech.smartboot.ferry.persistence.mapper.ApiKeyMapper apiKeyMapper;
+    /**
+     * DB 模式注入（授权关系权限校验）；YAML 模式为 null。
+     */
+    @Autowired
+    private tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper apiKeyGrantMapper;
 
     private final AtomicReference<Router> router = new AtomicReference<Router>();
 
@@ -91,7 +96,7 @@ public final class RouterTable {
     private Router build() {
         Router table = new Router();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper, apiKeyGrantMapper);
             String prefix = api.basePath();
             String[] endpoints = Protocol.isAnthropic(api.protocol())
                     ? ANTHROPIC_ENDPOINTS : OPENAI_ENDPOINTS;
@@ -138,5 +143,9 @@ public final class RouterTable {
 
     public void setApiKeyMapper(tech.smartboot.ferry.persistence.mapper.ApiKeyMapper apiKeyMapper) {
         this.apiKeyMapper = apiKeyMapper;
+    }
+
+    public void setApiKeyGrantMapper(tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper apiKeyGrantMapper) {
+        this.apiKeyGrantMapper = apiKeyGrantMapper;
     }
 }

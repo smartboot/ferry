@@ -151,6 +151,8 @@ export interface ApiKey {
   name: string
   keyPrefix: string
   apiId: number
+  /** 被授权访问的 Model API 名称集合（api_id 主授权 ∪ 多选授权，去重） */
+  grantedApis?: string[]
   status: string
   lastUsedAt?: string | null
   createdAt?: string
@@ -160,6 +162,15 @@ export interface ApiKey {
 export interface CreateApiKeyResponse extends ApiKey {
   key: string  // 完整密钥，仅创建时返回
   message: string
+}
+
+/** 单条授权关系（GET /api-keys/{id}/grants） */
+export interface ApiKeyGrant {
+  id: number
+  apiId: number
+  apiName?: string
+  basePath?: string
+  createdAt?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -224,7 +235,8 @@ export const modelsApi = {
 
 export interface ApiKeyBody {
   name: string
-  apiId: number
+  /** 授权访问的 Model API id 集合（至少一个） */
+  apiIds: number[]
   /** ISO-8601 含时区偏移（如 2027-01-01T00:00:00.000Z），null 为永不过期 */
   expiresAt: string | null
 }
@@ -237,6 +249,14 @@ export const apiKeysApi = {
   disable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/disable`),
   revoke: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/revoke`),
   remove: (id: number) => api.del<{ message: string }>(`/api/v1/api-keys/${id}`),
+  /** 某把 key 的授权关系列表 */
+  listGrants: (id: number) => api.get<ListResponse<ApiKeyGrant>>(`/api/v1/api-keys/${id}/grants`),
+  /** 整体替换授权关系（授权面板的"已选集合"语义，即时生效） */
+  replaceGrants: (id: number, apiIds: number[]) =>
+    api.put<{ total: number; message: string }>(`/api/v1/api-keys/${id}/grants`, { apiIds }),
+  /** 解除单条授权（即时生效） */
+  revokeGrant: (id: number, apiId: number) =>
+    api.del<{ message: string }>(`/api/v1/api-keys/${id}/grants/${apiId}`),
 }
 
 /** 入口路由条目（route_strategies）提交体 */

@@ -113,5 +113,19 @@ CREATE TABLE IF NOT EXISTS api_keys (
     FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
 );
 
+-- 消费者授权关系（对标阿里云"消费者授权"）：一把 key 可授权访问多个 Model API（N:M）。
+-- 多选授权的完整集合存在这里；解除授权即时生效（鉴权逐请求查库，不依赖热更新）。
+CREATE TABLE IF NOT EXISTS api_key_grants (
+    id              BIGINT AUTO_INCREMENT PRIMARY KEY,
+    api_key_id      BIGINT NOT NULL,
+    api_id          BIGINT NOT NULL,
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(api_key_id, api_id),
+    FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE,
+    FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS api_key_grants_by_api ON api_key_grants(api_id);
+
 CREATE INDEX IF NOT EXISTS api_keys_by_hash ON api_keys(key_hash);
 CREATE INDEX IF NOT EXISTS api_keys_by_api ON api_keys(api_id);
