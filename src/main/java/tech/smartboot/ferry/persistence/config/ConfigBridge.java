@@ -137,9 +137,12 @@ public final class ConfigBridge {
                     fallback.add(new FallbackConfig(provider.getName(), model));
                 }
 
-                List<String> apiKeys = new ArrayList<String>();
+                // DB 模式消费者鉴权为逐请求查 api_keys（创建/禁用/吊销/过期实时生效，
+                // 见 ModelApiHandler.authorized），快照不持有 key 列表；
+                // authEnabled 读列：开启但未配置 key = fail-closed（对标阿里云"开启后未配置授权关系将无法访问"）。
                 modelApis.add(new ModelApiConfig(api.getName(), api.getProtocol(),
-                        api.getBasePath(), apiKeys, models, fallback));
+                        api.getBasePath(), api.getAuthEnabled() != null && api.getAuthEnabled(),
+                        new ArrayList<String>(), models, fallback));
             }
 
             FerryConfig config = new FerryConfig();

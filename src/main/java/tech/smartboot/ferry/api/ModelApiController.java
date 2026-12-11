@@ -11,6 +11,8 @@ import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.ferry.config.ModelApiConfig;
+import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -53,6 +55,9 @@ public class ModelApiController {
 
     @Autowired
     private SqlSessionFactory sessionFactory;
+
+    @Autowired
+    private DbConfigReloader dbConfigReloader;
 
     // ------------------------------------------------------------------ GET
 
@@ -123,6 +128,12 @@ public class ModelApiController {
         requireDbMode();
         validateModelApiCreate(body);
 
+        // 路径唯一性（对标阿里云）：同一入口路径只能归属一个模型 API。
+        // Ferry 中任何协议都会注册 basePath + /v1/models，因此相同 basePath 的两个入口必然路由冲突，
+        // 不拦下会让 RouterTable 启动时抛 urlPattern duplicate、整网关无法启动（与 YAML 侧 ConfigLoader 同口径）。
+        String basePath = ModelApiConfig.normalize(body.getString("basePath"));
+        assertPathAvailable(basePath, null);
+
         try (SqlSession session = sessionFactory.openSession(false)) {
             try {
                 ModelApiMapper maMapper = session.getMapper(ModelApiMapper.class);
@@ -133,7 +144,8 @@ public class ModelApiController {
                 ModelApi api = new ModelApi(
                         body.getString("name"),
                         body.getString("protocol"),
-                        body.getString("basePath") != null ? body.getString("basePath") : "/",
+                        // 与 YAML 侧同一规范化口径："/" 与 null 归一为根路径空串，去尾斜杠
+                        basePath,
                         body.getBoolean("authEnabled") != null ? body.getBoolean("authEnabled") : true);
                 api.setDescription(body.getString("description"));
                 maMapper.insert(api);
@@ -210,7 +222,11 @@ public class ModelApiController {
             existing.setName(body.getString("name"));
         }
         if (body.getString("protocol") != null) existing.setProtocol(body.getString("protocol"));
-        if (body.getString("basePath") != null) existing.setBasePath(body.getString("basePath"));
+        if (body.getString("basePath") != null) {
+            String basePath = ModelApiConfig.normalize(body.getString("basePath"));
+            assertPathAvailable(basePath, id);
+            existing.setBasePath(basePath);
+        }
         if (body.getBoolean("authEnabled") != null) existing.setAuthEnabled(body.getBoolean("authEnabled"));
         if (body.getString("description") != null) existing.setDescription(body.getString("description"));
         if (body.getString("status") != null) existing.setStatus(body.getString("status"));
@@ -330,6 +346,22 @@ public class ModelApiController {
         }
     }
 
+    /**
+     * 路径唯一性校验：normalized basePath 不能与其他入口重复（excludeId 为更新场景排除自身）。
+     */
+    private void assertPathAvailable(String basePath, Long excludeId) {
+        for (ModelApi other : modelApiMapper.selectAll()) {
+            if (excludeId != null && excludeId.equals(other.getId())) {
+                continue;
+            }
+            if (ModelApiConfig.normalize(other.getBasePath()).equals(basePath)) {
+                throw new HttpException(HttpStatus.CONFLICT,
+                        "base-path 重复: " + (basePath.isEmpty() ? "/" : basePath)
+                                + "（同一入口路径只能归属一个模型 API，已被 " + other.getName() + " 占用）");
+            }
+        }
+    }
+
     private void validateModelApiCreate(JSONObject body) {
         List<String> errors = new ArrayList<String>();
         if (body.getString("name") == null || body.getString("name").trim().isEmpty()) {
@@ -340,8 +372,8 @@ public class ModelApiController {
             errors.add("protocol: 只支持 openai / anthropic");
         }
         String basePath = body.getString("basePath");
-        if (basePath != null && !basePath.startsWith("/")) {
-            errors.add("basePath: 必须以 / 开头");
+        if (basePath != null && !basePath.isEmpty() && !basePath.startsWith("/")) {
+            errors.add("basePath: 必须以 / 开头（留空表示根路径）");
         }
         JSONArray models = body.getJSONArray("models");
         if (models == null || models.isEmpty()) {
@@ -431,14 +463,17 @@ public class ModelApiController {
     }
 
     /**
-     * 触发 FerryConfig reload。
-     * 当前方案：通过 AdminController 已有的 reload 端点间接触发——
-     * 这里直接调用 ProviderRegistry.reload + RouterTable.applyConfig 会更优雅，
-     * 但需要注入它们。简化方案：让前端创建/更新后自动调 POST /admin/reload。
-     * TODO: 直接注入 ProviderRegistry 和 RouterTable 调用 swapRuntime。
+     * 触发 FerryConfig 从 DB 热更新（连接池 + 路由表整体换代，在途请求持旧引用收尾）。
+     * 消费者鉴权不依赖它（逐请求查库），这里刷新的是路由/变体池/连接池。
+     * 失败语义：数据已落库，运行时保持旧快照，重启后生效——显式报 500 提示运维。
      */
     private void triggerReload() {
-        // 暂由前端在成功后调 POST /admin/reload
+        try {
+            dbConfigReloader.reloadFromDb();
+        } catch (RuntimeException e) {
+            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "配置已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
+        }
     }
 
     // Feat Cloud @Autowired 注入用
@@ -449,4 +484,5 @@ public class ModelApiController {
     public void setProviderMapper(ProviderMapper providerMapper) { this.providerMapper = providerMapper; }
     public void setModelMapper(ModelMapper modelMapper) { this.modelMapper = modelMapper; }
     public void setSessionFactory(SqlSessionFactory sessionFactory) { this.sessionFactory = sessionFactory; }
+    public void setDbConfigReloader(DbConfigReloader dbConfigReloader) { this.dbConfigReloader = dbConfigReloader; }
 }

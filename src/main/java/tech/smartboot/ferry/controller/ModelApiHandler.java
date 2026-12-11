@@ -19,6 +19,8 @@ import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.persistence.entity.ApiKey;
+import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.route.RoutePlanner;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Responder;
@@ -27,6 +29,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -51,11 +54,19 @@ final class ModelApiHandler implements RouterHandler {
     private final Forwarder forwarder;
     private final ModelApiConfig api;
     private final RoutePlanner routePlanner;
+    /**
+     * DB 模式下非 null（RouterTable 注入的 mapper bean）：消费者鉴权逐请求查
+     * api_keys 表——创建/禁用/吊销/过期实时生效，无需热更新配合。
+     * null = YAML 模式，回退到快照明文白名单比对。代价是每次鉴权一次 DB 查询，
+     * 换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
+     */
+    private final ApiKeyMapper apiKeyMapper;
 
-    ModelApiHandler(Forwarder forwarder, ModelApiConfig api) {
+    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper) {
         this.forwarder = forwarder;
         this.api = api;
         this.routePlanner = new RoutePlanner(api);
+        this.apiKeyMapper = apiKeyMapper;
     }
 
     @Override
@@ -69,11 +80,22 @@ final class ModelApiHandler implements RouterHandler {
         }
     }
 
+    /**
+     * 消费者鉴权（对标阿里云 Model API 消费者认证）。
+     * <p>
+     * DB 模式（mapper 非 null）：sha-256(凭证) 查 api_keys——状态、过期逐请求实时生效，
+     * 成功后顺手 touch last_used_at（供管理页"最近使用"）。DB 存哈希、比较的是哈希查询，
+     * 凭证原文不出库。
+     * YAML 模式：快照白名单明文常量时间比对（配置原值）。
+     */
     private boolean authorized(HttpRequest request) {
         if (!api.authEnabled()) {
             return true;
         }
         String token = bearer(request.getHeader("Authorization"));
+        if (apiKeyMapper != null) {
+            return authorizedByDb(request, token);
+        }
         byte[] supplied = token.getBytes(UTF8);
         for (String key : api.apiKeys()) {
             if (MessageDigest.isEqual(key.getBytes(UTF8), supplied)) {
@@ -82,6 +104,37 @@ final class ModelApiHandler implements RouterHandler {
         }
         Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
         return false;
+    }
+
+    private boolean authorizedByDb(HttpRequest request, String token) {
+        String hash = KeyHasher.sha256Hex(token);
+        if (hash == null) {
+            Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+            return false;
+        }
+        ApiKey key;
+        try {
+            key = apiKeyMapper.selectActiveByHash(hash);
+        } catch (RuntimeException e) {
+            // fail-closed：鉴权依赖的 DB 不可用时不放行
+            Responder.error(request, 500, "鉴权查询失败: " + e.getMessage(), "server_error", "auth_db_error");
+            return false;
+        }
+        if (key == null || isExpired(key)) {
+            Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+            return false;
+        }
+        // 最近使用时间：尽力而为，失败不影响请求
+        try {
+            apiKeyMapper.touchLastUsed(key.getId());
+        } catch (RuntimeException ignore) {
+            // last_used_at 是管理页展示项，不构成鉴权语义
+        }
+        return true;
+    }
+
+    private static boolean isExpired(ApiKey key) {
+        return key.getExpiresAt() != null && key.getExpiresAt().isBefore(OffsetDateTime.now());
     }
 
     private static String bearer(String authorization) {

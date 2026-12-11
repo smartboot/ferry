@@ -53,6 +53,11 @@ public final class RouterTable {
     private FerryConfig config;
     @Autowired
     private Forwarder forwarder;
+    /**
+     * DB 模式注入（消费者鉴权逐请求查库）；YAML 模式为 null，handler 回退快照比对。
+     */
+    @Autowired
+    private tech.smartboot.ferry.persistence.mapper.ApiKeyMapper apiKeyMapper;
 
     private final AtomicReference<Router> router = new AtomicReference<Router>();
 
@@ -86,7 +91,7 @@ public final class RouterTable {
     private Router build() {
         Router table = new Router();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper);
             String prefix = api.basePath();
             String[] endpoints = Protocol.isAnthropic(api.protocol())
                     ? ANTHROPIC_ENDPOINTS : OPENAI_ENDPOINTS;
@@ -129,5 +134,9 @@ public final class RouterTable {
 
     public void setForwarder(Forwarder forwarder) {
         this.forwarder = forwarder;
+    }
+
+    public void setApiKeyMapper(tech.smartboot.ferry.persistence.mapper.ApiKeyMapper apiKeyMapper) {
+        this.apiKeyMapper = apiKeyMapper;
     }
 }

@@ -10,6 +10,7 @@ import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.persistence.entity.Model;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ModelMapper;
@@ -31,6 +32,10 @@ public class ModelController {
 
     @Autowired
     private ProviderMapper providerMapper;
+
+    /** 模型变更影响路由变体的上游模型名映射，落库后热更新运行时快照 */
+    @Autowired
+    private DbConfigReloader dbConfigReloader;
 
     /**
      * {@code GET /api/v1/models?providerId=&status=}：模型列表。
@@ -113,6 +118,7 @@ public class ModelController {
                 body.getString("displayName"), body.getString("modelType"),
                 body.getInteger("contextLength"));
         modelMapper.insert(model);
+        triggerReload();
 
         JSONObject response = toJson(model);
         response.put("message", "模型创建成功");
@@ -138,6 +144,7 @@ public class ModelController {
         if (body.getString("status") != null) existing.setStatus(body.getString("status"));
 
         modelMapper.update(existing);
+        triggerReload();
 
         JSONObject response = toJson(existing);
         response.put("message", "模型更新成功");
@@ -162,6 +169,7 @@ public class ModelController {
                     "模型 " + existing.getName() + " 被 " + refs + " 处路由引用，先解除引用再删除");
         }
         modelMapper.deleteById(id);
+        triggerReload();
 
         JSONObject response = new JSONObject();
         response.put("message", "模型已删除: " + existing.getName());
@@ -191,5 +199,22 @@ public class ModelController {
 
     public void setProviderMapper(ProviderMapper providerMapper) {
         this.providerMapper = providerMapper;
+    }
+
+    public void setDbConfigReloader(DbConfigReloader dbConfigReloader) {
+        this.dbConfigReloader = dbConfigReloader;
+    }
+
+    /**
+     * 模型变更落库后热更新运行时（路由表重建）。失败语义：数据已保存，
+     * 运行时保持旧快照，重启后生效——显式报 500 提示运维。
+     */
+    private void triggerReload() {
+        try {
+            dbConfigReloader.reloadFromDb();
+        } catch (RuntimeException e) {
+            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "模型已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
+        }
     }
 }

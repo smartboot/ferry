@@ -317,7 +317,8 @@ public final class ConfigLoader {
             fallback.add(new FallbackConfig(serviceName, model));
         }
 
-        return new ModelApiConfig(name, protocol, basePath, apiKeys, models, fallback);
+        // YAML 语义：配置了至少一个 api-key 才启用鉴权（缺省/空 = 不鉴权）
+        return new ModelApiConfig(name, protocol, basePath, !apiKeys.isEmpty(), apiKeys, models, fallback);
     }
 
     /**

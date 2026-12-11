@@ -11,6 +11,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.config.FerryConfig;
+import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -36,6 +37,10 @@ public class ProviderController {
 
     @Autowired
     private FerryConfig config;
+
+    /** 供应商变更影响连接池与路由变体池，落库后热更新运行时快照 */
+    @Autowired
+    private DbConfigReloader dbConfigReloader;
 
     // ------------------------------------------------------------------ GET
 
@@ -119,6 +124,7 @@ public class ProviderController {
         }
 
         providerMapper.insert(provider);
+        triggerReload();
 
         JSONObject response = toJson(provider);
         response.put("message", "供应商创建成功");
@@ -161,6 +167,7 @@ public class ProviderController {
         if (body.getString("status") != null) existing.setStatus(body.getString("status"));
 
         providerMapper.update(existing);
+        triggerReload();
 
         JSONObject response = toJson(existing);
         response.put("message", "供应商更新成功");
@@ -187,6 +194,7 @@ public class ProviderController {
         }
 
         providerMapper.deleteById(id);
+        triggerReload();
 
         JSONObject response = new JSONObject();
         response.put("message", "供应商已删除: " + existing.getName());
@@ -206,6 +214,7 @@ public class ProviderController {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
         providerMapper.updateStatus(id, "active");
+        triggerReload();
 
         JSONObject response = new JSONObject();
         response.put("message", "供应商已启用: " + existing.getName());
@@ -223,6 +232,7 @@ public class ProviderController {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
         providerMapper.updateStatus(id, "disabled");
+        triggerReload();
 
         JSONObject response = new JSONObject();
         response.put("message", "供应商已停用: " + existing.getName());
@@ -235,6 +245,19 @@ public class ProviderController {
         if (providerMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT,
                     "当前部署为 YAML 配置模式，资源管理需要数据库模式（配置 feat.mybatis 后重启）");
+        }
+    }
+
+    /**
+     * 供应商变更落库后热更新运行时（连接池换代 + 路由表重建）。
+     * 失败语义：数据已保存，运行时保持旧快照，重启后生效——显式报 500 提示运维。
+     */
+    private void triggerReload() {
+        try {
+            dbConfigReloader.reloadFromDb();
+        } catch (RuntimeException e) {
+            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "供应商已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
         }
     }
 
@@ -318,5 +341,9 @@ public class ProviderController {
 
     public void setConfig(FerryConfig config) {
         this.config = config;
+    }
+
+    public void setDbConfigReloader(DbConfigReloader dbConfigReloader) {
+        this.dbConfigReloader = dbConfigReloader;
     }
 }

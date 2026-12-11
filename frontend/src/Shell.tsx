@@ -13,7 +13,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     { to: '/services',    name: '供应商',  icon: Cpu },
     { to: '/models',      name: '模型',  icon: Boxes },
     { to: '/keys',        name: 'API Keys',  icon: KeyRound },
-    { to: '/routing',     name: '入口路由',  icon: Network },
+    { to: '/routing',     name: 'Model API',  icon: Network },
   ]},
   { section: '系统', items: [
     { to: '/settings',    name: '系统设置',  icon: Settings },

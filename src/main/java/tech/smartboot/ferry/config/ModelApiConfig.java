@@ -39,19 +39,29 @@ public final class ModelApiConfig {
     private final String name;
     private final String protocol;
     /**
-     * 消费者 apiKey 白名单。空 = 该入口不鉴权（M1 默认）；非空则请求必须携带
-     * {@code Authorization: Bearer <key>} 且命中其中之一。校验在头阶段完成（见
-     * {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
+     * 消费者鉴权开关（显式值）。
+     * <p>
+     * YAML 语义：配置了至少一个 api-key 即启用（派生，{@code ConfigLoader} 负责折算）；
+     * DB 语义：读 model_apis.auth_enabled 列，开而不配 key = fail-closed（对标阿里云
+     * "开启消费者认证后未配置授权关系将无法访问"）。鉴权裁决见
+     * {@code ModelApiHandler#authorized}。
+     */
+    private final boolean authEnabled;
+    /**
+     * 消费者 apiKey 白名单。YAML 模式为配置原值（明文，比较时常量时间处理）；
+     * DB 模式不使用（逐请求按 sha-256 查 api_keys，实时生效——见 {@code ModelApiHandler}）。
+     * 校验在头阶段完成（见 {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
      */
     private final List<String> apiKeys;
     private final List<ModelConfig> models;
     private final List<FallbackConfig> fallback;
 
-    public ModelApiConfig(String name, String protocol, String basePath,
+    public ModelApiConfig(String name, String protocol, String basePath, boolean authEnabled,
                           List<String> apiKeys, List<ModelConfig> models, List<FallbackConfig> fallback) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = normalize(basePath);
+        this.authEnabled = authEnabled;
         this.apiKeys = Collections.unmodifiableList(new ArrayList<String>(apiKeys));
         this.models = Collections.unmodifiableList(new ArrayList<ModelConfig>(models));
         this.fallback = Collections.unmodifiableList(new ArrayList<FallbackConfig>(fallback));
@@ -59,8 +69,10 @@ public final class ModelApiConfig {
 
     /**
      * {@code "/"} -> {@code ""}，{@code "/internal/"} -> {@code "/internal"}。
+     * <p>
+     * public 供 DB 管理端（{@code ModelApiController}）落库前复用，保证 DB 值与 YAML 值同一规范化口径。
      */
-    static String normalize(String basePath) {
+    public static String normalize(String basePath) {
         if (basePath == null || basePath.isEmpty() || "/".equals(basePath)) {
             return "";
         }
@@ -102,10 +114,10 @@ public final class ModelApiConfig {
     }
 
     /**
-     * 该入口是否启用消费者鉴权：配置了至少一个 apiKey 即启用。
+     * 该入口是否启用消费者鉴权（显式值，见字段注释）。
      */
     public boolean authEnabled() {
-        return !apiKeys.isEmpty();
+        return authEnabled;
     }
 
     /**

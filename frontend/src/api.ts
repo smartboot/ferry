@@ -44,11 +44,16 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   })
 
+  const text = await r.text()
   let json: any = null
-  try { json = await r.json() } catch { /* 非 JSON 响应（如空 body） */ }
+  try { json = text ? JSON.parse(text) : null } catch { /* 非 JSON 响应（如空 body） */ }
 
   if (!r.ok) {
-    const serverMsg = json?.error?.message ?? json?.message
+    let serverMsg = json?.error?.message ?? json?.message
+    if (serverMsg == null && text.startsWith('<')) {
+      // Feat HttpException 渲染 HTML 错误页：<center><h1>409 Conflict</h1>消息<hr/>…，提取纯文本消息
+      serverMsg = text.replace(/^[\s\S]*?<\/h1>/, '').replace(/<hr\/>[\s\S]*$/, '').trim()
+    }
     throw new RequestError(r.status, serverMsg ?? `${r.status} ${r.statusText}`, serverMsg)
   }
   return json as T
