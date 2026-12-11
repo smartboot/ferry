@@ -22,10 +22,22 @@ import tech.smartboot.feat.core.server.HttpServer;
  * 用量统计、访问日志、管理端点与配置热更新。
  * 配置装载已下沉到数据面（路径见 feat.yaml 的 {@code ferry.config}），
  * main 只负责进程级生命周期：起服务、退码语义（配置错误 exit 2）、优雅关停。
+ * <p>
+ * 报文级调试（原始字节流，含鉴权头）默认关闭，仅 {@code FERRY_DEBUG=1} 或
+ * {@code -Dferry.debug=true} 时开启——生产环境严禁开启。
  */
 public final class Ferry {
     public static void main(String[] args) {
-        HttpServer server = FeatCloud.cloudServer(opt -> opt.setPackages("tech.smartboot.ferry").debug(true));
+        HttpServer server = FeatCloud.cloudServer(opt -> opt.setPackages("tech.smartboot.ferry").debug(rawDebugEnabled()));
         server.listen();
+    }
+
+    private static boolean rawDebugEnabled() {
+        String prop = System.getProperty("ferry.debug");
+        if (prop != null) {
+            return Boolean.parseBoolean(prop.trim());
+        }
+        String env = System.getenv("FERRY_DEBUG");
+        return env != null && ("1".equals(env.trim()) || "true".equalsIgnoreCase(env.trim()));
     }
 }

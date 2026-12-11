@@ -44,8 +44,12 @@ public final class ConfigBridge {
     /**
      * 从 DB 读取全部配置，组装为 FerryConfig 快照。
      * provider 的 api_key 从加密字段解密后放入 ServiceConfig。
+     * <p>
+     * admin 段不在 DB——管理面密钥永远来自 ferry.yaml（运维凭证不入业务库），
+     * 由调用方解析后传入（启动与 reload 各自读一次，改 yaml 里 admin.api-keys
+     * 后 reload 即时生效）。
      */
-    public FerryConfig loadFromDb() {
+    public FerryConfig loadFromDb(AdminConfig admin) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             ProviderMapper providerMapper = session.getMapper(ProviderMapper.class);
             ModelApiMapper modelApiMapper = session.getMapper(ModelApiMapper.class);
@@ -146,7 +150,7 @@ public final class ConfigBridge {
             }
 
             FerryConfig config = new FerryConfig();
-            config.load(services, modelApis, new AdminConfig(new ArrayList<String>()));
+            config.load(services, modelApis, admin);
             return config;
         }
     }
@@ -155,6 +159,11 @@ public final class ConfigBridge {
 
     /**
      * 首次启动时把 ferry.yaml 的内容导入 DB（幂等：按 name 匹配，已存在则跳过）。
+     * <p>
+     * YAML 变体的 {@code upstreamModel}（上游真实模型名）在 DB 侧由 {@code models} 目录表
+     * 表达：为每个非空 upstreamModel 在该 provider 名下 select-or-create 一条 models 记录，
+     * route_strategies/fallback_routes 通过 model_id 引用；省略 upstreamModel = 透传语义
+     * （model_id 为 null，沿用公开模型名）。
      *
      * @return 导入的条目数（providers + model_apis），用于日志
      */
@@ -168,6 +177,7 @@ public final class ConfigBridge {
                 RouteStrategyMapper routeMapper = session.getMapper(RouteStrategyMapper.class);
                 FallbackRouteMapper fallbackMapper = session.getMapper(FallbackRouteMapper.class);
                 ApiKeyMapper apiKeyMapper = session.getMapper(ApiKeyMapper.class);
+                ModelMapper modelMapper = session.getMapper(ModelMapper.class);
 
                 // 1. services → providers
                 Map<String, Long> providerIdByName = new HashMap<String, Long>();
@@ -207,7 +217,9 @@ public final class ConfigBridge {
                                 continue;
                             }
                             RouteStrategyEntity r = new RouteStrategyEntity(
-                                    am.getId(), providerId, null, route.weight(), 0);
+                                    am.getId(), providerId,
+                                    upstreamModelId(modelMapper, providerId, route.upstreamModel()),
+                                    route.weight(), 0);
                             routeMapper.insert(r);
                         }
                     }
@@ -218,7 +230,9 @@ public final class ConfigBridge {
                             continue;
                         }
                         FallbackRoute route = new FallbackRoute(
-                                modelApi.getId(), providerId, null, 0);
+                                modelApi.getId(), providerId,
+                                upstreamModelId(modelMapper, providerId, fb.model()),
+                                0);
                         fallbackMapper.insert(route);
                     }
 
@@ -238,6 +252,24 @@ public final class ConfigBridge {
             }
         }
         return imported;
+    }
+
+    /**
+     * upstreamModel → models 表 id（select-or-create）。null/空 = 透传语义，返回 null。
+     * 等于公开模型名的 upstreamModel 同样落库引用——统一"上游模型都有目录条目"的口径。
+     */
+    private static Long upstreamModelId(ModelMapper modelMapper, Long providerId, String upstreamModel) {
+        if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
+            return null;
+        }
+        for (Model m : modelMapper.selectByProvider(providerId)) {
+            if (upstreamModel.equals(m.getName())) {
+                return m.getId();
+            }
+        }
+        Model created = new Model(providerId, upstreamModel, null, null, null);
+        modelMapper.insert(created);
+        return created.getId();
     }
 
     /**

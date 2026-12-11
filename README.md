@@ -101,10 +101,12 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
 | Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
-| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/reload`、`/admin/console`；fail-closed（未配 key = 整体关闭） |
-| 配置热更新 | `POST /admin/reload`：校验失败不动运行时；成功后原子换代（在途请求不受影响） |
-
-集成测试覆盖：JSON/SSE 转发、500/408/429 降级、候选耗尽、SSE 断连取消、关闭时在途请求、鉴权、413、chunked/gzip/零长响应、双协议透传与跨协议转换、热更新。
+| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`、`/admin/console`；fail-closed（未配 key = 整体关闭） |
+| 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用 |
+| 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD，与管理台同用 `admin.api-keys` 鉴权（未授权 404） |
+| 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
+| 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
+| 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
 
 ## 快速开始
 
@@ -119,9 +121,14 @@ git checkout 559e06224771c2188738378424cae5955aa00d75
 mvn -B -DskipTests install
 
 cd ../ferry
-mvn clean test package
+# 管理台前端（可选——不构建则 JAR 只有 API 网关 + /admin/console）
+cd frontend && npm install && npm run build && cd ..
+mvn clean package
 java -jar target/ferry.jar
 ```
+
+启动后浏览器打开 `http://localhost:8080/` 即为管理台（React 单页，哈希路由）；
+在左侧栏底部录入 `admin.api-keys` 中的管理密钥后即可管理供应商 / 模型 / 入口 / API Key。
 
 默认业务配置路径为 `conf/ferry.yaml`，监听地址和端口在 `src/main/resources/feat.yaml` 的 `server` 段配置。需要覆盖业务配置路径时，可使用系统属性或环境变量：
 
@@ -177,6 +184,7 @@ curl http://localhost:8080/ant/v1/messages \
 | `GET /admin/metrics` | Prometheus 文本格式 |
 | `GET /admin/status` | 运行状态（ready / inFlight / uptime） |
 | `GET /admin/config` | 当前生效配置（密钥掩码） |
+| `GET /admin/logs?limit=50` | 最近请求明细（进程内 ring buffer，重启归零） |
 | `POST /admin/reload` | 热更新配置：校验失败返回 400 且运行时不变；成功后连接池与路由表原子换代 |
 | `GET /admin/console` | 单页控制台（浏览器访问，输入 admin key） |
 

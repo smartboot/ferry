@@ -9,10 +9,14 @@ import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
+import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
+import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -33,7 +37,8 @@ import java.util.List;
  * 创建/更新采用整体提交语义：先删旧子资源，再插新子资源。
  */
 @Controller("api/v1")
-public class ModelApiController {
+@Interceptors(AdminAuthInterceptor.class)
+public class ModelApiController implements AdminSecured {
 
     @Autowired
     private ModelApiMapper modelApiMapper;
@@ -65,7 +70,7 @@ public class ModelApiController {
      * {@code GET /api/v1/model-apis}：列表。
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.GET)
-    public JSONObject list() {
+    public JSONObject list(Context ctx) {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -85,7 +90,7 @@ public class ModelApiController {
      * {@code GET /api/v1/model-apis/{id}}：详情（含嵌套的模型 + 路由 + fallback）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id) {
+    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -124,7 +129,7 @@ public class ModelApiController {
      * </pre>
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.POST)
-    public JSONObject create(JSONObject body) {
+    public JSONObject create(Context ctx, JSONObject body) {
         requireDbMode();
         validateModelApiCreate(body);
 
@@ -206,7 +211,7 @@ public class ModelApiController {
      * {@code PUT /api/v1/model-apis/{id}}：更新（整体替换 models + routes + fallbacks）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
         requireDbMode();
 
         ModelApi existing = modelApiMapper.selectById(id);
@@ -298,7 +303,7 @@ public class ModelApiController {
      * {@code DELETE /api/v1/model-apis/{id}}：删除入口（CASCADE 删除子资源）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) {
@@ -315,7 +320,7 @@ public class ModelApiController {
     // ------------------------------------------------------------------ 启用/禁用
 
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
+    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
@@ -327,7 +332,7 @@ public class ModelApiController {
     }
 
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
+    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);

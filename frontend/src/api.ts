@@ -9,15 +9,43 @@ export const queryClient = new QueryClient({
   },
 })
 
-// 开发期硬编码 admin key（生产环境改为登录态注入）
-const ADMIN_KEY = 'sk-ferry-admin-0001'
+// ---------------------------------------------------------------------------
+// 管理密钥（管理台登录态）：localStorage 持久化，后端用同一把钥匙鉴权
+// /admin/* 与 /api/v1/*（404 = 未配置/错误，fail-closed 不暴露管理面存在性）
+// ---------------------------------------------------------------------------
 
-export async function fetchJson<T>(path: string): Promise<T> {
-  const r = await fetch(path, {
-    headers: { 'Authorization': 'Bearer ' + ADMIN_KEY },
-  })
-  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
-  return r.json() as Promise<T>
+const ADMIN_KEY_STORAGE = 'ferry-admin-key'
+
+/** localStorage 不可用时的会话内兜底 */
+let memoryKey: string | null = null
+
+/** 当前管理密钥（未设置返回空串——请求会得到 404 并引导用户去设置） */
+export function getAdminKey(): string {
+  try {
+    return localStorage.getItem(ADMIN_KEY_STORAGE) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAdminKey(key: string): void {
+  try {
+    if (key.trim()) localStorage.setItem(ADMIN_KEY_STORAGE, key.trim())
+    else localStorage.removeItem(ADMIN_KEY_STORAGE)
+  } catch {
+    // localStorage 不可用（隐私模式等）：会话内仍可用内存值
+    memoryKey = key.trim()
+  }
+}
+
+function effectiveKey(): string {
+  const stored = getAdminKey()
+  if (stored) return stored
+  return memoryKey ?? ''
+}
+
+export function hasAdminKey(): boolean {
+  return effectiveKey() !== ''
 }
 
 // ---------------------------------------------------------------------------
@@ -35,10 +63,11 @@ export class RequestError extends Error {
 }
 
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
+  const key = effectiveKey()
   const r = await fetch(path, {
     method,
     headers: {
-      'Authorization': 'Bearer ' + ADMIN_KEY,
+      ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -76,6 +105,101 @@ export function errorMessage(e: unknown): string {
 /** 判断查询错误是否为 YAML 模式降级（后端统一返回 409 + “YAML 模式”提示） */
 export function isYamlModeError(e: unknown): boolean {
   return e instanceof RequestError && e.status === 409 && /YAML/.test(e.serverMessage ?? e.message)
+}
+
+/**
+ * 判断错误是否为"管理密钥未配置/无效"（后端 fail-closed：未启用或密钥错误统一 404）。
+ * 用于引导用户去系统设置录入密钥，而非把 404 当成"资源不存在"。
+ */
+export function isAuthError(e: unknown): boolean {
+  return e instanceof RequestError && e.status === 404
+}
+
+// ---------------------------------------------------------------------------
+// 管理面只读端点（/admin/*，与 CRUD 层同一把管理密钥）
+// ---------------------------------------------------------------------------
+
+export interface AdminStatus {
+  ready: boolean
+  inFlight: number
+  uptimeSeconds: number
+  services: number
+  modelApis: number
+  adminEnabled: boolean
+}
+
+export interface AdminUsage {
+  since: number
+  uptimeSeconds: number
+  inFlight: number
+  routes: AdminUsageRoute[]
+  keys: { api: string; keyHash: string; requests: number; failed: number }[]
+}
+
+export interface AdminUsageRoute {
+  api: string
+  model: string
+  service: string
+  requests: number
+  success: number
+  failed: number
+  retries: number
+  upstreamFailures: number
+  avgDurationMs?: number
+  maxDurationMs?: number
+  avgFirstByteMs?: number
+  bytesOut: number
+  withUsage?: number
+  promptTokens?: number
+  completionTokens?: number
+}
+
+/** 最近请求明细（进程内 ring buffer，重启即失） */
+export interface AdminRequestLog {
+  total: number
+  items: AdminRequestEntry[]
+}
+
+export interface AdminRequestEntry {
+  timestamp: number
+  api: string
+  model: string
+  keyHash: string
+  service: string
+  status: number
+  durationMs: number
+  promptTokens?: number
+  completionTokens?: number
+}
+
+export interface AdminConfigView {
+  services: {
+    name: string
+    protocol: string
+    baseUrl: string
+    apiKey: string
+    timeoutMs: number
+    maxConcurrency: number
+  }[]
+  modelApis: {
+    name: string
+    protocol: string
+    basePath: string
+    authEnabled: boolean
+    models: {
+      name: string
+      providers: { service: string; model?: string; weight: number }[]
+    }[]
+  }[]
+}
+
+export const adminApi = {
+  status: () => api.get<AdminStatus>('/admin/status'),
+  usage: () => api.get<AdminUsage>('/admin/usage'),
+  logs: (limit = 50) => api.get<AdminRequestLog>(`/admin/logs?limit=${limit}`),
+  config: () => api.get<AdminConfigView>('/admin/config'),
+  /** YAML 模式热更新（校验失败 400 且运行时不变） */
+  reload: () => api.post<{ success: boolean; message: string }>('/admin/reload'),
 }
 
 // ---------------------------------------------------------------------------

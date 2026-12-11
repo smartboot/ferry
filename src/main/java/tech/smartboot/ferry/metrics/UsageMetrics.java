@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * 进程内用量与延迟粗统计（M2：Token 粗统计与基础用量可见）。
@@ -58,6 +59,8 @@ public final class UsageMetrics {
     private final ConcurrentHashMap<String, UsageStat> byRoute = new ConcurrentHashMap<String, UsageStat>();
     /** api × keyHash -> 统计。 */
     private final ConcurrentHashMap<String, KeyStat> byKey = new ConcurrentHashMap<String, KeyStat>();
+    /** 最近请求明细（ring buffer，重启即失——"最近发生了什么"的旁路视图，不承诺持久化）。 */
+    private final RequestLog requestLog = new RequestLog(200);
 
     // ------------------------------------------------------------------ 记录
 
@@ -115,9 +118,19 @@ public final class UsageMetrics {
             stat.promptTokens.addAndGet(Math.max(0, promptTokens));
             stat.completionTokens.addAndGet(Math.max(0, completionTokens));
         }
+        requestLog.record(api, model, keyHash,
+                finalService == null ? GATEWAY_ROW : finalService,
+                status, duration, promptTokens, completionTokens);
     }
 
     // ------------------------------------------------------------------ 视图
+
+    /**
+     * 最近请求明细（{@code GET /admin/logs} 的响应体）。最新在前，最多 {@code limit} 条。
+     */
+    public JSONObject recentRequests(int limit) {
+        return requestLog.toJson(limit);
+    }
 
     /**
      * 用量数据的 JSONObject 形态（{@code GET /admin/usage} 的响应体）。
@@ -293,6 +306,88 @@ public final class UsageMetrics {
             json.put("keyHash", keyHash);
             json.put("requests", requests.get());
             json.put("failed", failed.get());
+            return json;
+        }
+    }
+
+    /**
+     * 最近请求明细的环形缓冲。写线程（Forwarder 终态收口）与读线程（/admin/logs）并发：
+     * 槽位是不可变对象数组，写入先构造后落槽（原子引用数组保证可见性），读时按序号
+     * 倒序快照。个别槽位读到旧值只影响"最近性"不影响正确性——这是旁路视图的既定口径。
+     */
+    static final class RequestLog {
+        private final AtomicReferenceArray<Entry> slots;
+        /** 递增序号：index = seq % capacity，读侧按 seq 判断先后与是否已被覆盖。 */
+        private final AtomicLong sequence = new AtomicLong();
+
+        RequestLog(int capacity) {
+            this.slots = new AtomicReferenceArray<Entry>(capacity);
+        }
+
+        void record(String api, String model, String keyHash, String service, int status,
+                    long durationMs, Long promptTokens, Long completionTokens) {
+            Entry entry = new Entry(System.currentTimeMillis(), api, model, keyHash, service,
+                    status, durationMs, promptTokens, completionTokens);
+            long seq = sequence.incrementAndGet();
+            slots.set((int) (seq % slots.length()), entry);
+        }
+
+        JSONObject toJson(int limit) {
+            long latest = sequence.get();
+            int count = (int) Math.min(Math.min(latest, slots.length()), Math.max(0, limit));
+            JSONArray items = new JSONArray();
+            for (int i = 0; i < count; i++) {
+                Entry entry = slots.get((int) ((latest - i) % slots.length()));
+                if (entry == null) {
+                    continue;
+                }
+                items.add(entry.toJson());
+            }
+            JSONObject root = new JSONObject(new LinkedHashMap<String, Object>());
+            root.put("total", items.size());
+            root.put("items", items);
+            return root;
+        }
+    }
+
+    /** 一条请求明细（写后不可变）。 */
+    static final class Entry {
+        final long timestamp;
+        final String api;
+        final String model;
+        final String keyHash;
+        final String service;
+        final int status;
+        final long durationMs;
+        final Long promptTokens;
+        final Long completionTokens;
+
+        Entry(long timestamp, String api, String model, String keyHash, String service,
+              int status, long durationMs, Long promptTokens, Long completionTokens) {
+            this.timestamp = timestamp;
+            this.api = api;
+            this.model = model;
+            this.keyHash = keyHash;
+            this.service = service;
+            this.status = status;
+            this.durationMs = durationMs;
+            this.promptTokens = promptTokens;
+            this.completionTokens = completionTokens;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject(new LinkedHashMap<String, Object>());
+            json.put("timestamp", timestamp);
+            json.put("api", api);
+            json.put("model", model);
+            json.put("keyHash", keyHash == null ? "" : keyHash);
+            json.put("service", service);
+            json.put("status", status);
+            json.put("durationMs", durationMs);
+            if (promptTokens != null && completionTokens != null) {
+                json.put("promptTokens", promptTokens);
+                json.put("completionTokens", completionTokens);
+            }
             return json;
         }
     }

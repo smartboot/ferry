@@ -164,17 +164,22 @@ model-apis:
             weight: 50
 
 # ------------------------------------------------------------
-# 管理面：/admin/*
+# 管理面：/admin/* 与 /api/v1/* 管理端点
 #   GET  /admin/usage    用量与延迟（api × model × service、消费者 keyHash）
 #   GET  /admin/metrics  Prometheus 文本
-#   GET  /admin/status    运行状态
-#   GET  /admin/config    当前配置（密钥掩码）
-#   POST /admin/reload    热更新本文件（校验失败返回 400，运行时不变）
-#   GET  /admin/console   单页控制台
+#   GET  /admin/logs     最近请求明细（进程内 ring buffer，重启归零）
+#   GET  /admin/status   运行状态
+#   GET  /admin/config   当前配置（密钥掩码）
+#   POST /admin/reload   热更新本文件（校验失败返回 400，运行时不变）
+#   GET  /admin/console  单页控制台
+#   浏览器打开 / 为 React 管理台（前端构建产物打进 JAR 时可用）
 #
-#   fail-closed：api-keys 为空/缺省时管理面整体关闭（所有 /admin 路径 404）。
-#   鉴权失败也 404——不暴露管理面存在性。
+#   /api/v1/*（供应商/模型/Model API/API Key CRUD）与 /admin/* 共用本密钥。
+#
+#   fail-closed：api-keys 为空/缺省时管理面整体关闭（所有 /admin、/api/v1 路径 404）。
+#   鉴权失败也 404——不暴露管理面存在性。管理台在左侧栏底部录入本密钥。
+#   DB 模式下本段同样生效（管理密钥不入业务库，每次 reload 重新读取）。
 # ------------------------------------------------------------
 admin:
   api-keys:
-#    - sk-ferry-admin-0001 # 部署前必须替换
+    - sk-ferry-admin-0001 # 本地开发用；部署前必须替换

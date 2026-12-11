@@ -83,7 +83,11 @@ export function ApiKeyPage() {
       setDeleting(null)
       invalidate()
     },
-    onError: e => toast.error(errorMessage(e)),
+    onError: e => {
+      // 409（仍有授权关系等引用约束）在确认弹窗内联展示，不另弹 toast
+      if (e instanceof RequestError && e.status === 409) return
+      toast.error(errorMessage(e))
+    },
   })
 
   const modelApis = apisData?.items ?? []
@@ -464,7 +468,6 @@ function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
       .map(name => modelApis.find(a => a.name === name)?.id)
       .filter((id): id is number => id != null))
   const [error, setError] = useState<string | undefined>()
-
   const mutation = useMutation({
     mutationFn: (apiIds: number[]) => apiKeysApi.replaceGrants(apiKey.id, apiIds),
     onSuccess: r => {

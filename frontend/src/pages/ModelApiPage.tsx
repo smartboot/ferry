@@ -61,6 +61,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   const [deleting, setDeleting] = useState<ModelApi | null>(null)
   const [confirmName, setConfirmName] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
 
   const { data, isLoading, error } = useQuery({
@@ -95,7 +96,15 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
     },
   })
 
-  const items = (data?.items ?? []).filter(a => !statusFilter || a.status === statusFilter)
+  const items = (data?.items ?? [])
+    .filter(a => !statusFilter || a.status === statusFilter)
+    .filter(a => {
+      if (!search.trim()) return true
+      const q = search.trim().toLowerCase()
+      return a.name.toLowerCase().includes(q)
+        || (a.basePath || '/').toLowerCase().includes(q)
+        || a.models.some(m => m.publicName.toLowerCase().includes(q))
+    })
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
   const pageItems = items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
@@ -128,17 +137,25 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
 
       <ListCard
         toolbar={
-          <div className="w-[130px]">
-            <Select
-              placeholder="全部状态"
-              value={statusFilter}
-              onChange={v => { setStatusFilter(v); setPage(1) }}
-              options={[
-                { value: 'active', label: '启用中' },
-                { value: 'disabled', label: '已停用' },
-              ]}
+          <>
+            <Input
+              placeholder="搜索名称 / 路径 / 公开模型…"
+              value={search}
+              onChange={e => { setSearch(e.target.value); setPage(1) }}
+              className="w-[240px]"
             />
-          </div>
+            <div className="w-[130px]">
+              <Select
+                placeholder="全部状态"
+                value={statusFilter}
+                onChange={v => { setStatusFilter(v); setPage(1) }}
+                options={[
+                  { value: 'active', label: '启用中' },
+                  { value: 'disabled', label: '已停用' },
+                ]}
+              />
+            </div>
+          </>
         }
       >
         {isLoading ? (
@@ -290,36 +307,50 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
   const toast = useToast()
   const isEdit = source != null
 
-  const [base, setBase] = useState({
+  // 初始值独立构造：用于 dirty 快照对比（未保存离开守卫）
+  const initialBase = {
     name: source?.name ?? '',
     protocol: source?.protocol ?? 'openai',
     basePath: source?.basePath ?? '',
     authEnabled: source != null ? String(source.authEnabled) : 'true',
     description: source?.description ?? '',
-  })
-  const [models, setModels] = useState<EditableModel[]>(
-    source
-      ? source.models.map(m => ({
-        publicName: m.publicName,
-        description: m.description ?? '',
-        routes: m.routes.map(r => ({
-          providerId: String(r.providerId),
-          modelId: r.modelId != null ? String(r.modelId) : '',
-          weight: String(r.weight),
-        })),
-      }))
-      : [{ publicName: '', description: '', routes: [{ providerId: '', modelId: '', weight: '100' }] }]
-  )
-  const [fallbacks, setFallbacks] = useState<EditableFallback[]>(
-    source
-      ? source.fallbacks.map(f => ({
-        providerId: String(f.providerId),
-        modelId: f.modelId != null ? String(f.modelId) : '',
-      }))
-      : []
-  )
+  }
+  const initialModels: EditableModel[] = source
+    ? source.models.map(m => ({
+      publicName: m.publicName,
+      description: m.description ?? '',
+      routes: m.routes.map(r => ({
+        providerId: String(r.providerId),
+        modelId: r.modelId != null ? String(r.modelId) : '',
+        weight: String(r.weight),
+      })),
+    }))
+    : [{ publicName: '', description: '', routes: [{ providerId: '', modelId: '', weight: '100' }] }]
+  const initialFallbacks: EditableFallback[] = source
+    ? source.fallbacks.map(f => ({
+      providerId: String(f.providerId),
+      modelId: f.modelId != null ? String(f.modelId) : '',
+    }))
+    : []
+  const initialSnapshot = JSON.stringify({ initialBase, initialModels, initialFallbacks })
+
+  const [base, setBase] = useState(initialBase)
+  const [models, setModels] = useState<EditableModel[]>(initialModels)
+  const [fallbacks, setFallbacks] = useState<EditableFallback[]>(initialFallbacks)
   const [submitErrors, setSubmitErrors] = useState<string[]>([])
   const [baseErrors, setBaseErrors] = useState<Partial<Record<string, string>>>({})
+  const [confirmLeave, setConfirmLeave] = useState(false)
+
+  /** 有未保存修改（快照对比——所有编辑路径都会改这三个 state，无需逐个打标） */
+  const dirty = JSON.stringify({ base, models, fallbacks }) !== initialSnapshot
+
+  const requestClose = () => {
+    if (dirty && !mutation.isPending) {
+      setConfirmLeave(true)
+    } else {
+      onClose()
+    }
+  }
 
   const { data: providersData } = useQuery({
     queryKey: ['providers'],
@@ -484,7 +515,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3">
-          <Button variant="outline" size="sm" onClick={onClose} className="mt-0.5">
+          <Button variant="outline" size="sm" onClick={requestClose} className="mt-0.5">
             <ArrowLeft className="w-3.5 h-3.5" /> 返回列表
           </Button>
           <div>
@@ -495,7 +526,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
           </div>
         </div>
         <div className="flex gap-2 shrink-0">
-          <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>取消</Button>
+          <Button variant="outline" onClick={requestClose} disabled={mutation.isPending}>取消</Button>
           <Button onClick={submit} loading={mutation.isPending}>
             {isEdit ? '保存' : '创建'}
           </Button>
@@ -708,11 +739,27 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
 
       {/* 底部保存栏 */}
       <div className="flex justify-end gap-2 pb-2">
-        <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>取消</Button>
+        <Button variant="outline" onClick={requestClose} disabled={mutation.isPending}>取消</Button>
         <Button onClick={submit} loading={mutation.isPending}>
           {isEdit ? '保存' : '创建'}
         </Button>
       </div>
+
+      {/* 未保存离开确认 */}
+      <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>有未保存的修改</AlertDialogTitle>
+            <AlertDialogDescription>
+              当前表单与保存内容不一致（整体提交语义下离开即丢弃全部编辑）。确定离开吗？
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>继续编辑</AlertDialogCancel>
+            <AlertDialogAction onClick={onClose}>放弃修改并离开</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

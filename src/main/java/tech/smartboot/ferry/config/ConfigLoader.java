@@ -44,6 +44,32 @@ public final class ConfigLoader {
         }
     }
 
+    /**
+     * 只解析 admin 段（DB 模式用：admin 密钥永远来自 ferry.yaml——运维凭证不入业务库）。
+     * 文件不存在或 admin 段缺省时返回关闭状态的 {@link AdminConfig}（fail-closed，
+     * 与 YAML 模式"没配钥匙就没有管理面"同一语义）。
+     */
+    public static AdminConfig loadAdmin(Path path) {
+        Map<String, Object> root;
+        try {
+            Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
+            Reader reader = new InputStreamReader(
+                    new ByteArrayInputStream(Files.readAllBytes(path)), UTF8);
+            root = asMap(yaml.load(reader));
+        } catch (Exception e) {
+            return new AdminConfig(new ArrayList<String>());
+        }
+        if (root.isEmpty() || !root.containsKey("admin")) {
+            return new AdminConfig(new ArrayList<String>());
+        }
+        List<String> errors = new ArrayList<String>();
+        AdminConfig admin = parseAdmin(root, errors);
+        if (!errors.isEmpty()) {
+            throw new ConfigException("admin 段校验失败: " + String.join("; ", errors));
+        }
+        return admin;
+    }
+
     public static FerryConfig load(String yamlText) {
         Map<String, Object> root;
         try {

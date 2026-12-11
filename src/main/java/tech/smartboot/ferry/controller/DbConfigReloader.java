@@ -1,7 +1,7 @@
 /*
  *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
  *
- *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
+ *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
 package tech.smartboot.ferry.controller;
@@ -9,9 +9,14 @@ package tech.smartboot.ferry.controller;
 import org.apache.ibatis.session.SqlSessionFactory;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
+import tech.smartboot.ferry.config.AdminConfig;
+import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.persistence.config.ConfigBridge;
 import tech.smartboot.ferry.provider.ProviderRegistry;
+
+import java.nio.file.Files;
+import java.nio.file.Paths;
 
 /**
  * DB 模式的运行时热更新：从数据库重建配置快照并原子替换（连接池换代退役 + 路由表重建，
@@ -24,6 +29,9 @@ import tech.smartboot.ferry.provider.ProviderRegistry;
  * <p>
  * 消费者鉴权不经过这里——{@code ModelApiHandler} 在 DB 模式下逐请求查 api_keys，
  * 密钥的创建/禁用/吊销/过期天然实时生效，无需热更新配合。
+ * <p>
+ * admin 段每次 reload 都从 ferry.yaml 重新解析（与启动同一路径优先级）——
+ * 管理面密钥不属于业务数据，不入库；改 yaml 后调任意 CRUD 触发 reload 即可生效。
  */
 @Bean(value = "dbConfigReloader", order = 130)
 public final class DbConfigReloader {
@@ -38,6 +46,9 @@ public final class DbConfigReloader {
     @Autowired
     private RouterTable routerTable;
 
+    @Autowired
+    private FerryConfig config;
+
     /**
      * 从 DB 重载配置并原子替换运行时快照。
      * <p>
@@ -49,9 +60,27 @@ public final class DbConfigReloader {
         if (sessionFactory == null) {
             return;
         }
-        FerryConfig fresh = new ConfigBridge(sessionFactory).loadFromDb();
+        AdminConfig admin = loadAdmin();
+        FerryConfig fresh = new ConfigBridge(sessionFactory).loadFromDb(admin);
         providerRegistry.reload(fresh);
         routerTable.applyConfig(fresh);
+    }
+
+    /**
+     * admin 段从 ferry.yaml 解析（与启动一致的路径优先级）。文件缺失/段缺省 = 关闭，
+     * 不让"配置文件被移走"变成"reload 之后管理面裸奔"。
+     */
+    private AdminConfig loadAdmin() {
+        try {
+            String path = config.resolvedConfigPath();
+            if (path == null || !Files.exists(Paths.get(path))) {
+                return new AdminConfig(new java.util.ArrayList<String>());
+            }
+            return ConfigLoader.loadAdmin(Paths.get(path));
+        } catch (RuntimeException e) {
+            // admin 段校验失败时保守关闭管理面（fail-closed），数据面照常 reload
+            return new AdminConfig(new java.util.ArrayList<String>());
+        }
     }
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
@@ -66,5 +95,9 @@ public final class DbConfigReloader {
 
     public void setRouterTable(RouterTable routerTable) {
         this.routerTable = routerTable;
+    }
+
+    public void setConfig(FerryConfig config) {
+        this.config = config;
     }
 }

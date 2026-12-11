@@ -1,14 +1,90 @@
 import { useQuery } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
-import { ArrowRight, DollarSign, Wallet, Zap, Boxes, MessageSquare, PenTool, BarChart3, TrendingUp } from 'lucide-react'
-import { fetchJson } from '../api'
-import type { Status, Usage, Config } from '../types'
+import {
+  Zap, Boxes, KeyRound, Timer, Activity, LockOpen, Inbox,
+} from 'lucide-react'
+import {
+  adminApi, isAuthError, errorMessage, hasAdminKey, type AdminStatus, type AdminUsage, type AdminConfigView, type AdminRequestLog,
+} from '../api'
+import { formatDateTime } from '../lib/format'
+import { EmptyState } from '../components/list'
+
+/** 5 槽类别色（固定顺序，不随数量循环）——浅底低饱和、足够区分 */
+const SERIES = ['#3478F6', '#9875F5', '#35C9C1', '#F5A623', '#F472B6']
+const STATUS_OK = '#24B47E'
+const STATUS_FAIL = '#EF5350'
+
+const C = {
+  primary: '#3478F6', purple: '#9875F5', teal: '#35C9C1',
+  success: '#24B47E', warning: '#F5A623', danger: '#EF5350',
+  border: '#E8EDF5',
+  ink: '#18243B', sub: '#71809A', muted: '#8B99AE',
+}
 
 export function DashboardRoute() {
-  const s = useQuery<Status>({ queryKey: ['status'], queryFn: () => fetchJson<Status>('/admin/status') })
-  const u = useQuery<Usage>({ queryKey: ['usage'],  queryFn: () => fetchJson<Usage>('/admin/usage') })
-  const c = useQuery<Config>({ queryKey: ['config'], queryFn: () => fetchJson<Config>('/admin/config') })
-  return <Dashboard data={{ status: s.data, usage: u.data, config: c.data }} loading={s.isLoading || u.isLoading || c.isLoading} />
+  const s = useQuery({ queryKey: ['status'], queryFn: adminApi.status })
+  const u = useQuery({ queryKey: ['usage'], queryFn: adminApi.usage })
+  const c = useQuery({ queryKey: ['config'], queryFn: adminApi.config })
+  const l = useQuery({ queryKey: ['request-log'], queryFn: () => adminApi.logs(20) })
+
+  const loading = s.isLoading || u.isLoading || c.isLoading || l.isLoading
+  const error = s.error ?? u.error ?? c.error ?? l.error
+
+  // 鉴权问题（密钥未配置/错误——后端 fail-closed 404）：整页引导而非空白
+  if (isAuthError(error)) return <AuthGate />
+  if (error) {
+    return (
+      <div className="space-y-4">
+        <PageHeader />
+        <Card className="p-10">
+          <EmptyState
+            icon={Activity}
+            title="管理面数据加载失败"
+            hint={errorMessage(error)}
+          />
+        </Card>
+      </div>
+    )
+  }
+
+  return (
+    <Dashboard
+      status={s.data}
+      usage={u.data}
+      config={c.data}
+      logs={l.data}
+      loading={loading}
+    />
+  )
+}
+
+/** 未配置管理密钥 / 密钥无效的引导页 */
+function AuthGate() {
+  return (
+    <div className="space-y-4">
+      <PageHeader />
+      <Card className="p-10">
+        <EmptyState
+          icon={LockOpen}
+          title="管理面需要管理密钥"
+          hint={
+            hasAdminKey()
+              ? '当前密钥无效（后端对未授权访问统一返回 404）。请在左侧栏底部重新设置密钥。'
+              : '密钥来自 ferry.yaml 的 admin.api-keys。点击左侧栏底部「设置管理密钥」录入。'
+          }
+        />
+      </Card>
+    </div>
+  )
+}
+
+function PageHeader() {
+  return (
+    <div>
+      <h1 className="text-[28px] font-bold m-0 tracking-tight" style={{ color: C.ink }}>概览</h1>
+      <p className="text-[14px] mt-1.5" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
+    </div>
+  )
 }
 
 function fmtNum(n?: number) {
@@ -18,180 +94,119 @@ function fmtNum(n?: number) {
   return String(n)
 }
 
-const C = {
-  primary: '#3478F6', purple: '#9875F5', teal: '#35C9C1',
-  success: '#24B47E', warning: '#F5A623', danger: '#EF5350',
-  border: '#E8EDF5',
-  ink: '#18243B', sub: '#71809A', muted: '#8B99AE',
-}
-
 function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <div className={`bg-white rounded-[13px] border shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${className}`} style={{ borderColor: C.border }}>{children}</div>
 }
 
-function KpiCard({ icon, bg, label, value, change, sub, empty }: {
-  icon: React.ReactNode; bg: string; label: string; value: string;
-  change?: string; sub?: string; empty?: boolean;
+function KpiCard({ icon, bg, label, value, sub }: {
+  icon: React.ReactNode; bg: string; label: string; value: string; sub?: string
 }) {
   return (
     <Card className="p-[18px]">
-      <div className={`w-10 h-10 rounded-full flex items-center justify-center mb-3`} style={{ background: bg }}>{icon}</div>
+      <div className="w-10 h-10 rounded-full flex items-center justify-center mb-3" style={{ background: bg }}>{icon}</div>
       <div className="text-[13px]" style={{ color: C.sub }}>{label}</div>
       <div className="text-[26px] font-semibold mt-1 tracking-tight tabular-nums" style={{ color: C.ink }}>{value}</div>
-      <div className="flex items-center gap-1.5 mt-1.5 h-4">
-        {change && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium" style={{ color: C.success }}>
-            <TrendingUp className="w-3 h-3" />{change}
-          </span>
-        )}
-        {sub && <span className="text-[11px]" style={{ color: empty ? C.muted : C.sub }}>{sub}</span>}
-      </div>
+      {sub && <div className="mt-1.5 h-4 text-[11px]" style={{ color: C.sub }}>{sub}</div>}
     </Card>
   )
 }
 
-function SectionHeader({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
+function SectionHeader({ title, sub }: { title: string; sub?: string }) {
   return (
-    <div className="flex items-center justify-between mb-3">
-      <div>
-        <h2 className="text-[16px] font-semibold m-0" style={{ color: C.ink }}>{title}</h2>
-        {sub && <p className="text-[12px] mt-0.5" style={{ color: C.sub }}>{sub}</p>}
-      </div>
-      {action}
+    <div className="mb-3">
+      <h2 className="text-[16px] font-semibold m-0" style={{ color: C.ink }}>{title}</h2>
+      {sub && <p className="text-[12px] mt-0.5" style={{ color: C.sub }}>{sub}</p>}
     </div>
   )
 }
 
-function LinkAction({ text }: { text: string }) {
-  return (
-    <button className="text-[11px] flex items-center gap-0.5 hover:gap-1 transition-all" style={{ color: C.primary }}>
-      {text} <ArrowRight className="w-3 h-3" />
-    </button>
-  )
-}
-
-/* 空状态占位（用于后端未支持的模块） */
-function EmptyState({ icon, text, hint }: { icon: React.ReactNode; text: string; hint?: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center py-10">
-      <div className="w-12 h-12 rounded-full flex items-center justify-center mb-3" style={{ background: '#F6F8FC', color: C.muted }}>
-        {icon}
-      </div>
-      <div className="text-[13px]" style={{ color: C.sub }}>{text}</div>
-      {hint && <div className="text-[11px] mt-1" style={{ color: C.muted }}>{hint}</div>}
-    </div>
-  )
-}
-
-export function Dashboard({ data, loading }: { data: { status?: Status; usage?: Usage; config?: Config }; loading: boolean }) {
-  const { status, usage, config } = data
+export function Dashboard({ status, usage, config, logs, loading }: {
+  status?: AdminStatus
+  usage?: AdminUsage
+  config?: AdminConfigView
+  logs?: AdminRequestLog
+  loading: boolean
+}) {
   const rows = usage?.routes ?? []
 
   const totalReq = rows.reduce((s, r) => s + (r.requests ?? 0), 0)
   const totalOk = rows.reduce((s, r) => s + (r.success ?? 0), 0)
   const totalFail = rows.reduce((s, r) => s + (r.failed ?? 0), 0)
+  const avgDuration = (() => {
+    const weighted = rows.reduce((s, r) => s + (r.avgDurationMs ?? 0) * (r.requests ?? 0), 0)
+    return totalReq > 0 ? Math.round(weighted / totalReq) : null
+  })()
+  const activeKeys = usage?.keys?.filter(k => k.requests > 0).length ?? 0
 
+  // 按上游服务的请求占比（固定顺序取色，第 5 名起并入 Other——不循环生成色）
   const byService: Record<string, number> = {}
-  rows.forEach(r => { const k = r.service === '-' ? '网关' : r.service; byService[k] = (byService[k] ?? 0) + (r.requests ?? 0) })
-  const services = Object.entries(byService).map(([name, value], i) => ({ name, value, color: [C.primary, C.purple, C.teal, C.warning, '#F472B6'][i % 5] }))
+  rows.forEach(r => {
+    const k = r.service === '-' ? '网关' : r.service
+    byService[k] = (byService[k] ?? 0) + (r.requests ?? 0)
+  })
+  const serviceEntries = Object.entries(byService).sort((a, b) => b[1] - a[1])
+  const top = serviceEntries.slice(0, 4)
+  const rest = serviceEntries.slice(4)
+  const services = [
+    ...top.map(([name, value], i) => ({ name, value, color: SERIES[i] })),
+    ...(rest.length ? [{ name: '其他', value: rest.reduce((s, [, v]) => s + v, 0), color: SERIES[4] }] : []),
+  ]
   const totalServiceReq = services.reduce((s, x) => s + x.value, 0)
 
-  const scenarios = (config?.modelApis ?? []).map(api => ({
-    name: api.name,
-    protocol: api.protocol,
-    modelCount: api.models.length,
-    requests: rows.filter(r => r.api === api.name).reduce((s, r) => s + (r.requests ?? 0), 0),
-    failed: rows.filter(r => r.api === api.name).reduce((s, r) => s + (r.failed ?? 0), 0),
-  }))
-
-  const scenarioIcons = [
-    { icon: MessageSquare, bg: '#EFF6FF', color: C.primary },
-    { icon: PenTool, bg: '#F5F3FF', color: C.purple },
-    { icon: BarChart3, bg: '#ECFDF5', color: C.success },
-    { icon: Boxes, bg: '#FFFBEB', color: C.warning },
-  ]
-
   if (loading) {
-    return <div className="text-center py-20 text-sm" style={{ color: C.muted }}>加载中…</div>
+    return (
+      <div className="space-y-4">
+        <PageHeader />
+        <div className="text-center py-16 text-sm" style={{ color: C.muted }}>加载中…</div>
+      </div>
+    )
   }
+
+  const entries = logs?.items ?? []
 
   return (
     <div className="space-y-5">
-      {/* ---- 问候 ---- */}
-      <div className="flex items-end justify-between">
-        <div>
-          <h1 className="text-[28px] font-bold m-0 tracking-tight" style={{ color: C.ink }}>你好，张三 <span className="text-[22px]">👋</span></h1>
-          <p className="text-[14px] mt-1.5" style={{ color: C.sub }}>欢迎使用 Ferry AI 企业智能管理平台，开启高效的 AI 应用之旅</p>
-        </div>
-        <button className="flex items-center gap-2 px-4 py-2 bg-white rounded-lg text-[13px] border hover:shadow transition-shadow"
-          style={{ color: C.sub, borderColor: C.border }}>
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" style={{ color: C.muted }}>
-            <rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>
-          </svg>
-          最近 30 天
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" style={{ color: C.muted }}><path d="M6 9l6 6 6-6"/></svg>
-        </button>
-      </div>
+      <PageHeader />
 
-      {/* ---- KPI：全部真实数据或明确标注待接入 ---- */}
+      {/* ---- KPI ---- */}
       <div className="grid grid-cols-4 gap-4">
         <KpiCard
-          icon={<DollarSign className="w-5 h-5" style={{ color: C.primary }} />}
-          bg="#EFF6FF" label="总消费金额" value="—"
-          sub="待接入计费引擎" empty
-        />
-        <KpiCard
-          icon={<Wallet className="w-5 h-5" style={{ color: C.success }} />}
-          bg="#ECFDF5" label="本月预算使用" value="—"
-          sub="待配置预算" empty
-        />
-        <KpiCard
-          icon={<Zap className="w-5 h-5" style={{ color: C.purple }} />}
-          bg="#F5F3FF" label="调用总次数" value={fmtNum(totalReq)}
+          icon={<Zap className="w-5 h-5" style={{ color: C.primary }} />}
+          bg="#EFF6FF" label="调用总次数" value={fmtNum(totalReq)}
           sub={`成功 ${fmtNum(totalOk)} · 失败 ${fmtNum(totalFail)}`}
         />
         <KpiCard
+          icon={<Timer className="w-5 h-5" style={{ color: C.purple }} />}
+          bg="#F5F3FF" label="平均耗时" value={avgDuration != null ? `${fmtNum(avgDuration)} ms` : '—'}
+          sub={`在途 ${status?.inFlight ?? 0} 请求`}
+        />
+        <KpiCard
           icon={<Boxes className="w-5 h-5" style={{ color: C.teal }} />}
-          bg="#F0FDFA" label="活跃场景数" value={String(config?.modelApis.length ?? 0)}
-          sub={`服务 ${config?.services.length ?? 0} 个`}
+          bg="#F0FDFA" label="入口 / 服务" value={`${config?.modelApis.length ?? 0} / ${config?.services.length ?? 0}`}
+          sub={`运行 ${formatUptime(status?.uptimeSeconds)} · ${status?.ready ? '就绪' : '未就绪'}`}
+        />
+        <KpiCard
+          icon={<KeyRound className="w-5 h-5" style={{ color: C.success }} />}
+          bg="#ECFDF5" label="活跃消费者" value={String(activeKeys)}
+          sub="本进程周期内发起过调用的 key"
         />
       </div>
 
       {/* ---- 图表行 ---- */}
       <div className="grid grid-cols-5 gap-4">
-        {/* 费用趋势：后端无计费数据，空状态 */}
-        <Card className="col-span-3 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h2 className="text-[16px] font-semibold m-0" style={{ color: C.ink }}>费用趋势</h2>
-              <p className="text-[12px] mt-0.5" style={{ color: C.sub }}>按时间维度的费用变化</p>
-            </div>
-          </div>
-          <div style={{ height: 240 }}>
-            <EmptyState
-              icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>}
-              text="暂无费用数据"
-              hint="接入计费引擎（阶段三）后，此处将展示费用趋势"
-            />
-          </div>
-        </Card>
-
-        {/* 请求分布：真实数据（注意标题语义诚实——统计的是请求次数，不是费用） */}
+        {/* 请求分布（按服务）：真实数据 */}
         <Card className="col-span-2 p-5">
           <SectionHeader title="请求分布" sub="按上游服务的请求占比" />
           {!totalServiceReq ? (
             <div style={{ height: 220 }}>
-              <EmptyState
-                icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>}
-                text="暂无请求数据"
-              />
+              <EmptyState icon={Inbox} title="暂无请求数据" />
             </div>
           ) : (
             <div className="flex items-center gap-6 mt-3" style={{ height: 220 }}>
               <div className="relative flex items-center justify-center shrink-0">
                 <ReactECharts option={{
                   series: [{
-                    type: 'pie', radius: ['62%', '84%'], center: ['50%','50%'],
+                    type: 'pie', radius: ['62%', '84%'], center: ['50%', '50%'],
                     label: { show: false },
                     itemStyle: { borderRadius: 5, borderColor: '#fff', borderWidth: 2 },
                     data: services,
@@ -214,100 +229,94 @@ export function Dashboard({ data, loading }: { data: { status?: Status; usage?: 
             </div>
           )}
         </Card>
+
+        {/* 最近请求：/admin/logs ring buffer */}
+        <Card className="col-span-3 p-5">
+          <SectionHeader title="最近请求" sub="最近 20 条终态请求（进程内明细，重启归零）" />
+          {!entries.length ? (
+            <div style={{ height: 220 }}>
+              <EmptyState icon={Inbox} title="暂无请求明细" hint="调用数据面接口后，这里将展示每次请求的归因与耗时" />
+            </div>
+          ) : (
+            <div className="overflow-x-auto -mx-1">
+              <table className="w-full text-[12px]">
+                <thead>
+                  <tr className="text-left" style={{ color: C.muted }}>
+                    <th className="font-medium py-1.5 px-1">时间</th>
+                    <th className="font-medium py-1.5 px-1">入口</th>
+                    <th className="font-medium py-1.5 px-1">模型</th>
+                    <th className="font-medium py-1.5 px-1">上游</th>
+                    <th className="font-medium py-1.5 px-1">Key</th>
+                    <th className="font-medium py-1.5 px-1 text-right">状态</th>
+                    <th className="font-medium py-1.5 px-1 text-right">耗时</th>
+                    <th className="font-medium py-1.5 px-1 text-right">Tokens</th>
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {entries.map((e, i) => (
+                    <tr key={`${e.timestamp}-${i}`} className="border-t" style={{ borderColor: '#F1F5F9' }}>
+                      <td className="py-1.5 px-1 whitespace-nowrap" style={{ color: C.sub }}>{formatDateTime(new Date(e.timestamp).toISOString())}</td>
+                      <td className="py-1.5 px-1" style={{ color: C.ink }}>{e.api}</td>
+                      <td className="py-1.5 px-1" style={{ color: C.ink }}>{e.model}</td>
+                      <td className="py-1.5 px-1" style={{ color: C.sub }}>{e.service}</td>
+                      <td className="py-1.5 px-1" style={{ color: C.sub }}>{e.keyHash || '—'}</td>
+                      <td className="py-1.5 px-1 text-right">
+                        <span className="font-medium" style={{ color: e.status < 400 ? STATUS_OK : STATUS_FAIL }}>{e.status}</span>
+                      </td>
+                      <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>{e.durationMs} ms</td>
+                      <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>
+                        {e.promptTokens != null ? `${e.promptTokens}/${e.completionTokens}` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       </div>
 
-      {/* ---- 底部三卡 ---- */}
-      <div className="grid grid-cols-3 gap-4">
-        {/* 场景概览：真实数据 */}
-        <Card className="p-5">
-          <SectionHeader title="场景概览" action={<LinkAction text="查看全部" />} />
-          {!scenarios.length ? (
-            <EmptyState
-              icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/></svg>}
-              text="暂无场景"
-              hint="配置 model-apis 后此处将展示场景列表"
-            />
-          ) : (
-            <div className="space-y-3">
-              {scenarios.map((sc, i) => {
-                const cfg = scenarioIcons[i % scenarioIcons.length]
-                const Icon = cfg.icon
-                const running = status?.ready
-                return (
-                  <div key={sc.name} className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" style={{ background: cfg.bg }}>
-                      <Icon className="w-4 h-4" style={{ color: cfg.color }} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[13px] font-medium" style={{ color: C.ink }}>{sc.name}</div>
-                      <div className="text-[11px] mt-0.5" style={{ color: C.sub }}>{sc.modelCount} 个模型 · 调用 {fmtNum(sc.requests)} 次{sc.failed ? ` · 失败 ${fmtNum(sc.failed)}` : ''}</div>
-                    </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded font-medium shrink-0"
-                      style={{ background: running ? '#ECFDF5' : '#FFF7ED', color: running ? C.success : C.warning, border: `1px solid ${running ? '#D1FAE5' : '#FED7AA'}` }}>
-                      {running ? '运行中' : '未就绪'}
+      {/* ---- 底部：场景（入口）概览 ---- */}
+      <Card className="p-5">
+        <SectionHeader title="入口概览" sub="每个模型 API 入口的模型数与请求量" />
+        {!config?.modelApis.length ? (
+          <EmptyState icon={Boxes} title="暂无入口" hint="在「Model API」页配置入口后此处将展示" />
+        ) : (
+          <div className="grid grid-cols-3 gap-3">
+            {config.modelApis.map(api => {
+              const apiRows = rows.filter(r => r.api === api.name)
+              const req = apiRows.reduce((s, r) => s + (r.requests ?? 0), 0)
+              const fail = apiRows.reduce((s, r) => s + (r.failed ?? 0), 0)
+              return (
+                <div key={api.name} className="p-3.5 rounded-xl border" style={{ borderColor: '#F1F5F9' }}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-medium" style={{ color: C.ink }}>{api.name}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded font-medium"
+                      style={{
+                        background: status?.ready ? '#ECFDF5' : '#FFF7ED',
+                        color: status?.ready ? C.success : C.warning,
+                        border: `1px solid ${status?.ready ? '#D1FAE5' : '#FED7AA'}`,
+                      }}>
+                      {api.protocol}
                     </span>
                   </div>
-                )
-              })}
-            </div>
-          )}
-        </Card>
-
-        {/* 预算管理：后端无预算数据，空状态 */}
-        <Card className="p-5">
-          <SectionHeader title="预算管理" action={<LinkAction text="查看详情" />} />
-          <div className="flex flex-col items-center justify-center py-8">
-            <div className="w-14 h-14 rounded-full flex items-center justify-center mb-3" style={{ background: '#F6F8FC', color: C.muted }}>
-              <Wallet className="w-6 h-6" />
-            </div>
-            <div className="text-[13px]" style={{ color: C.sub }}>尚未配置预算</div>
-            <div className="text-[11px] mt-1 text-center max-w-[220px]" style={{ color: C.muted }}>
-              配置预算后，Ferry 将实时追踪消费并执行预警与限制
-            </div>
-            <button className="mt-3 px-4 py-1.5 rounded-lg text-[12px] font-medium text-white transition-opacity hover:opacity-90" style={{ background: C.primary }}>
-              配置预算
-            </button>
+                  <div className="text-[11px] mt-1.5" style={{ color: C.sub }}>
+                    {api.basePath === '/' ? '根路径' : api.basePath} · {api.models.length} 个模型 · 调用 {fmtNum(req)} 次
+                    {fail > 0 && <span style={{ color: C.danger }}> · 失败 {fmtNum(fail)}</span>}
+                  </div>
+                </div>
+              )
+            })}
           </div>
-        </Card>
-
-        {/* 最新动态：无事件流 API，空状态 */}
-        <Card className="p-5">
-          <SectionHeader title="最新动态" action={<LinkAction text="查看全部" />} />
-          {status?.ready && totalReq >= 0 ? (
-            <div className="space-y-3">
-              {/* 仅展示可从 status/usage 推导的真实运行事件，不虚构业务动态 */}
-              <div className="flex gap-3">
-                <div className="flex flex-col items-center">
-                  <span className="w-1.5 h-1.5 rounded-full mt-1 shrink-0" style={{ background: C.success }} />
-                  <span className="w-px flex-1 mt-1" style={{ background: '#F1F5F9' }} />
-                </div>
-                <div className="flex-1 min-w-0 pb-1">
-                  <div className="text-[10px]" style={{ color: C.muted }}>实时</div>
-                  <div className="text-[11px] mt-0.5 leading-relaxed" style={{ color: C.sub }}>
-                    网关运行中 · 在途 {status?.inFlight ?? 0} 请求 · 累计处理 {fmtNum(totalReq)} 次
-                  </div>
-                </div>
-              </div>
-              <div className="flex gap-3">
-                <div className="flex flex-col items-center">
-                  <span className="w-1.5 h-1.5 rounded-full mt-1 shrink-0" style={{ background: C.primary }} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[10px]" style={{ color: C.muted }}>系统</div>
-                  <div className="text-[11px] mt-0.5 leading-relaxed" style={{ color: C.sub }}>
-                    服务 {config?.services.length ?? 0} 个 · 入口 {config?.modelApis.length ?? 0} 个 · 运行 {Math.floor((status?.uptimeSeconds ?? 0) / 60)} 分钟
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <EmptyState
-              icon={<svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>}
-              text="暂无动态"
-            />
-          )}
-        </Card>
-      </div>
+        )}
+      </Card>
     </div>
   )
+}
+
+function formatUptime(seconds?: number): string {
+  if (seconds == null) return '—'
+  if (seconds < 60) return `${seconds} 秒`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`
+  return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`
 }

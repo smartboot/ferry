@@ -116,7 +116,10 @@ public final class FerryConfig {
                 FerryConfig yamlConfig = ConfigLoader.loadFile(Paths.get(resolvePath()));
                 bridge.seedFromYaml(yamlConfig);
             }
-            FerryConfig loaded = bridge.loadFromDb();
+            // admin 段永远来自 ferry.yaml（运维凭证不入业务库），DB 模式同样生效；
+            // 文件缺失/段缺省 = 管理面关闭（fail-closed，与 YAML 模式同语义）
+            AdminConfig admin = ConfigLoader.loadAdmin(Paths.get(resolvePath()));
+            FerryConfig loaded = bridge.loadFromDb(admin);
             this.services = loaded.services;
             this.modelApis = loaded.modelApis;
             this.admin = loaded.admin;

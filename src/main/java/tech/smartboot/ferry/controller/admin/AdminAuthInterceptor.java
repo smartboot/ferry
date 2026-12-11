@@ -20,7 +20,8 @@ import java.nio.charset.Charset;
 import java.security.MessageDigest;
 
 /**
- * 管理面鉴权拦截器（类级绑定在 {@link AdminController} 上）。
+ * 管理面鉴权拦截器（类级绑定在 {@link AdminController} 与 {@code /api/v1/*} 各 CRUD
+ * Controller 上——见 {@link AdminSecured}）。
  * <p>
  * 拦截器本身是 Bean，可注入 {@link ProviderRegistry}——密钥比对所需的当前配置快照
  * 直接来自注入（请求期读，热更新换代后新 admin key 立即生效，无快照陈旧问题）。
@@ -38,7 +39,7 @@ public class AdminAuthInterceptor implements MethodInterceptor {
 
     @Override
     public Object intercept(InvocationContext context) throws Exception {
-        if (context.getTarget() instanceof AdminController) {
+        if (context.getTarget() instanceof AdminSecured) {
             for (Object param : context.getParameters()) {
                 if (param instanceof Context) {
                     if (!authorized(((Context) param).Request)) {

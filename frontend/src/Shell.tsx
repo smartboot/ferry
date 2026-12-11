@@ -1,7 +1,8 @@
-import { NavLink, Outlet } from 'react-router-dom'
-import {
-  Home, Boxes, Cpu, Network, KeyRound, Settings, Bell, Search, ChevronRight
-} from 'lucide-react'
+import { useState } from 'react'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Home, Boxes, Cpu, Network, KeyRound, Settings, Lock, LockOpen } from 'lucide-react'
+import { hasAdminKey } from './api'
+import { AdminKeyDialog } from './components/AdminKeyDialog'
 
 interface NavItem { to: string; name: string; icon: typeof Home }
 
@@ -21,6 +22,10 @@ const NAV: { section: string; items: NavItem[] }[] = [
 ]
 
 export function Shell() {
+  const [keyDialogOpen, setKeyDialogOpen] = useState(false)
+  const navigate = useNavigate()
+  const keyReady = hasAdminKey()
+
   return (
     <div className="flex h-screen relative overflow-hidden bg-[#f6f8fc]">
       {/* ---- 背景装饰：细弧形绸带（参考图效果） ---- */}
@@ -56,8 +61,8 @@ export function Shell() {
             </svg>
           </div>
           <div>
-            <div className="font-bold text-[15px] text-[#18243b] tracking-tight">Ferry AI</div>
-            <div className="text-[10px] text-[#9aa8bd] -mt-0.5">企业智能管理平台</div>
+            <div className="font-bold text-[15px] text-[#18243b] tracking-tight">Ferry</div>
+            <div className="text-[10px] text-[#9aa8bd] -mt-0.5">AI 网关管理台</div>
           </div>
         </div>
 
@@ -84,49 +89,50 @@ export function Shell() {
               ))}
             </div>
           ))}
-
-          <div className="mt-4 mx-2 p-4 rounded-xl bg-gradient-to-br from-blue-50/60 to-purple-50/60 border border-blue-100/50">
-            <div className="text-[13px] font-semibold text-slate-700 mb-1">让 AI 更有价值</div>
-            <div className="text-[11px] text-slate-400 mb-2.5">从 Ferry 开始</div>
-            <button className="text-[11px] text-[#3478F6] font-medium flex items-center gap-1 hover:gap-1.5 transition-all">
-              了解更多 <ChevronRight className="w-3 h-3" />
-            </button>
-          </div>
         </nav>
 
+        {/* 侧栏底部：管理密钥状态（真实状态，点击设置） */}
         <div className="px-3 py-3 border-t border-[#e8edf5]">
-          <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#f6f8fc] cursor-pointer">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-purple-400 flex items-center justify-center text-white text-[11px] font-bold">张</div>
-            <div className="flex-1 min-w-0">
-              <div className="text-[12px] font-medium text-[#18243b] truncate">张三</div>
-              <div className="text-[10px] text-[#9aa8bd]">企业管理员</div>
-            </div>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-          </div>
+          <button
+            onClick={() => setKeyDialogOpen(true)}
+            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#f6f8fc] transition-colors"
+            title={keyReady ? '管理密钥已配置' : '未配置管理密钥——管理接口将被拒绝（404）'}
+          >
+            {keyReady ? (
+              <Lock className="w-4 h-4 text-[#24B47E]" />
+            ) : (
+              <LockOpen className="w-4 h-4 text-[#F5A623]" />
+            )}
+            <span className="flex-1 min-w-0 text-left">
+              <span className="block text-[12px] font-medium text-[#18243b]">
+                {keyReady ? '管理密钥已配置' : '未配置管理密钥'}
+              </span>
+              <span className="block text-[10px] text-[#9aa8bd]">点击设置 · admin.api-keys</span>
+            </span>
+          </button>
         </div>
       </aside>
 
       {/* ---- 主区 ---- */}
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
         <header className="h-[56px] shrink-0 bg-white/60 backdrop-blur-xl border-b border-[#e8edf5] flex items-center px-6 gap-4">
-          <div className="flex-1 max-w-[420px] relative">
-            <Search className="w-4 h-4 text-[#9aa8bd] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="搜索功能、模型或场景..."
-              className="w-full pl-10 pr-14 py-2 text-[13px] bg-white border border-[#e8edf5] rounded-lg focus:outline-none focus:border-[#3478F6] focus:ring-2 focus:ring-blue-100/50 placeholder:text-[#9aa8bd]"
-            />
-            <kbd className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] text-[#9aa8bd] bg-white border border-[#e8edf5] rounded px-1.5 py-0.5">⌘K</kbd>
-          </div>
           <div className="flex-1" />
-          <button className="relative w-9 h-9 rounded-lg hover:bg-[#f6f8fc] flex items-center justify-center transition-colors">
-            <Bell className="w-[18px] h-[18px] text-[#71809a]" />
-            <span className="absolute top-2 right-2 w-[7px] h-[7px] rounded-full bg-red-400 border-2 border-white" />
+          {!keyReady && (
+            <button
+              onClick={() => setKeyDialogOpen(true)}
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[12px] text-amber-700 hover:bg-amber-100 transition-colors"
+            >
+              <LockOpen className="w-3.5 h-3.5" />
+              配置管理密钥后即可管理
+            </button>
+          )}
+          <button
+            onClick={() => navigate('/settings')}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#f6f8fc] text-[12px] text-[#71809a] transition-colors"
+          >
+            <Settings className="w-4 h-4" />
+            系统设置
           </button>
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg hover:bg-[#f6f8fc] cursor-pointer transition-colors">
-            <span className="text-[13px] font-medium text-[#71809a]">星辰科技</span>
-            <svg className="w-3.5 h-3.5 text-[#9aa8bd]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
-          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto px-8 py-6">
@@ -135,6 +141,8 @@ export function Shell() {
           </div>
         </main>
       </div>
+
+      <AdminKeyDialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen} />
     </div>
   )
 }

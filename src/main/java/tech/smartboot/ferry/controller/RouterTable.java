@@ -9,6 +9,7 @@ package tech.smartboot.ferry.controller;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
+import tech.smartboot.feat.core.server.handler.HttpStaticResourceHandler;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
@@ -108,10 +109,26 @@ public final class RouterTable {
         return table;
     }
 
+    /**
+     * 兜底 404——但在回 404 之前先看 {@code classpath:static} 里有没有对应资源：
+     * 前端管理台的构建产物打进 JAR 后由这里服务（单 JAR 交付形态）。
+     * <p>
+     * 数据面路由（base-path + 协议端点）永远优先于静态资源——管理台资源名
+     * 与 {@code /v1/*} 形态天然不重叠，但入口配置是用户数据，不能反过来让静态资源
+     * 抢占数据面路径。用 Feat Core 的 {@link HttpStaticResourceHandler}（classpath 分支）：
+     * 内容类型、gzip 协商、路径穿越防护都是它的职责，这里只做存在性探测与委托。
+     * 资源不存在（含打包时未带前端的发布形态）则保持原 404 行为不变。
+     */
     private static RouterHandler notFoundHandler() {
         return new RouterHandler() {
+            private final HttpStaticResourceHandler staticHandler = new HttpStaticResourceHandler(
+                    opt -> opt.baseDir("classpath:static"));
+
             @Override
             public void onHeaderComplete(HttpEndpoint request) throws IOException {
+                if (serveStatic(request)) {
+                    return;
+                }
                 Responder.error(request, 404, "unknown path: " + request.getRequestURI(),
                         "invalid_request_error", "not_found");
             }
@@ -127,6 +144,44 @@ public final class RouterTable {
 
             @Override
             public void onClose(HttpEndpoint request) {
+            }
+
+            /**
+             * 命中静态资源时开始响应并返回 true。只接受 GET/HEAD（静态语义）。
+             * 探测与 {@link HttpStaticResourceHandler#handleClassPath} 同一口径：
+             * 它的 classPath 是 "static"（无斜杠），拼接收<b>带前导斜杠的 URI</b>；
+             * "/" 回落 index.html、无扩展名回落 .html。
+             */
+            private boolean serveStatic(HttpEndpoint request) {
+                String method = request.getMethod();
+                if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+                    return false;
+                }
+                String uri = request.getRequestURI();
+                if (uri.indexOf("..") >= 0) {
+                    // 穿越形态直接按数据面 404 处理（handleClassPath 也会拦，这里省一次委托）
+                    return false;
+                }
+                if (uri.isEmpty() || "/".equals(uri)) {
+                    // 根路径映射到入口页；不能把 "/" 原样交给 handleClassPath——
+                    // jar 里 "static/" 目录本身是个可命中资源，会以 0 字节 octet-stream 落盘
+                    uri = "/index.html";
+                }
+                ClassLoader loader = HttpStaticResourceHandler.class.getClassLoader();
+                if (loader.getResource("static" + uri) == null) {
+                    String fallback = uri.lastIndexOf('.') <= uri.lastIndexOf('/')
+                            ? "static" + uri + ".html" : null;
+                    if (fallback == null || loader.getResource(fallback) == null) {
+                        return false;
+                    }
+                }
+                try {
+                    staticHandler.handleClassPath(request, new CompletableFuture<Void>(), uri);
+                    return true;
+                } catch (Throwable error) {
+                    // 静态服务失败回退 404：管理台是旁路，不拖垮数据面错误语义
+                    return false;
+                }
             }
         };
     }

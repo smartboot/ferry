@@ -6,3 +6,7 @@ target/
 .workbuddy/
 .DS_Store
 conf/ferry.local.yaml
+
+# 本地开发产物（H2 文件库）
+data/
+frontend/data/

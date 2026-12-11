@@ -10,9 +10,13 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
+import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
 import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
@@ -37,7 +41,8 @@ import java.util.List;
  * </ul>
  */
 @Controller("api/v1")
-public class ApiKeyController {
+@Interceptors(AdminAuthInterceptor.class)
+public class ApiKeyController implements AdminSecured {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] HEX = "0123456789abcdef".toCharArray();
@@ -60,7 +65,7 @@ public class ApiKeyController {
      * {@code GET /api/v1/api-keys?apiId=&status=}：密钥列表（脱敏）。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.GET)
-    public JSONObject list(@Param("apiId") Long apiId,
+    public JSONObject list(Context ctx, @Param("apiId") Long apiId,
                            @Param("status") String status) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，API Key 管理需要数据库模式");
@@ -105,7 +110,7 @@ public class ApiKeyController {
      * {@code GET /api/v1/api-keys/{id}/grants}：某把 key 的授权关系列表。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
-    public JSONObject listGrants(@PathParam("id") Long id) {
+    public JSONObject listGrants(@PathParam("id") Long id, Context ctx) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -138,7 +143,7 @@ public class ApiKeyController {
      * expiresAt 为 ISO-8601（可选）。apiId 语义上等于单元素 apiIds（向后兼容）。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.POST)
-    public JSONObject create(JSONObject body) {
+    public JSONObject create(Context ctx, JSONObject body) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -204,7 +209,7 @@ public class ApiKeyController {
      * 已选集合语义）。请求体：{"apiIds": [1, 2]}。鉴权逐请求查库，替换即时生效。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
-    public JSONObject replaceGrants(@PathParam("id") Long id, JSONObject body) {
+    public JSONObject replaceGrants(@PathParam("id") Long id, Context ctx, JSONObject body) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -256,7 +261,7 @@ public class ApiKeyController {
      * {@code DELETE /api/v1/api-keys/{id}/grants/{apiId}}：解除单条授权（对标阿里云"解除授权"）。
      */
     @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
-    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId) {
+    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId, Context ctx) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -283,7 +288,7 @@ public class ApiKeyController {
      * {@code POST /api/v1/api-keys/{id}/enable}
      */
     @RequestMapping(value = "/api-keys/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
+    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
         return updateStatus(id, "active", "已启用");
     }
 
@@ -291,7 +296,7 @@ public class ApiKeyController {
      * {@code POST /api/v1/api-keys/{id}/disable}
      */
     @RequestMapping(value = "/api-keys/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
+    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
         return updateStatus(id, "disabled", "已禁用");
     }
 
@@ -299,7 +304,7 @@ public class ApiKeyController {
      * {@code POST /api/v1/api-keys/{id}/revoke}：吊销（不可恢复）。
      */
     @RequestMapping(value = "/api-keys/{id}/revoke", method = RequestMethod.POST)
-    public JSONObject revoke(@PathParam("id") Long id) {
+    public JSONObject revoke(@PathParam("id") Long id, Context ctx) {
         return updateStatus(id, "revoked", "已吊销（不可恢复）");
     }
 
@@ -307,7 +312,7 @@ public class ApiKeyController {
      * {@code DELETE /api/v1/api-keys/{id}}：物理删除。
      */
     @RequestMapping(value = "/api-keys/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }

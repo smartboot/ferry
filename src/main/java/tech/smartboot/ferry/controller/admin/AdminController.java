@@ -52,7 +52,7 @@ import java.util.concurrent.CompletableFuture;
  */
 @Controller("admin")
 @Interceptors(AdminAuthInterceptor.class)
-public class AdminController {
+public class AdminController implements AdminSecured {
     private static final Logger LOGGER = LoggerFactory.getLogger(AdminController.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
@@ -69,6 +69,24 @@ public class AdminController {
     @RequestMapping(value = "/usage", method = RequestMethod.GET)
     public JSONObject usage(Context ctx) {
         return usageMetrics.usageData();
+    }
+
+    /**
+     * {@code GET /admin/logs?limit=50}：最近请求明细（进程内 ring buffer，重启即失）。
+     * limit 缺省 50、上限 200（缓冲容量）。
+     */
+    @RequestMapping(value = "/logs", method = RequestMethod.GET)
+    public JSONObject logs(Context ctx) {
+        int limit = 50;
+        try {
+            String param = ctx.Request.getParameter("limit");
+            if (param != null && !param.trim().isEmpty()) {
+                limit = Integer.parseInt(param.trim());
+            }
+        } catch (NumberFormatException ignored) {
+            // 非法 limit 用缺省值
+        }
+        return usageMetrics.recentRequests(Math.max(1, Math.min(200, limit)));
     }
 
     /**

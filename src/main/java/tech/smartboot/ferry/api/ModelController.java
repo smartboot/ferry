@@ -8,9 +8,13 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.controller.DbConfigReloader;
+import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
+import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.entity.Model;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ModelMapper;
@@ -25,7 +29,8 @@ import java.util.List;
  * 路由前缀：{@code /api/v1/models}
  */
 @Controller("api/v1")
-public class ModelController {
+@Interceptors(AdminAuthInterceptor.class)
+public class ModelController implements AdminSecured {
 
     @Autowired
     private ModelMapper modelMapper;
@@ -41,7 +46,7 @@ public class ModelController {
      * {@code GET /api/v1/models?providerId=&status=}：模型列表。
      */
     @RequestMapping(value = "/models", method = RequestMethod.GET)
-    public JSONObject list(@Param("providerId") Long providerId,
+    public JSONObject list(Context ctx, @Param("providerId") Long providerId,
                            @Param("status") String status) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
@@ -79,7 +84,7 @@ public class ModelController {
      * {@code GET /api/v1/models/{id}}：模型详情。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id) {
+    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -94,7 +99,7 @@ public class ModelController {
      * {@code POST /api/v1/models}：创建模型。
      */
     @RequestMapping(value = "/models", method = RequestMethod.POST)
-    public JSONObject create(JSONObject body) {
+    public JSONObject create(Context ctx, JSONObject body) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -129,7 +134,7 @@ public class ModelController {
      * {@code PUT /api/v1/models/{id}}：更新模型。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -155,7 +160,7 @@ public class ModelController {
      * {@code DELETE /api/v1/models/{id}}：删除模型（有路由引用时拒绝）。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }

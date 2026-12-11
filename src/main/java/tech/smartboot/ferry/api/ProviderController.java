@@ -8,10 +8,14 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
+import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
+import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
+import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -29,7 +33,8 @@ import java.util.List;
  * YAML 模式下 mapper 为 null：GET 返回 YAML 快照（只读降级），写操作返回 409 MODE_NOT_SUPPORTED。
  */
 @Controller("api/v1")
-public class ProviderController {
+@Interceptors(AdminAuthInterceptor.class)
+public class ProviderController implements AdminSecured {
 
     /** DB 模式注入；YAML 模式为 null（Feat Cloud 未生成该 bean 时 @Autowired 留空） */
     @Autowired
@@ -48,7 +53,7 @@ public class ProviderController {
      * {@code GET /api/v1/providers?name=&status=}：供应商列表（密钥只露前 4 位）。
      */
     @RequestMapping(value = "/providers", method = RequestMethod.GET)
-    public JSONObject list(@Param("name") String name,
+    public JSONObject list(Context ctx, @Param("name") String name,
                            @Param("status") String status) {
         if (providerMapper == null) {
             return yamlSnapshotAsProviders();
@@ -87,7 +92,7 @@ public class ProviderController {
      * {@code GET /api/v1/providers/{id}}：供应商详情。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id) {
+    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
         if (providerMapper == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "YAML 模式不支持按 ID 查询供应商");
         }
@@ -104,7 +109,7 @@ public class ProviderController {
      * {@code POST /api/v1/providers}：创建供应商。
      */
     @RequestMapping(value = "/providers", method = RequestMethod.POST)
-    public JSONObject create(JSONObject body) {
+    public JSONObject create(Context ctx, JSONObject body) {
         requireDbMode();
         validateCreate(body);
 
@@ -139,7 +144,7 @@ public class ProviderController {
      * apiKey 为 null 或空字符串时不修改密钥（保留原值）。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
         requireDbMode();
         validateUpdate(body);
 
@@ -182,7 +187,7 @@ public class ProviderController {
      * {@code DELETE /api/v1/providers/{id}}：删除供应商（有路由引用时拒绝）。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
 
         Provider existing = providerMapper.selectById(id);
@@ -209,7 +214,7 @@ public class ProviderController {
      * {@code POST /api/v1/providers/{id}/enable}
      */
     @RequestMapping(value = "/providers/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
+    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {
@@ -227,7 +232,7 @@ public class ProviderController {
      * {@code POST /api/v1/providers/{id}/disable}
      */
     @RequestMapping(value = "/providers/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
+    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {
