@@ -274,11 +274,11 @@ export function TroubleshootPage() {
 
       {/* 控制行 */}
       <div className="flex items-center gap-3 flex-wrap rounded-xl border border-[#E8EDF5] bg-white shadow-sm px-4 py-2.5">
-        <span className="text-[13px] text-slate-400">时间窗</span>
+        <span className="text-body text-slate-400">时间窗</span>
         <div className="flex bg-slate-100 rounded-lg p-0.5 gap-0.5">
           {(['5m', '1h', '24h', 'all'] as Win[]).map(w => (
             <button key={w} onClick={() => setWin(w)}
-              className={`px-3 py-1 rounded-md text-[13px] transition-colors ${
+              className={`px-3 py-1 rounded-md text-body transition-colors ${
                 win === w ? 'bg-white shadow-sm text-slate-800 font-medium' : 'text-slate-500 hover:text-slate-800'
               }`}>
               {w === '5m' ? '5 分钟' : w === '1h' ? '1 小时' : w === '24h' ? '24 小时' : '自启动'}
@@ -293,9 +293,9 @@ export function TroubleshootPage() {
           { value: 'ok', label: '成功' },
           { value: 'fail', label: '失败' },
         ]} value={fStatus} onChange={setFStatus} />
-        <Input className="w-[170px] h-8 text-[13px]" placeholder="搜索模型 / 上游 / Key…"
+        <Input className="w-[170px] h-8 text-body" placeholder="搜索模型 / 上游 / Key…"
           value={fSearch} onChange={e => setFSearch(e.target.value)} />
-        <div className="ml-auto flex items-center gap-2 text-[12px] text-slate-400">
+        <div className="ml-auto flex items-center gap-2 text-body text-slate-400">
           <RefreshCw className="w-3.5 h-3.5 animate-spin [animation-duration:3s] text-slate-300" />
           每 3 秒注入演示数据 · 演示无真实轮询
         </div>
@@ -317,12 +317,12 @@ export function TroubleshootPage() {
       {/* 错误分类 + 流量趋势 */}
       <div className="grid grid-cols-5 gap-4">
         <div className="col-span-2 rounded-xl border border-[#E8EDF5] bg-white shadow-sm p-5">
-          <h3 className="text-[16px] font-semibold m-0">失败分类</h3>
-          <p className="text-[13px] text-slate-500 mb-4">点击图例可过滤尾迹表</p>
+          <h3 className="text-title font-semibold m-0">失败分类</h3>
+          <p className="text-body text-slate-500 mb-4">点击图例可过滤尾迹表</p>
           {stats.fail === 0 ? (
             <div className="py-10 text-center">
               <CheckCircle2 className="w-10 h-10 mx-auto text-green-200 mb-3" />
-              <div className="text-[14px] text-slate-400">窗口内无失败请求</div>
+              <div className="text-title text-slate-400">窗口内无失败请求</div>
             </div>
           ) : (
             <>
@@ -352,14 +352,14 @@ export function TroubleshootPage() {
                         <span className="text-[10.5px] text-slate-400 ml-1.5">{c.desc}</span>
                       </span>
                       <span className="text-[12.5px] font-semibold tabular-nums">{v}</span>
-                      <span className="text-[12px] text-slate-400 tabular-nums w-[52px] text-right">
+                      <span className="text-body text-slate-400 tabular-nums w-[52px] text-right">
                         {v ? `${Math.round(v / stats.fail * 100)}% 失败` : '—'}
                       </span>
                     </button>
                   )
                 })}
               </div>
-              <div className="mt-3 text-[12px] text-slate-400">
+              <div className="mt-3 text-body text-slate-400">
                 整体错误率 {stats.errRate}%({stats.fail}/{stats.total}) · 再次点击分类取消过滤
               </div>
             </>
@@ -367,8 +367,8 @@ export function TroubleshootPage() {
         </div>
 
         <div className="col-span-3 rounded-xl border border-[#E8EDF5] bg-white shadow-sm p-5">
-          <h3 className="text-[16px] font-semibold m-0">流量趋势</h3>
-          <p className="text-[13px] text-slate-500">
+          <h3 className="text-title font-semibold m-0">流量趋势</h3>
+          <p className="text-body text-slate-500">
             {fmtDur(WIN_MS[win] === Infinity ? 86400e3 : WIN_MS[win])} 窗口 · 每桶 {fmtDur((WIN_MS[win] === Infinity ? 86400e3 : WIN_MS[win]) / 24)}
           </p>
           <TrendChart rows={windowRows} win={win} />
@@ -379,16 +379,16 @@ export function TroubleshootPage() {
       <div className="rounded-xl border border-[#E8EDF5] bg-white shadow-sm">
         <div className="px-5 pt-4 pb-3 flex items-center gap-3">
           <div>
-            <h3 className="text-[16px] font-semibold m-0">请求尾迹</h3>
-            <p className="text-[13px] text-slate-500">点击任意行展开该请求的候选链与失败根因</p>
+            <h3 className="text-title font-semibold m-0">请求尾迹</h3>
+            <p className="text-body text-slate-500">点击任意行展开该请求的候选链与失败根因</p>
           </div>
           <div className="ml-auto flex items-center gap-3">
-            <span className="text-[12px] text-slate-400">显示最近 {tailRows.length} 条 / 窗口内 {filtered.length} 条</span>
+            <span className="text-body text-slate-400">显示最近 {tailRows.length} 条 / 窗口内 {filtered.length} 条</span>
             <CopyButton text={snapshotText(windowRows, win)} title="复制窗口排障快照" />
           </div>
         </div>
         <div className="px-2 pb-2 overflow-x-auto">
-          <table className="w-full text-[13px]">
+          <table className="w-full text-body">
             <thead>
               <tr className="text-left text-slate-400">
                 <th className="font-medium py-2 px-2">时间</th>
@@ -416,7 +416,7 @@ export function TroubleshootPage() {
                     </td>
                     <td className="py-1.5 px-2 text-slate-500">{r.key}</td>
                     <td className="py-1.5 px-2 text-right">
-                      <span className={`font-semibold text-[12px] px-1.5 py-0.5 rounded ${
+                      <span className={`font-semibold text-body px-1.5 py-0.5 rounded ${
                         r.status === 200 ? 'text-emerald-700 bg-emerald-50'
                         : r.status === 0 ? 'text-slate-600 bg-slate-100'
                         : r.status < 500 ? 'text-amber-700 bg-amber-50'
@@ -456,8 +456,8 @@ export function TroubleshootPage() {
           {tailRows.length === 0 && (
             <div className="text-center py-10">
               <Search className="w-10 h-10 mx-auto text-slate-200 mb-3" />
-              <div className="text-[14px] text-slate-400">当前过滤条件下没有请求</div>
-              <div className="text-[12px] text-slate-300 mt-1">试试放宽时间窗或清除过滤</div>
+              <div className="text-title text-slate-400">当前过滤条件下没有请求</div>
+              <div className="text-body text-slate-300 mt-1">试试放宽时间窗或清除过滤</div>
             </div>
           )}
         </div>
@@ -476,9 +476,9 @@ function KpiCard({ icon: Icon, bg, color, label, value, sub }: {
       <div className="w-9 h-9 rounded-full flex items-center justify-center mb-2.5" style={{ background: bg }}>
         <Icon className="w-4 h-4" style={{ color }} />
       </div>
-      <div className="text-[13px] text-slate-500">{label}</div>
-      <div className="text-[24px] font-semibold mt-0.5 tracking-tight tabular-nums" style={{ color }}>{value}</div>
-      {sub && <div className="text-[12px] text-slate-500 mt-1 h-4">{sub}</div>}
+      <div className="text-body text-slate-500">{label}</div>
+      <div className="text-heading font-semibold mt-0.5 tracking-tight tabular-nums" style={{ color }}>{value}</div>
+      {sub && <div className="text-body text-slate-500 mt-1 h-4">{sub}</div>}
     </div>
   )
 }
@@ -534,7 +534,7 @@ function TrendChart({ rows, win }: { rows: ReqRow[]; win: Win }) {
           )
         })}
       </svg>
-      <div className="flex gap-4 mt-2 text-[12px] text-slate-500">
+      <div className="flex gap-4 mt-2 text-body text-slate-500">
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-[#B9CFF6]" />成功</span>
         <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-[3px] bg-[#EF5350]" />失败</span>
         <span className="ml-auto text-slate-300">演示数据 · 不含悬停 tooltip</span>
@@ -556,7 +556,7 @@ function RowDetail({ row }: { row: ReqRow }) {
   return (
     <div className="bg-[#FAFCFF] px-5 py-4 grid grid-cols-[1.6fr_1fr] gap-5">
       <div>
-        <div className="text-[14px] font-semibold mb-2.5">候选链({row.attempts.length} 次尝试)</div>
+        <div className="text-title font-semibold mb-2.5">候选链({row.attempts.length} 次尝试)</div>
         <div className="space-y-1.5">
           {row.attempts.map((a, i) => {
             const pct = Math.max(2, a.ms / maxMs * 100)
@@ -564,31 +564,31 @@ function RowDetail({ row }: { row: ReqRow }) {
               <div key={i}>
                 <div className="flex items-center gap-2.5">
                   <div className="w-[200px] shrink-0">
-                    <div className="text-[13px] font-medium">尝试 #{i + 1} · <span className="mono">{a.service}</span></div>
-                    <div className="text-[11px] text-slate-400 mono">{a.model}{a.firstByte ? ` · 首字 ${a.firstByte} ms` : ''}</div>
+                    <div className="text-body font-medium">尝试 #{i + 1} · <span className="mono">{a.service}</span></div>
+                    <div className="text-caption text-slate-400 mono">{a.model}{a.firstByte ? ` · 首字 ${a.firstByte} ms` : ''}</div>
                   </div>
                   <div className="flex-1 h-4 bg-[#EDF1F8] rounded relative">
                     <div className="absolute top-0.5 bottom-0.5 rounded"
                       style={{ left: 0, width: `${pct}%`, background: a.status === 200 ? '#24B47E' : '#EF5350' }} />
                   </div>
-                  <div className="w-[60px] text-right text-[13px] text-slate-500 tabular-nums">{a.ms} ms</div>
-                  <span className={`text-[12px] font-semibold px-1.5 py-0.5 rounded ${
+                  <div className="w-[60px] text-right text-body text-slate-500 tabular-nums">{a.ms} ms</div>
+                  <span className={`text-body font-semibold px-1.5 py-0.5 rounded ${
                     a.status === 200 ? 'text-emerald-700 bg-emerald-50'
                     : a.status === 0 ? 'text-slate-600 bg-slate-100'
                     : 'text-red-700 bg-red-50'}`}>
                     {a.status === 0 ? '网络' : a.status}
                   </span>
                 </div>
-                {a.reason && <div className="text-[12px] text-red-500 ml-[210px] mb-1">{a.reason}</div>}
+                {a.reason && <div className="text-body text-red-500 ml-[210px] mb-1">{a.reason}</div>}
               </div>
             )
           })}
         </div>
-        {errBody && <pre className="mt-3 bg-slate-900 text-slate-200 rounded-lg px-3 py-2.5 mono text-[12px] whitespace-pre-wrap">{errBody}</pre>}
+        {errBody && <pre className="mt-3 bg-slate-900 text-slate-200 rounded-lg px-3 py-2.5 mono text-body whitespace-pre-wrap">{errBody}</pre>}
       </div>
       <div>
-        <div className="text-[14px] font-semibold">归因</div>
-        <div className="grid grid-cols-[92px_1fr] gap-x-3 gap-y-1 text-[13px] mt-2.5">
+        <div className="text-title font-semibold">归因</div>
+        <div className="grid grid-cols-[92px_1fr] gap-x-3 gap-y-1 text-body mt-2.5">
           <span className="text-slate-400">请求 ID</span><span className="mono">req_{row.id.toString(16).padStart(8, '0')}</span>
           <span className="text-slate-400">Key</span><span className="mono">{row.key}</span>
           <span className="text-slate-400">重试次数</span><span className="mono">{row.retries}</span>

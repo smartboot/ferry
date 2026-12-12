@@ -35,15 +35,15 @@ function StatusSummary({ online, remote, error }: {
 }) {
   if (!online) {
     return (
-      <div className="text-[12px] text-red-400 truncate" title={error ?? undefined}>
+      <div className="text-body text-red-400 truncate" title={error ?? undefined}>
         {error ? `离线 · ${error}` : '离线'}
       </div>
     )
   }
   const r = remote ?? null
-  if (!r) return <div className="text-[12px] text-slate-400">在线</div>
+  if (!r) return <div className="text-body text-slate-400">在线</div>
   return (
-    <div className="text-[12px] text-slate-500 leading-relaxed">
+    <div className="text-body text-slate-500 leading-relaxed">
       <span title={`ready=${r.ready}（连接池就绪与否）`} className={r.ready ? 'text-[#24B47E]' : 'text-[#F5A623]'}>
         {r.ready ? '就绪' : '未就绪'}
       </span>
@@ -142,12 +142,12 @@ export function GatewayInstancePage() {
             >
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#24B47E] shrink-0" />
-                <span className="font-medium text-[16px] text-slate-800 group-hover:text-[#3478F6] transition-colors">本网关</span>
-                <span className="text-[11px] text-[#3478F6] bg-white border border-[#DBEAFE] rounded-full px-1.5 py-0.5">本机</span>
+                <span className="font-medium text-title text-slate-800 group-hover:text-[#3478F6] transition-colors">本网关</span>
+                <span className="text-caption text-[#3478F6] bg-white border border-[#DBEAFE] rounded-full px-1.5 py-0.5">本机</span>
                 <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all" />
               </div>
-              <div className="mt-1.5 text-[11px] text-slate-400">管理台所在实例，无需纳管登记</div>
-              <div className="mt-3 flex items-center gap-1.5 text-[12px] text-slate-500 font-mono">
+              <div className="mt-1.5 text-caption text-slate-400">管理台所在实例，无需纳管登记</div>
+              <div className="mt-3 flex items-center gap-1.5 text-body text-slate-500 font-mono">
                 <Globe className="w-3 h-3 text-slate-300" />
                 {typeof window !== 'undefined' ? window.location.host : 'localhost'}
               </div>
@@ -190,13 +190,13 @@ export function GatewayInstancePage() {
 
                   <div className="flex items-center gap-2 pr-14">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${g.online ? 'bg-[#24B47E]' : 'bg-[#EF4444]'}`} />
-                    <span className={`font-medium text-[16px] truncate transition-colors ${
+                    <span className={`font-medium text-title truncate transition-colors ${
                       enterable ? 'text-slate-800 group-hover:text-[#3478F6]' : 'text-slate-500'
                     }`}>
                       {g.name}
                     </span>
                     {g.environment && (
-                      <span className="text-[11px] text-[#7c3aed] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5 shrink-0">
+                      <span className="text-caption text-[#7c3aed] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5 shrink-0">
                         {g.environment}
                       </span>
                     )}
@@ -204,9 +204,9 @@ export function GatewayInstancePage() {
                       <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all shrink-0" />
                     )}
                   </div>
-                  {g.description && <div className="mt-1.5 text-[11px] text-slate-400 truncate pr-12">{g.description}</div>}
+                  {g.description && <div className="mt-1.5 text-caption text-slate-400 truncate pr-12">{g.description}</div>}
 
-                  <div className="mt-3 flex items-center gap-1.5 text-[12px] text-slate-500 font-mono min-w-0">
+                  <div className="mt-3 flex items-center gap-1.5 text-body text-slate-500 font-mono min-w-0">
                     <Globe className="w-3 h-3 text-slate-300 shrink-0" />
                     <span className="truncate">{g.baseUrl.replace(/^https?:\/\//, '')}</span>
                     <CopyButton text={g.baseUrl} title="复制完整地址" />
@@ -215,7 +215,7 @@ export function GatewayInstancePage() {
                   <div className="mt-2.5">
                     <StatusSummary online={g.online} remote={g.remote} error={g.lastProbeError} />
                   </div>
-                  <div className="mt-1.5 text-[11px] text-slate-400">
+                  <div className="mt-1.5 text-caption text-slate-400">
                     {g.lastProbeAt ? `最近探测 ${formatDateTime(g.lastProbeAt)}` : '尚未探测'}
                   </div>
                 </div>
@@ -224,8 +224,8 @@ export function GatewayInstancePage() {
 
             {items.length === 0 && !yamlMode && (
               <div className="rounded-xl border border-dashed border-[#E8EDF5] p-8 text-center">
-                <div className="text-[13px] text-slate-400">暂无被纳管的网关实例</div>
-                <div className="text-[12px] text-slate-300 mt-1">登记其他 Ferry 实例的地址与管理密钥后，即可在此进入它的管理界面</div>
+                <div className="text-body text-slate-400">暂无被纳管的网关实例</div>
+                <div className="text-body text-slate-300 mt-1">登记其他 Ferry 实例的地址与管理密钥后，即可在此进入它的管理界面</div>
                 <div className="mt-4">
                   <Button size="sm" onClick={() => setShowCreate(true)}>
                     <Plus className="w-3 h-3" /> 纳管网关实例
@@ -264,7 +264,7 @@ export function GatewayInstancePage() {
             </AlertDialogAction>
           </AlertDialogFooter>
           {deleteMutation.error instanceof RequestError && (
-            <div className="text-[12px] text-red-600 px-6 pb-3">
+            <div className="text-body text-red-600 px-6 pb-3">
               {deleteMutation.error.serverMessage}
             </div>
           )}
@@ -349,7 +349,7 @@ function InstanceDialog({ instance, onClose }: { instance?: GatewayInstance; onC
 
         <div className="px-6 py-4 space-y-4">
           {serverError && (
-            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-body text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {serverError}
             </div>
           )}
@@ -373,7 +373,7 @@ function InstanceDialog({ instance, onClose }: { instance?: GatewayInstance; onC
           <Input label="描述（可选）" placeholder="这个实例跑在哪个机房、服务哪个业务？" value={form.description}
             onChange={e => set('description', e.target.value)} />
 
-          <div className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-caption text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
             纳管只是管理台单方面登记——被纳管的网关无感知、无需任何上报配置。登记后后台每 30 秒
             调用一次它的 /admin/status 探活，状态异常只影响展示，不影响该网关运行。
           </div>

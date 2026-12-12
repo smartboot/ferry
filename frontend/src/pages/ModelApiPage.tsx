@@ -170,10 +170,10 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
         ) : error && !yamlMode ? (
           <ErrorState message={errorMessage(error)} />
         ) : yamlMode ? (
-          <div className="text-center py-10 text-[13px] text-slate-400">模型 API 管理需要数据库模式</div>
+          <div className="text-center py-10 text-body text-slate-400">模型 API 管理需要数据库模式</div>
         ) : !pageItems.length ? (
           items.length ? (
-            <div className="text-center py-10 text-[13px] text-slate-400">当前筛选条件下没有模型 API</div>
+            <div className="text-center py-10 text-body text-slate-400">当前筛选条件下没有模型 API</div>
           ) : (
             <EmptyState
               icon={Network}
@@ -205,11 +205,11 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
                     <TR key={a.id}>
                       <TD>
                         <div className="font-medium text-slate-800">{a.name}</div>
-                        {a.description && <div className="text-[11px] text-slate-400 mt-0.5">{a.description}</div>}
+                        {a.description && <div className="text-caption text-slate-400 mt-0.5">{a.description}</div>}
                       </TD>
                       <TD><ProtocolBadge protocol={a.protocol} /></TD>
                       <TD>
-                        <span className="text-slate-600 font-mono text-[11px] inline-flex items-center gap-0.5">
+                        <span className="text-slate-600 font-mono text-caption inline-flex items-center gap-0.5">
                           {a.basePath || '（根路径）'}
                           <CopyButton text={(a.basePath || '') + (PROTOCOL_ENDPOINTS[a.protocol]?.[0] ?? '')}
                             title="复制首个端点路径" />
@@ -219,7 +219,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
                         <div className="text-slate-600">
                           {a.models.length} 个
                           {a.models.length > 0 && (
-                            <span className="text-slate-400 font-mono text-[11px] ml-1.5">
+                            <span className="text-slate-400 font-mono text-caption ml-1.5">
                               {a.models.slice(0, 2).map(m => m.publicName).join(' / ')}
                               {a.models.length > 2 ? ` / +${a.models.length - 2}` : ''}
                             </span>
@@ -230,8 +230,8 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
                       <TD className="text-right text-slate-500 tabular-nums">{a.fallbacks.length}</TD>
                       <TD>
                         {a.authEnabled
-                          ? <span className="text-[#047857] bg-[#ECFDF5] border border-[#D1FAE5] rounded-full px-2 py-0.5 text-[11px] font-medium">需 API Key</span>
-                          : <span className="text-slate-500 bg-slate-50 border border-[#E8EDF5] rounded-full px-2 py-0.5 text-[11px] font-medium">免鉴权</span>}
+                          ? <span className="text-[#047857] bg-[#ECFDF5] border border-[#D1FAE5] rounded-full px-2 py-0.5 text-caption font-medium">需 API Key</span>
+                          : <span className="text-slate-500 bg-slate-50 border border-[#E8EDF5] rounded-full px-2 py-0.5 text-caption font-medium">免鉴权</span>}
                       </TD>
                       <TD><StatusBadge status={a.status} /></TD>
                       <TD>
@@ -391,7 +391,7 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
         </DialogHeader>
 
         <div className="px-6 py-4">
-          <p className="text-[12px] text-slate-400 mb-3 leading-relaxed">
+          <p className="text-body text-slate-400 mb-3 leading-relaxed">
             以下消费者的密钥可调用该入口（授权口径与鉴权一致：主授权 ∪ 多选授权，实时生效）。
             {modelApi.authEnabled
               ? <>该入口已开启鉴权，<b>未在列表中的密钥将被拒绝</b>。</>
@@ -399,7 +399,7 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
           </p>
 
           {actionError && (
-            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3">
+            <div className="text-body text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3">
               {actionError}
             </div>
           )}
@@ -409,7 +409,7 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
             <div className="flex items-center gap-2 px-3 py-2 border-b border-[#E8EDF5]">
               <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <input
-                className="flex-1 text-[13px] text-slate-700 outline-none placeholder:text-slate-400"
+                className="flex-1 text-body text-slate-700 outline-none placeholder:text-slate-400"
                 placeholder="搜索消费者名称以添加…"
                 value={candidateSearch}
                 onChange={e => setCandidateSearch(e.target.value)}
@@ -420,8 +420,8 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
               <div className="max-h-[132px] overflow-y-auto divide-y divide-slate-50">
                 {candidates.map(k => (
                   <div key={k.id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50">
-                    <span className="text-[13px] font-medium text-slate-700 truncate">{k.name}</span>
-                    <span className="font-mono text-[11px] text-slate-400 shrink-0">{k.keyPrefix}…</span>
+                    <span className="text-body font-medium text-slate-700 truncate">{k.name}</span>
+                    <span className="font-mono text-caption text-slate-400 shrink-0">{k.keyPrefix}…</span>
                     <span className="ml-auto shrink-0">
                       <Button size="sm" variant="ghost" disabled={replaceMutation.isPending}
                         onClick={() => add(k)}>
@@ -433,7 +433,7 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
               </div>
             )}
             {candidatesData && candidates.length === 0 && (
-              <div className="px-3 py-2 text-[12px] text-slate-400">
+              <div className="px-3 py-2 text-body text-slate-400">
                 {debouncedCandidateSearch ? '没有匹配且未授权的消费者' : '所有消费者均已授权本入口'}
               </div>
             )}
@@ -466,10 +466,10 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
                   {items.map(k => (
                     <TR key={k.id}>
                       <TD className="font-medium text-slate-800">{k.name}</TD>
-                      <TD className="font-mono text-[11px] text-slate-500">{k.keyPrefix}…</TD>
+                      <TD className="font-mono text-caption text-slate-500">{k.keyPrefix}…</TD>
                       <TD><StatusBadge status={k.status} /></TD>
                       <TD><ExpiryBadge expiresAt={k.expiresAt} /></TD>
-                      <TD className="text-slate-400 text-[12px] tabular-nums">
+                      <TD className="text-slate-400 text-body tabular-nums">
                         {k.lastUsedAt ? formatDateTime(k.lastUsedAt) : '从未使用'}
                       </TD>
                       <TD>
@@ -557,9 +557,9 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
         <div className="px-6 py-4 space-y-4">
           {/* Base URL */}
           <div>
-            <div className="text-[13px] font-medium text-slate-700 mb-1.5">Base URL</div>
+            <div className="text-body font-medium text-slate-700 mb-1.5">Base URL</div>
             <div className="flex items-center gap-1.5">
-              <code className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono text-[12px] text-slate-700 truncate">
+              <code className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono text-body text-slate-700 truncate">
                 {base}
               </code>
               <CopyButton text={base} label="复制" title="复制 Base URL" />
@@ -568,7 +568,7 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
 
           {/* 端点选择：curl 示例跟随切换 */}
           <div>
-            <div className="text-[13px] font-medium text-slate-700 mb-1.5">调用端点</div>
+            <div className="text-body font-medium text-slate-700 mb-1.5">调用端点</div>
             <div className="flex items-center gap-1.5">
               <div className="flex-1 min-w-0">
                 <Select
@@ -584,9 +584,9 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
           {/* 消费者选择（仅鉴权开启时显示） */}
           {modelApi.authEnabled && (
             <div>
-              <div className="text-[13px] font-medium text-slate-700 mb-1.5">
+              <div className="text-body font-medium text-slate-700 mb-1.5">
                 选择消费者（可选）
-                <span className="ml-2 text-[12px] text-slate-400 font-normal">
+                <span className="ml-2 text-body text-slate-400 font-normal">
                   已授权本 API 的密钥会填入 curl
                 </span>
               </div>
@@ -600,7 +600,7 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
                 }))}
               />
               {selectedConsumer && (
-                <div className="mt-1.5 text-[12px] text-amber-600 bg-amber-50 border border-amber-100 rounded px-2 py-1.5">
+                <div className="mt-1.5 text-body text-amber-600 bg-amber-50 border border-amber-100 rounded px-2 py-1.5">
                   ⚠️ curl 中 <code className="font-mono">Bearer sk_XXXX…</code> 只是密钥前缀，<b>无法直接运行</b>。
                   完整密钥只在创建时显示一次（种子数据见 <code className="font-mono">/tmp/ferry-consumer-keys.csv</code>），
                   复制 curl 后请手动替换为完整密钥。
@@ -611,9 +611,9 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
 
           {/* curl 示例（随端点联动） */}
           <div>
-            <div className="text-[13px] font-medium text-slate-700 mb-1.5">curl 示例</div>
+            <div className="text-body font-medium text-slate-700 mb-1.5">curl 示例</div>
             <div className="relative">
-              <pre className="bg-slate-900 text-slate-100 font-mono text-[12px] rounded-lg p-4 pr-32 overflow-x-auto whitespace-pre leading-relaxed">
+              <pre className="bg-slate-900 text-slate-100 font-mono text-body rounded-lg p-4 pr-32 overflow-x-auto whitespace-pre leading-relaxed">
                 {curl}
               </pre>
               <div className="absolute right-2.5 top-2.5">
@@ -622,7 +622,7 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
             </div>
           </div>
 
-          <div className="text-[12px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-body text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
             {modelApi.authEnabled
               ? selectedConsumer
                 ? <>已填入 <b>{selectedConsumer.name}</b> 的密钥<b>前缀</b>（仅标识用途，无法鉴权），请替换为完整密钥后运行。</>
@@ -872,8 +872,8 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
             <ArrowLeft className="w-3.5 h-3.5" /> 返回列表
           </Button>
           <div>
-            <h1 className="text-[24px] font-bold text-slate-800 m-0">{isEdit ? '编辑模型 API' : '创建模型 API'}</h1>
-            <p className="text-[14px] text-slate-500 mt-0.5">
+            <h1 className="text-heading font-bold text-slate-800 m-0">{isEdit ? '编辑模型 API' : '创建模型 API'}</h1>
+            <p className="text-title text-slate-500 mt-0.5">
               整体提交：保存时按当前表单完整替换该 API 的模型映射、路由与兜底链
             </p>
           </div>
@@ -887,7 +887,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
       </div>
 
       {(serverError || submitErrors.length > 0) && (
-        <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 leading-relaxed">
+        <div className="text-body text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 leading-relaxed">
           {serverError}
           {submitErrors.length > 0 && (
             <ul className="list-disc pl-4 space-y-0.5 mt-0.5">
@@ -899,7 +899,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
 
       {/* 基本信息 */}
       <section className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5">
-        <h2 className="text-[14px] font-semibold text-slate-700 mb-4">基本信息</h2>
+        <h2 className="text-title font-semibold text-slate-700 mb-4">基本信息</h2>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
           <Input label="API 名称（全局唯一）" placeholder="如：chat" value={base.name}
             onChange={e => setBase(b => ({ ...b, name: e.target.value }))} error={baseErrors.name}
@@ -920,7 +920,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
               { value: 'false', label: '关闭（免鉴权）' },
             ]} />
           {base.authEnabled === 'true' && (
-            <div className="col-span-2 -mt-1.5 text-[12px] text-[#9a3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-2 leading-relaxed">
+            <div className="col-span-2 -mt-1.5 text-body text-[#9a3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-2 leading-relaxed">
               开启鉴权后，请求必须携带 <b>Authorization: Bearer &lt;key&gt;</b>；密钥在「消费者」页创建并关联本 API。
               开启但未配置任何密钥时，<b>所有请求都会被拒绝</b>（fail-closed）。
             </div>
@@ -933,10 +933,10 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
         </div>
         {/* 默认路由预览（与后端 RouterTable 端点注册一致） */}
         <div className="mt-4 rounded-lg bg-slate-50 border border-slate-100 px-3.5 py-2.5">
-          <div className="text-[11px] text-slate-400 mb-1.5">该 API 将暴露的端点</div>
+          <div className="text-caption text-slate-400 mb-1.5">该 API 将暴露的端点</div>
           <div className="flex flex-wrap gap-1.5">
             {endpoints.map(ep => (
-              <span key={ep} className="font-mono text-[11px] text-slate-600 bg-white border border-slate-200 rounded px-1.5 py-0.5">
+              <span key={ep} className="font-mono text-caption text-slate-600 bg-white border border-slate-200 rounded px-1.5 py-0.5">
                 {ep}
               </span>
             ))}
@@ -948,8 +948,8 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
       <section className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5 space-y-3.5">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-[14px] font-semibold text-slate-700">公开模型与路由</h2>
-            <p className="text-[12px] text-slate-400 mt-0.5">
+            <h2 className="text-title font-semibold text-slate-700">公开模型与路由</h2>
+            <p className="text-body text-slate-400 mt-0.5">
               请求体 model 与公开模型名精确匹配；路由选择具体上游模型 = <b className="text-slate-500">改写</b> model 字段，
               选择透传 = <b className="text-slate-500">原样转发</b>；同池多路由按权重分流、失败自动切换
             </p>
@@ -961,7 +961,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
         </div>
 
         {models.length === 0 && (
-          <div className="text-center py-6 text-[13px] text-slate-400 border border-dashed border-slate-200 rounded-lg">
+          <div className="text-center py-6 text-body text-slate-400 border border-dashed border-slate-200 rounded-lg">
             还没有公开模型——至少添加一个
           </div>
         )}
@@ -1014,7 +1014,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
                       <Input type="number" placeholder="权重" value={r.weight}
                         onChange={e => setRoute(mi, ri, { weight: e.target.value })} />
                     </div>
-                    <div className="w-[38px] pt-2 text-[11px] text-slate-400 tabular-nums text-right">
+                    <div className="w-[38px] pt-2 text-caption text-slate-400 tabular-nums text-right">
                       {totalWeight > 0 && Number(r.weight) > 0
                         ? `${Math.round((Number(r.weight) / totalWeight) * 100)}%` : '—'}
                     </div>
@@ -1037,8 +1037,8 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
       <section className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5 space-y-3.5">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-[14px] font-semibold text-slate-700">Fallback 兜底链</h2>
-            <p className="text-[12px] text-slate-400 mt-0.5">
+            <h2 className="text-title font-semibold text-slate-700">Fallback 兜底链</h2>
+            <p className="text-body text-slate-400 mt-0.5">
               主路由全部失败时，按顺序逐个尝试的兜底上游（可复用主路由中的供应商）
             </p>
           </div>
@@ -1049,7 +1049,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
         </div>
 
         {fallbacks.length === 0 && (
-          <div className="text-center py-5 text-[13px] text-slate-400 border border-dashed border-slate-200 rounded-lg">
+          <div className="text-center py-5 text-body text-slate-400 border border-dashed border-slate-200 rounded-lg">
             未配置兜底链（可选）
           </div>
         )}

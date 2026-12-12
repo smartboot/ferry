@@ -20,14 +20,14 @@ interface SelectProps {
 function Select({ options, value, onChange, placeholder = "请选择", className, label, error, disabled }: SelectProps) {
   return (
     <div className={cn("w-full", className)}>
-      {label && <label className="block text-[13px] font-medium text-slate-700 mb-1.5">{label}</label>}
+      {label && <label className="block text-body font-medium text-slate-700 mb-1.5">{label}</label>}
       <div className="relative">
         <select
           value={value ?? ""}
           onChange={(e) => onChange?.(e.target.value)}
           disabled={disabled}
           className={cn(
-            "flex h-8 w-full appearance-none rounded-lg border border-[#E8EDF5] bg-white px-3 pr-8 py-1 text-[13px] shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] disabled:cursor-not-allowed disabled:opacity-50",
+            "flex h-8 w-full appearance-none rounded-lg border border-[#E8EDF5] bg-white px-3 pr-8 py-1 text-body shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] disabled:cursor-not-allowed disabled:opacity-50",
             error && "border-red-400 focus:border-red-500"
           )}
         >
@@ -40,7 +40,7 @@ function Select({ options, value, onChange, placeholder = "请选择", className
         </select>
         <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
       </div>
-      {error && <p className="text-[11px] text-red-600 mt-0.5">{error}</p>}
+      {error && <p className="text-caption text-red-600 mt-0.5">{error}</p>}
     </div>
   )
 }

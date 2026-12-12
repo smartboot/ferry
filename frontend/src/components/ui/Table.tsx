@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils"
 const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
   ({ className, ...props }, ref) => (
     <div className="overflow-x-auto">
-      <table ref={ref} className={cn("w-full text-[13px]", className)} {...props} />
+      <table ref={ref} className={cn("w-full text-body", className)} {...props} />
     </div>
   )
 )

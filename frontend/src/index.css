@@ -1,6 +1,22 @@
 @import "tailwindcss";
 
 @theme {
+  /* ---- 字号阶梯（6 档，相邻差 ≥2px，每档配匹配行高；rem 基准可随浏览器缩放） ----
+     caption 12 徽章/时间戳/辅助 | body 14 正文/表格/表单 | title 16 导航/卡片标题
+     section 18 区块标题 | heading 24 页面标题 | display 28 大数字/概览 */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.5;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.6;
+  --text-title: 1rem;
+  --text-title--line-height: 1.5;
+  --text-section: 1.125rem;
+  --text-section--line-height: 1.4;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.3;
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.2;
+
   /* ---- 颜色（GitLab/Stripe/Linear 克制风） ---- */
   --color-sidebar: #333238;
   --color-sidebar-hover: #403f45;
@@ -42,4 +58,4 @@ button { font: inherit; cursor: pointer; border: none; background: none; color: 
 input, select, textarea { font: inherit; color: inherit; }
 
 /* ---- Mono ---- */
-.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875rem; }
