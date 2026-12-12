@@ -388,11 +388,16 @@ public final class Forwarder {
     }
 
     /**
-     * Retry only transient upstream statuses. Authentication, malformed requests
-     * and unsupported endpoints are not repaired by sending the same request elsewhere.
+     * Retryable upstream statuses: transient failures (5xx, 429, 408) and
+     * authentication failures (401) — the latter enables credential-level
+     * failover: when one provider's API key is invalid/expired, try the next
+     * provider which may still have working credentials.
+     * <p>
+     * 重试到最后一个候选时，条件 {@code index + 1 < candidates.size()} 为 false，
+     * 该候选的原始响应（含 401）直接透传给客户端——不需要额外的状态追踪。
      */
     private static boolean retryableStatus(int status) {
-        return status == 408 || status == 429 || (status >= 500 && status < 600);
+        return status == 401 || status == 408 || status == 429 || (status >= 500 && status < 600);
     }
 
     /**

@@ -26,6 +26,7 @@ import tech.smartboot.ferry.persistence.mapper.ModelApiMapper;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 消费者 API Key 管理 API（DB 模式专属端点）。
@@ -62,48 +63,81 @@ public class ApiKeyController implements AdminSecured {
     // ------------------------------------------------------------------ GET
 
     /**
-     * {@code GET /api/v1/api-keys?apiId=&status=}：密钥列表（脱敏）。
+     * {@code GET /api/v1/api-keys?apiId=&excludeApiId=&status=&name=&page=&pageSize=}：
+     * 密钥分页列表（脱敏）。pageSize 上限 200，默认 20。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.GET)
     public JSONObject list(Context ctx, @Param("apiId") Long apiId,
-                           @Param("status") String status) {
+                           @Param("excludeApiId") Long excludeApiId,
+                           @Param("status") String status, @Param("name") String name,
+                           @Param("page") Integer page, @Param("pageSize") Integer pageSize) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，API Key 管理需要数据库模式");
         }
 
-        List<ApiKey> keys;
-        if (apiId != null) {
-            // 过滤口径与鉴权一致：api_id 主授权 ∪ grants 多选授权
-            keys = new ArrayList<ApiKey>(apiKeyMapper.selectByApi(apiId));
-            for (ApiKeyGrant g : apiKeyGrantMapper.selectByApi(apiId)) {
-                ApiKey k = apiKeyMapper.selectById(g.getApiKeyId());
-                if (k != null && !keys.contains(k)) {
-                    keys.add(k);
-                }
-            }
-        } else {
-            keys = apiKeyMapper.selectAll();
-        }
+        int pageNo = page == null || page < 1 ? 1 : page;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
+        String statusFilter = status == null ? null : status.trim();
+        String nameFilter = name == null || name.trim().isEmpty() ? null : name.trim();
 
-        if (status != null && !status.trim().isEmpty()) {
-            List<ApiKey> filtered = new java.util.ArrayList<ApiKey>();
-            for (ApiKey k : keys) {
-                if (status.trim().equalsIgnoreCase(k.getStatus())) {
-                    filtered.add(k);
-                }
-            }
-            keys = filtered;
-        }
+        long total = apiKeyMapper.countKeys(apiId, excludeApiId, statusFilter, nameFilter);
+        List<ApiKey> keys = total == 0
+                ? java.util.Collections.<ApiKey>emptyList()
+                : apiKeyMapper.selectPage(apiId, excludeApiId, statusFilter, nameFilter,
+                        (pageNo - 1) * size, size);
 
         JSONObject response = new JSONObject();
-        response.put("total", keys.size());
+        response.put("total", total);
+
+        // 授权列批量预取（替代 toJson 逐 key 两次查询的 N+1）：
+        // 授权关系一条 IN 批查；主授权名映射 model_apis 小表全量（个位数行）
+        Map<Long, List<String>> grantedBykey = selectGrantsBatch(keys);
 
         JSONArray items = new JSONArray();
         for (ApiKey k : keys) {
-            items.add(toJson(k));
+            items.add(toJson(k, grantedBykey.get(k.getId())));
         }
         response.put("items", items);
         return response;
+    }
+
+    /**
+     * 批量预取页内 key 的授权集合：{keyId -> [api 名, ...]}（主授权 ∪ 多选授权，去重）。
+     */
+    private Map<Long, List<String>> selectGrantsBatch(List<ApiKey> keys) {
+        Map<Long, List<String>> result = new java.util.HashMap<Long, List<String>>();
+        if (keys.isEmpty()) {
+            return result;
+        }
+
+        // 主授权名：model_apis 是个位数行的小表，一次取全量做 id -> name
+        Map<Long, String> apiNames = new java.util.HashMap<Long, String>();
+        for (tech.smartboot.ferry.persistence.entity.ModelApi api : modelApiMapper.selectAll()) {
+            apiNames.put(api.getId(), api.getName());
+        }
+
+        List<Long> keyIds = new ArrayList<Long>(keys.size());
+        for (ApiKey k : keys) {
+            keyIds.add(k.getId());
+            // 主授权先落位（保持原有展示顺序：主授权在前）
+            List<String> granted = new ArrayList<String>();
+            if (k.getApiId() != null) {
+                String primary = apiNames.get(k.getApiId());
+                if (primary != null) {
+                    granted.add(primary);
+                }
+            }
+            result.put(k.getId(), granted);
+        }
+
+        // 多选授权一条 IN 批查（走 api_key_grants(api_key_id) 首列索引）
+        for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKeys(keyIds)) {
+            List<String> granted = result.get(g.getApiKeyId());
+            if (granted != null && g.getApiName() != null && !granted.contains(g.getApiName())) {
+                granted.add(g.getApiName());
+            }
+        }
+        return result;
     }
 
     /**
@@ -356,7 +390,16 @@ public class ApiKeyController implements AdminSecured {
         return sb.toString();
     }
 
+    /** 单实体序列化（创建响应等单条场景）：授权集合逐条查 */
     private JSONObject toJson(ApiKey k) {
+        return toJson(k, null);
+    }
+
+    /**
+     * 序列化：grantedApis 预取集合非空时直接使用（列表页批查路径），
+     * 为 null 时单条回查（与历史行为一致）。
+     */
+    private JSONObject toJson(ApiKey k, List<String> granted) {
         JSONObject json = new JSONObject();
         json.put("id", k.getId());
         json.put("name", k.getName());
@@ -367,16 +410,18 @@ public class ApiKeyController implements AdminSecured {
         json.put("createdAt", k.getCreatedAt() != null ? k.getCreatedAt().toString() : null);
         json.put("expiresAt", k.getExpiresAt() != null ? k.getExpiresAt().toString() : null);
         // 授权集合（api_id 主授权 ∪ grants 多选），去重后的名称列表
-        List<String> granted = new ArrayList<String>();
-        if (k.getApiId() != null) {
-            tech.smartboot.ferry.persistence.entity.ModelApi primary = modelApiMapper.selectById(k.getApiId());
-            if (primary != null) {
-                granted.add(primary.getName());
+        if (granted == null) {
+            granted = new ArrayList<String>();
+            if (k.getApiId() != null) {
+                tech.smartboot.ferry.persistence.entity.ModelApi primary = modelApiMapper.selectById(k.getApiId());
+                if (primary != null) {
+                    granted.add(primary.getName());
+                }
             }
-        }
-        for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKey(k.getId())) {
-            if (g.getApiName() != null && !granted.contains(g.getApiName())) {
-                granted.add(g.getApiName());
+            for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKey(k.getId())) {
+                if (g.getApiName() != null && !granted.contains(g.getApiName())) {
+                    granted.add(g.getApiName());
+                }
             }
         }
         json.put("grantedApis", granted);

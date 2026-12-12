@@ -4,7 +4,7 @@ import { Button } from './ui/Button'
 
 /** 页头：标题 + 描述 + 右侧操作 */
 export function PageHeader({ title, desc, actions }: {
-  title: string
+  title: ReactNode
   desc?: string
   actions?: ReactNode
 }) {
@@ -35,7 +35,7 @@ export function ListCard({ toolbar, children }: {
 /** 空态 */
 export function EmptyState({ icon: Icon, title, hint, action }: {
   icon: ComponentType<{ className?: string }>
-  title: string
+  title: ReactNode
   hint?: string
   action?: ReactNode
 }) {

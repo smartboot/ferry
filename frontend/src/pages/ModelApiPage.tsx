@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Plus, Network, ArrowLeft, ChevronUp, ChevronDown, Trash2, KeyRound,
+  Plus, Network, ArrowLeft, ChevronUp, ChevronDown, Trash2, KeyRound, Search, Loader2,
 } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, modelApisApi, providersApi, modelsApi, apiKeysApi } from '../api'
 import type { ModelApi, ModelApiInput, ApiKey } from '../api'
@@ -65,6 +65,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   const toast = useToast()
   const [deleting, setDeleting] = useState<ModelApi | null>(null)
   const [viewing, setViewing] = useState<ModelApi | null>(null)
+  const [showingExample, setShowingExample] = useState<ModelApi | null>(null)
   const [confirmName, setConfirmName] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [search, setSearch] = useState('')
@@ -235,6 +236,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
                       <TD><StatusBadge status={a.status} /></TD>
                       <TD>
                         <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => setShowingExample(a)}>示例</Button>
                           <Button size="sm" variant="ghost" onClick={() => setViewing(a)}>消费者</Button>
                           <Button size="sm" variant="ghost" disabled={statusMutation.isPending}
                             onClick={() => statusMutation.mutate(a)}>
@@ -289,19 +291,24 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
       {viewing && (
         <ConsumersDialog modelApi={viewing} modelApis={data?.items ?? []} onClose={() => setViewing(null)} />
       )}
+
+      {/* 快速验证示例：BaseURL + curl */}
+      {showingExample && (
+        <ExampleDialog modelApi={showingExample} onClose={() => setShowingExample(null)} />
+      )}
     </div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// 消费者查看弹窗：列出对该模型 API 具备授权的密钥（只读）
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // 消费者管理弹窗：查看 / 添加 / 移除对该模型 API 具备授权的消费者。
 // 添加与移除统一走 replaceGrants 整体替换（后端会同步 api_id 主授权列）——
 // 鉴权判定是 api_id 主授权 ∪ grants 两路 UNION，仅删授权表行不会让移除生效。
+// 列表与候选均服务端分页（2 万级数据量下不能全量拉取）。
 // ---------------------------------------------------------------------------
+
+const DIALOG_PAGE_SIZE = 50
+const CANDIDATE_PAGE_SIZE = 10
 
 function ConsumersDialog({ modelApi, modelApis, onClose }: {
   modelApi: ModelApi
@@ -310,23 +317,37 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const [addingKey, setAddingKey] = useState('')
   const [actionError, setActionError] = useState<string | undefined>()
+  const [page, setPage] = useState(1)
+  // 添加候选按名称搜索（2 万级数据量下下拉列表不可用）
+  const [candidateSearch, setCandidateSearch] = useState('')
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['api-keys', 'by-api', modelApi.id],
-    queryFn: () => apiKeysApi.list({ apiId: modelApi.id }),
+    queryKey: ['api-keys', 'by-api', modelApi.id, page],
+    queryFn: () => apiKeysApi.list({ apiId: modelApi.id, page, pageSize: DIALOG_PAGE_SIZE }),
   })
 
-  // 全量密钥（添加候选，排除已授权的）
-  const { data: allKeysData } = useQuery({
-    queryKey: ['api-keys', 'all'],
-    queryFn: () => apiKeysApi.list(),
+  // 搜索防抖后查候选（服务端反向过滤排除已授权的）
+  const [debouncedCandidateSearch, setDebouncedCandidateSearch] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedCandidateSearch(candidateSearch.trim()), 300)
+    return () => clearTimeout(t)
+  }, [candidateSearch])
+
+  const { data: candidatesData, isFetching: candidatesFetching } = useQuery({
+    queryKey: ['api-keys', 'candidates', modelApi.id, debouncedCandidateSearch],
+    queryFn: () => apiKeysApi.list({
+      excludeApiId: modelApi.id,
+      name: debouncedCandidateSearch || undefined,
+      page: 1,
+      pageSize: CANDIDATE_PAGE_SIZE,
+    }),
   })
 
   const items = data?.items ?? []
-  const authorizedIds = new Set(items.map(k => k.id))
-  const candidates = (allKeysData?.items ?? []).filter(k => !authorizedIds.has(k.id))
+  const total = data?.total ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / DIALOG_PAGE_SIZE))
+  const candidates = candidatesData?.items ?? []
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['api-keys'] })
 
@@ -352,15 +373,13 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
     const apiIds = currentApiIds(k)
     if (!apiIds.includes(modelApi.id)) apiIds.push(modelApi.id)
     replaceMutation.mutate({ key: k, apiIds })
-    setAddingKey('')
+    setCandidateSearch('')
   }
 
   const remove = (k: ApiKey) => {
     const remaining = currentApiIds(k).filter(id => id !== modelApi.id)
     replaceMutation.mutate({ key: k, apiIds: remaining })
   }
-
-  const selectedCandidate = candidates.find(k => String(k.id) === addingKey)
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
@@ -385,23 +404,39 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
             </div>
           )}
 
-          {/* 添加消费者 */}
-          <div className="flex items-center gap-2 mb-3">
-            <div className="flex-1">
-              <Select
-                placeholder={candidates.length ? '选择要添加的消费者…' : '没有可添加的消费者'}
-                value={addingKey}
-                onChange={setAddingKey}
-                options={candidates.map(k => ({
-                  value: String(k.id),
-                  label: `${k.name}（${k.keyPrefix}…）`,
-                }))}
+          {/* 添加消费者：按名称搜索候选（大数量级下下拉列表不可用） */}
+          <div className="rounded-lg border border-[#E8EDF5] mb-3">
+            <div className="flex items-center gap-2 px-3 py-2 border-b border-[#E8EDF5]">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                className="flex-1 text-[12px] text-slate-700 outline-none placeholder:text-slate-400"
+                placeholder="搜索消费者名称以添加…"
+                value={candidateSearch}
+                onChange={e => setCandidateSearch(e.target.value)}
               />
+              {candidatesFetching && <Loader2 className="w-3.5 h-3.5 text-slate-300 animate-spin" />}
             </div>
-            <Button size="sm" disabled={!selectedCandidate || replaceMutation.isPending}
-              onClick={() => selectedCandidate && add(selectedCandidate)}>
-              <Plus className="w-3 h-3" /> 添加
-            </Button>
+            {candidates.length > 0 && (
+              <div className="max-h-[132px] overflow-y-auto divide-y divide-slate-50">
+                {candidates.map(k => (
+                  <div key={k.id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-slate-50">
+                    <span className="text-[12px] font-medium text-slate-700 truncate">{k.name}</span>
+                    <span className="font-mono text-[10px] text-slate-400 shrink-0">{k.keyPrefix}…</span>
+                    <span className="ml-auto shrink-0">
+                      <Button size="sm" variant="ghost" disabled={replaceMutation.isPending}
+                        onClick={() => add(k)}>
+                        <Plus className="w-3 h-3" /> 添加
+                      </Button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {candidatesData && candidates.length === 0 && (
+              <div className="px-3 py-2 text-[11px] text-slate-400">
+                {debouncedCandidateSearch ? '没有匹配且未授权的消费者' : '所有消费者均已授权本入口'}
+              </div>
+            )}
           </div>
 
           {isLoading ? (
@@ -452,6 +487,150 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
               </Table>
             </div>
           )}
+
+          {total > DIALOG_PAGE_SIZE && (
+            <div className="mt-2">
+              <Pagination page={page} pageCount={pageCount} total={total} onChange={setPage} />
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 快速验证示例：BaseURL + 端点选择联动生成可复制的 curl 命令
+// ---------------------------------------------------------------------------
+
+function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () => void }) {
+  // 前端由 Ferry 自身托管，管理台地址即数据面地址
+  const base = window.location.origin + (modelApi.basePath || '')
+  const model = modelApi.models[0]?.publicName ?? '<公开模型名>'
+
+  // 端点选择（与 RouterTable 注册一致），切换后 curl 跟随
+  const endpoints = PROTOCOL_ENDPOINTS[modelApi.protocol] ?? []
+  const [endpoint, setEndpoint] = useState(endpoints[0] ?? '')
+  const full = `${base}${endpoint}`
+
+  // 消费者选择：已授权本 API 的消费者列表（取前 100 个）
+  const { data: consumersData } = useQuery({
+    queryKey: ['api-keys', 'authorized', modelApi.id],
+    queryFn: () => apiKeysApi.list({ apiId: modelApi.id, page: 1, pageSize: 100 }),
+  })
+  const consumers = consumersData?.items ?? []
+  const [selectedConsumerId, setSelectedConsumerId] = useState<number | null>(null)
+  const selectedConsumer = consumers.find(c => c.id === selectedConsumerId)
+
+  // 端点形态决定请求体：/models 列表是 GET 无请求体；embeddings 是 input；
+  // messages 是 anthropic 形态；其余为 openai chat 形态
+  const body = endpoint.endsWith('/models')
+    ? null
+    : endpoint.endsWith('/embeddings')
+      ? `{"model": "${model}", "input": "你好"}`
+      : endpoint === '/v1/messages'
+        ? `{"model": "${model}", "max_tokens": 32, "messages": [{"role": "user", "content": "你好"}]}`
+        : `{"model": "${model}", "messages": [{"role": "user", "content": "你好"}], "max_tokens": 32}`
+
+  // curl 构建：如果选中消费者，用其密钥前缀替换占位符
+  const keyPlaceholder = selectedConsumer
+    ? `${selectedConsumer.keyPrefix}…`
+    : '<你的密钥>'
+
+  const parts = [`curl ${full}`]
+  if (body) {
+    if (modelApi.authEnabled) parts.push(`-H "Authorization: Bearer ${keyPlaceholder}"`)
+    parts.push(`-H "Content-Type: application/json"`)
+    parts.push(`-d '${body}'`)
+  }
+  const curl = parts.map((p, i) => i === parts.length - 1 ? p : `${p} \\`).join('\n')
+
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent className="max-w-[560px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Network className="w-4 h-4 text-[#3478F6]" /> 快速验证：{modelApi.name}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="px-6 py-4 space-y-4">
+          {/* Base URL */}
+          <div>
+            <div className="text-[12px] font-medium text-slate-700 mb-1.5">Base URL</div>
+            <div className="flex items-center gap-1.5">
+              <code className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 font-mono text-[11px] text-slate-700 truncate">
+                {base}
+              </code>
+              <CopyButton text={base} label="复制" title="复制 Base URL" />
+            </div>
+          </div>
+
+          {/* 端点选择：curl 示例跟随切换 */}
+          <div>
+            <div className="text-[12px] font-medium text-slate-700 mb-1.5">调用端点</div>
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 min-w-0">
+                <Select
+                  value={endpoint}
+                  onChange={setEndpoint}
+                  options={endpoints.map(ep => ({ value: ep, label: ep }))}
+                />
+              </div>
+              <CopyButton text={full} label="复制" title="复制完整端点 URL" />
+            </div>
+          </div>
+
+          {/* 消费者选择（仅鉴权开启时显示） */}
+          {modelApi.authEnabled && (
+            <div>
+              <div className="text-[12px] font-medium text-slate-700 mb-1.5">
+                选择消费者（可选）
+                <span className="ml-2 text-[11px] text-slate-400 font-normal">
+                  已授权本 API 的密钥会填入 curl
+                </span>
+              </div>
+              <Select
+                value={selectedConsumerId ? String(selectedConsumerId) : ''}
+                onChange={v => setSelectedConsumerId(v ? Number(v) : null)}
+                placeholder={consumers.length ? '选择消费者以带入密钥' : '暂无已授权消费者'}
+                options={consumers.map(c => ({
+                  value: String(c.id),
+                  label: `${c.name}（${c.keyPrefix}…）`,
+                }))}
+              />
+              {selectedConsumer && (
+                <div className="mt-1.5 text-[11px] text-amber-600 bg-amber-50 border border-amber-100 rounded px-2 py-1.5">
+                  ⚠️ curl 中 <code className="font-mono">Bearer sk_XXXX…</code> 只是密钥前缀，<b>无法直接运行</b>。
+                  完整密钥只在创建时显示一次（种子数据见 <code className="font-mono">/tmp/ferry-consumer-keys.csv</code>），
+                  复制 curl 后请手动替换为完整密钥。
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* curl 示例（随端点联动） */}
+          <div>
+            <div className="text-[12px] font-medium text-slate-700 mb-1.5">curl 示例</div>
+            <div className="relative">
+              <pre className="bg-slate-900 text-slate-100 font-mono text-[11px] rounded-lg p-4 pr-32 overflow-x-auto whitespace-pre leading-relaxed">
+                {curl}
+              </pre>
+              <div className="absolute right-2.5 top-2.5">
+                <CopyButton text={curl} label="复制命令" title="复制完整 curl 命令" onDark />
+              </div>
+            </div>
+          </div>
+
+          <div className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
+            {modelApi.authEnabled
+              ? selectedConsumer
+                ? <>已填入 <b>{selectedConsumer.name}</b> 的密钥<b>前缀</b>（仅标识用途，无法鉴权），请替换为完整密钥后运行。</>
+                : <>该入口已开启鉴权：密钥在「消费者」页创建并授权本 API 后填入 <b>Bearer</b> 头。</>
+              : <>该入口当前<b>免鉴权</b>：无需 Authorization 头即可调用。</>}
+            {endpoint.endsWith('/models') && <> 列表端点为 GET，无需请求体。</>}
+            {modelApi.status !== 'active' && <> 该入口已停用，调用会被拒绝。</>}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

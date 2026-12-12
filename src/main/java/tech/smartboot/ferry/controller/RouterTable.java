@@ -175,6 +175,10 @@ public final class RouterTable {
                         return false;
                     }
                 }
+                // index.html 必须每次回源校验（hash 化的 assets 可以永久缓存）
+                if (uri.endsWith("index.html")) {
+                    request.getResponse().setHeader("Cache-Control", "no-cache, must-revalidate");
+                }
                 try {
                     staticHandler.handleClassPath(request, new CompletableFuture<Void>(), uri);
                     return true;

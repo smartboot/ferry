@@ -435,8 +435,16 @@ export interface ApiKeyBody {
 }
 
 export const apiKeysApi = {
-  list: (params?: { apiId?: number; status?: string }) =>
-    api.get<ListResponse<ApiKey>>(withParams('/api/v1/api-keys', params)),
+  /** 分页列表：page 从 1 起，pageSize 默认 20（服务端上限 200）；
+   * name 模糊匹配，apiId/excludeApiId 为授权口径的正/反向过滤 */
+  list: (params?: {
+    apiId?: number
+    excludeApiId?: number
+    status?: string
+    name?: string
+    page?: number
+    pageSize?: number
+  }) => api.get<ListResponse<ApiKey>>(withParams('/api/v1/api-keys', params)),
   create: (body: ApiKeyBody) => api.post<CreateApiKeyResponse>('/api/v1/api-keys', body),
   enable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/enable`),
   disable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/disable`),

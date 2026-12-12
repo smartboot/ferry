@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, KeyRound, Copy, Check, ShieldCheck } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, apiKeysApi, modelApisApi } from '../api'
-import type { ApiKey, CreateApiKeyResponse, ModelApi } from '../api'
+import type { ApiKey, CreateApiKeyResponse, ModelApi, ListResponse } from '../api'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
@@ -13,6 +13,7 @@ import { useToast } from '../components/ui/Toast'
 import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice } from '../components/list'
 import { StatusBadge, ExpiryBadge } from '../components/badges'
 import { formatDateTime } from '../lib/format'
+import { copyText } from '../lib/clipboard'
 import { CopyButton } from '../components/CopyButton'
 import { cn } from '../lib/utils'
 import {
@@ -38,13 +39,31 @@ export function ApiKeyPage() {
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
 
+  // 搜索防抖：减少服务端 LIKE 查询频率
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300)
+    return () => clearTimeout(t)
+  }, [search])
+
   const { data, isLoading, error } = useQuery({
-    queryKey: ['api-keys', apiFilter, statusFilter],
+    queryKey: ['api-keys', apiFilter, statusFilter, debouncedSearch, page],
     queryFn: () => apiKeysApi.list({
       apiId: apiFilter ? Number(apiFilter) : undefined,
       status: statusFilter || undefined,
+      name: debouncedSearch || undefined,
+      page,
+      pageSize: PAGE_SIZE,
     }),
+    placeholderData: (prev: ListResponse<ApiKey> | undefined) => prev,
   })
+
+  // 末页删空 / 筛选收缩后 total 变小，页码自动回退到有效范围
+  const total = data?.total ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount)
+  }, [page, pageCount])
 
   const { data: apisData } = useQuery({
     queryKey: ['model-apis'],
@@ -91,12 +110,8 @@ export function ApiKeyPage() {
   })
 
   const modelApis = apisData?.items ?? []
-  const items = (data?.items ?? []).filter(k =>
-    !search || k.name.toLowerCase().includes(search.toLowerCase())
-  )
-  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
-  const currentPage = Math.min(page, pageCount)
-  const pageItems = items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  // 服务端分页：items 即当前页，total 为过滤后总数
+  const items = data?.items ?? []
 
   const setFilter = (setter: (v: string) => void) => (value: string) => {
     setter(value)
@@ -106,7 +121,16 @@ export function ApiKeyPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="消费者"
+        title={
+          <span className="flex items-center gap-2">
+            消费者
+            {data && (
+              <span className="text-[11px] font-normal text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5 tabular-nums">
+                {data.total.toLocaleString()}
+              </span>
+            )}
+          </span>
+        }
         desc="业务系统调用 Ferry 的鉴权密钥（SHA-256 存储，无法找回）"
         actions={!yamlMode && (
           <Button onClick={() => setShowCreate(true)} disabled={!modelApis.length}
@@ -157,8 +181,8 @@ export function ApiKeyPage() {
           <ErrorState message={errorMessage(error)} />
         ) : yamlMode ? (
           <div className="text-center py-10 text-[12px] text-slate-400">消费者管理需要数据库模式</div>
-        ) : !pageItems.length ? (
-          items.length ? (
+        ) : !items.length ? (
+          total > 0 ? (
             <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有密钥</div>
           ) : (
             <EmptyState
@@ -186,7 +210,7 @@ export function ApiKeyPage() {
                 </TR>
               </THead>
               <TBody>
-                {pageItems.map(k => (
+                {items.map(k => (
                   <TR key={k.id}>
                     <TD className="font-medium text-slate-800">{k.name}</TD>
                     <TD className="font-mono text-[10px] text-slate-500">
@@ -241,7 +265,7 @@ export function ApiKeyPage() {
                 ))}
               </TBody>
             </Table>
-            <Pagination page={currentPage} pageCount={pageCount} total={items.length} onChange={setPage} />
+            <Pagination page={page} pageCount={pageCount} total={total} onChange={setPage} />
           </>
         )}
       </ListCard>
@@ -525,15 +549,13 @@ function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
 
 function KeyDisplayDialog({ response, onClose }: { response: CreateApiKeyResponse; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(response.key)
-    } catch {
-      return
-    }
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    const ok = await copyText(response.key)
+    setCopied(ok)
+    setFailed(!ok)
+    setTimeout(() => { setCopied(false); setFailed(false) }, 2000)
   }
 
   return (
@@ -549,15 +571,16 @@ function KeyDisplayDialog({ response, onClose }: { response: CreateApiKeyRespons
           </div>
 
           <div className="relative">
-            <div className="bg-slate-900 text-slate-100 font-mono text-[11px] rounded-lg p-4 pr-12 break-all leading-relaxed">
+            <div className="bg-slate-900 text-slate-100 font-mono text-[11px] rounded-lg p-4 pr-32 break-all leading-relaxed">
               {response.key}
             </div>
             <button
               onClick={copy}
-              className="absolute right-2.5 top-2.5 w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-colors"
-              title="复制密钥"
+              className="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 border border-white/15 text-slate-300 hover:bg-white/20 hover:text-white transition-colors"
+              title={copied ? '已复制' : failed ? '复制失败，请手动选择复制' : '复制密钥'}
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              {copied ? '已复制' : failed ? '复制失败' : '复制密钥'}
             </button>
           </div>
 

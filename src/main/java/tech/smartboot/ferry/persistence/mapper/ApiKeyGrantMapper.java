@@ -24,11 +24,15 @@ public interface ApiKeyGrantMapper {
             "WHERE g.api_key_id = #{apiKeyId} ORDER BY g.id")
     List<ApiKeyGrant> selectByApiKey(@Param("apiKeyId") Long apiKeyId);
 
-    /** 授权给某个 Model API 的 key（含 key 名称，API 详情侧展示用） */
-    @Select("SELECT g.id, g.api_key_id, g.api_id, g.created_at, k.name AS key_name " +
-            "FROM api_key_grants g LEFT JOIN api_keys k ON g.api_key_id = k.id " +
-            "WHERE g.api_id = #{apiId} ORDER BY g.id")
-    List<ApiKeyGrant> selectByApi(@Param("apiId") Long apiId);
+    /**
+     * 批量：一批 key 的全部授权（含 api 名称）。列表页授权列展示用——
+     * 替代逐 key 调 {@link #selectByApiKey} 的 N+1（2 万数据量下每页 20 行 = 20 次单查）。
+     */
+    @Select("<script>SELECT g.id, g.api_key_id, g.api_id, g.created_at, a.name AS api_name, a.base_path AS base_path " +
+            "FROM api_key_grants g LEFT JOIN model_apis a ON g.api_id = a.id WHERE g.api_key_id IN " +
+            "<foreach collection='apiKeyIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
+            " ORDER BY g.api_key_id, g.id</script>")
+    List<ApiKeyGrant> selectByApiKeys(@Param("apiKeyIds") List<Long> apiKeyIds);
 
     /**
      * 鉴权路径：某凭证 hash 被授权访问的 Model API <b>名称</b>集合（数据面逐请求调用）。
