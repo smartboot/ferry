@@ -17,6 +17,8 @@ import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpResponse;
 import tech.smartboot.feat.core.client.HttpRest;
+import tech.smartboot.feat.core.common.HttpStatus;
+import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.ferry.persistence.config.Crypto;
@@ -277,9 +279,86 @@ public final class GatewayProber {
         }
     }
 
+    /**
+     * 按网关 ID 透传一次资源请求（{@code /api/v1/*} 各 CRUD Controller 的"网关作用域"入口）。
+     * <p>
+     * 本网关与被纳管网关共用同一套资源接口：请求多带一个 {@code gatewayId}（GET/DELETE 从
+     * 查询串绑定，POST/PUT 从 JSON body 绑定——与 Feat 参数绑定的两个来源一一对应）。
+     * Controller 方法里 {@code gatewayId != null} 即调这里，null 走本地。
+     * <p>
+     * 转发前剥离 body 里的 {@code gatewayId} 字段：远端方法同样声明了该参数，不剥会被
+     * 远端当成"再转发一次"造成递归。错误语义与原 relay 端点一致：实例不存在 404、
+     * YAML 模式 409、远端业务错误按远端状态码原样回传、连接失败 502。
+     *
+     * @param method HTTP 方法（GET/POST/PUT/DELETE）
+     * @param path   远端资源路径（含查询串，不含 gatewayId）
+     * @param body   写请求的 JSON body（无 body 传 null；其中的 gatewayId 会被剥离）
+     * @return 远端 200 响应解析出的 JSON
+     */
+    public JSONObject relayJson(long gatewayId, String method, String path, JSONObject body) {
+        if (gatewayInstanceMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        GatewayInstance instance = gatewayInstanceMapper.selectById(gatewayId);
+        if (instance == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "网关实例不存在: " + gatewayId);
+        }
+        JSONObject forwarded = body;
+        if (body != null && body.containsKey("gatewayId")) {
+            forwarded = new JSONObject();
+            forwarded.putAll(body);
+            forwarded.remove("gatewayId");
+        }
+        String remoteBody;
+        try {
+            remoteBody = relay(instance, method, path, forwarded);
+        } catch (RelayRemoteException e) {
+            // 远端业务错误（404 资源不存在 / 409 冲突 / 400 校验失败…）：按远端状态码原样回传
+            throw new HttpException(HttpStatus.valueOf(e.remoteStatus()),
+                    "[" + instance.getName() + "] " + e.getMessage());
+        } catch (RuntimeException e) {
+            // 连接失败/超时：实例不可达语义 502
+            throw new HttpException(HttpStatus.BAD_GATEWAY,
+                    "实例 " + instance.getName() + " 不可达: " + e.getMessage());
+        }
+        try {
+            return JSON.parseObject(remoteBody);
+        } catch (RuntimeException e) {
+            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, "远端响应不是 JSON: " + remoteBody);
+        }
+    }
+
+    /**
+     * 拼接转发用的查询串：{@code pairs} 为 name/value 成对可变参数，null 或空串的值跳过，
+     * 值做 URL 编码（列表过滤参数是用户输入）。{@code base} 不含 gatewayId。
+     */
+    public static String relayQuery(String base, String... pairs) {
+        StringBuilder sb = new StringBuilder(base);
+        String sep = "?";
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            String key = pairs[i];
+            String value = pairs[i + 1];
+            if (value == null || value.isEmpty()) {
+                continue;
+            }
+            sb.append(sep).append(key).append('=').append(urlEncode(value));
+            sep = "&";
+        }
+        return sb.toString();
+    }
+
+    /** Java 8 口径的 URL 编码：URLEncoder 是 form 编码，空格变 +，查询串里换回 %20 */
+    private static String urlEncode(String value) {
+        try {
+            return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException e) {
+            // UTF-8 恒被支持，不可达
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** 远端返回非 200：调用方应按远端状态码回传（而不是一律 502） */
-    public static final class RelayRemoteException extends RuntimeException {
-        private final int remoteStatus;
+    public static final class RelayRemoteException extends RuntimeException {        private final int remoteStatus;
 
         RelayRemoteException(int remoteStatus, String message) {
             super(message);

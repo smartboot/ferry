@@ -1,6 +1,5 @@
 package tech.smartboot.ferry.api;
 
-import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
@@ -32,8 +31,10 @@ import java.util.List;
  *   <li>手动逐实例探测（POST {id}/probe）；</li>
  *   <li>远程触发实例配置热更新（POST {id}/reload，透传远端 /admin/reload 响应）。</li>
  * </ul>
- * 纳管是纯管理面数据：不进 FerryConfig 快照、不触发本地热更新（实例不是上游 provider，
- * 与数据面路由无关）。
+ * 被纳管实例的<b>资源维护</b>不再有独立端点：本网关与被纳管网关共用同一套
+ * {@code /api/v1/*} 资源接口，请求带 {@code gatewayId} 时由资源 Controller 转发
+ * （见 {@link GatewayProber#relayJson}）。纳管是纯管理面数据：不进 FerryConfig 快照、
+ * 不触发本地热更新（实例不是上游 provider，与数据面路由无关）。
  * <p>
  * adminKey 与 provider 的 api-key 同一口径：AES-256-GCM 加密落库、接口层永不回显、
  * 更新时留空不覆盖（COALESCE）。
@@ -190,7 +191,7 @@ public class GatewayInstanceController implements AdminSecured {
         return response;
     }
 
-    // ------------------------------------------------------------------ 探测 / 远程 reload / CRUD 透传
+    // ------------------------------------------------------------------ 探测 / 远程 reload
 
     /**
      * {@code POST /api/v1/gateway-instances/{id}/probe}：手动探测一次（同步等待结果）。
@@ -226,77 +227,6 @@ public class GatewayInstanceController implements AdminSecured {
         JSONObject response = toJson(instance);
         response.put("reload", remote);
         return response;
-    }
-
-    /**
-     * {@code POST /api/v1/gateway-instances/{id}/relay}：CRUD 透传——管理台页面的
-     * "网关作用域"数据源。选中被纳管实例后，供应商/模型 API/消费者的增删改查
-     * 都经这里发到该实例的 OpenAPI，写的是<b>它自己的数据库</b>。
-     * <p>
-     * 请求体：{@code {"method": "GET|POST|PUT|DELETE", "path": "/api/v1/...", "body": {...}}}。
-     * 白名单（资源口径）：path 必须以 /api/v1/ 开头且资源段属于
-     * providers / models / model-apis / api-keys / model-prices——纳管登记、探测、
-     * reload 这类管理台自身端点不接受透传（防递归与越权面）。
-     * <p>
-     * 远端 200 → 原样返回远端 JSON；远端非 200 → 以远端状态码抛 HttpException
-     * （消息为远端错误页正文，前端 HTML 错误页解析对两者同构）。
-     */
-    @RequestMapping(value = "/gateway-instances/{id}/relay", method = RequestMethod.POST)
-    public Object relay(@PathParam("id") Long id, JSONObject body) {
-        requireDbMode();
-        GatewayInstance instance = requireInstance(id);
-
-        String method = body.getString("method");
-        String path = body.getString("path");
-        JSONObject payload = body.getJSONObject("body");
-        if (method == null || path == null) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "method 与 path 必填");
-        }
-        method = method.trim().toUpperCase();
-        if (!"GET".equals(method) && !"POST".equals(method) && !"PUT".equals(method) && !"DELETE".equals(method)) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "method 只支持 GET/POST/PUT/DELETE");
-        }
-        assertRelayPath(path);
-
-        String remoteBody;
-        try {
-            remoteBody = gatewayProber.relay(instance, method, path, payload);
-        } catch (GatewayProber.RelayRemoteException e) {
-            // 远端业务错误（404 资源不存在 / 409 冲突 / 400 校验失败…）：按远端状态码原样回传
-            throw new HttpException(HttpStatus.valueOf(e.remoteStatus()),
-                    "[" + instance.getName() + "] " + e.getMessage());
-        } catch (RuntimeException e) {
-            // 连接失败/超时：实例不可达语义 502
-            throw new HttpException(HttpStatus.BAD_GATEWAY, "实例 " + instance.getName() + " 不可达: " + e.getMessage());
-        }
-        try {
-            return JSON.parseObject(remoteBody);
-        } catch (RuntimeException e) {
-            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, "远端响应不是 JSON: " + remoteBody);
-        }
-    }
-
-    /**
-     * 透传路径白名单：/api/v1/<资源>/... 且资源 ∈ {providers, models, model-apis,
-     * api-keys, model-prices}。远端新增资源不自动可管——要放开需在此显式加（用户
-     * 选定的资源白名单口径）。
-     */
-    private static void assertRelayPath(String path) {
-        if (path == null) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "path 必填");
-        }
-        String trimmed = path.trim();
-        if (!trimmed.startsWith("/api/v1/")) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "path 必须以 /api/v1/ 开头");
-        }
-        String rest = trimmed.substring("/api/v1/".length());
-        String resource = rest.split("/")[0];
-        if (!"providers".equals(resource) && !"models".equals(resource)
-                && !"model-apis".equals(resource) && !"api-keys".equals(resource)
-                && !"model-prices".equals(resource)) {
-            throw new HttpException(HttpStatus.BAD_REQUEST,
-                    "资源不在透传白名单内: " + resource + "（仅 providers/models/model-apis/api-keys/model-prices）");
-        }
     }
 
     // ------------------------------------------------------------------ 内部方法

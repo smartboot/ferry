@@ -71,7 +71,7 @@ export function GatewayInstancePage() {
     queryFn: () => gatewayInstancesApi.list(),
   })
 
-  // 本网关卡片的状态：读本进程 /admin/status（不经 relay，本机永远可见）
+  // 本网关卡片的状态：读本进程 /admin/status（本机永远可见，不随网关作用域变化）
   const { data: localStatus } = useQuery<AdminStatus>({
     queryKey: ['admin-status'],
     queryFn: () => adminApi.status(),

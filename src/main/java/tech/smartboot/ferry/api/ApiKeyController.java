@@ -16,6 +16,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.metrics.KeyHasher;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
+import tech.smartboot.ferry.instance.GatewayProber;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
 import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
@@ -39,6 +40,9 @@ import java.util.Map;
  *   <li>完整密钥仅在创建响应中返回一次</li>
  *   <li>列表 / 详情接口永不回显完整密钥</li>
  * </ul>
+ * <p>
+ * 网关作用域：请求带 {@code gatewayId} 即转发到被纳管网关的同名 API（GET/DELETE 从
+ * 查询串绑定，POST/PUT 从 JSON body 绑定），null 走本地。
  */
 @Controller("api/v1")
 @Interceptors(AdminAuthInterceptor.class)
@@ -59,6 +63,10 @@ public class ApiKeyController implements AdminSecured {
     @Autowired
     private SqlSessionFactory sessionFactory;
 
+    /** 网关作用域转发（gatewayId != null 时资源操作发给被纳管实例） */
+    @Autowired
+    private GatewayProber gatewayProber;
+
     // ------------------------------------------------------------------ GET
 
     /**
@@ -69,7 +77,15 @@ public class ApiKeyController implements AdminSecured {
     public JSONObject list(@Param("apiId") Long apiId,
                            @Param("excludeApiId") Long excludeApiId,
                            @Param("status") String status, @Param("name") String name,
-                           @Param("page") Integer page, @Param("pageSize") Integer pageSize) {
+                           @Param("page") Integer page, @Param("pageSize") Integer pageSize,
+                           @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET",
+                    GatewayProber.relayQuery("/api/v1/api-keys",
+                            "apiId", num(apiId), "excludeApiId", num(excludeApiId),
+                            "status", status, "name", name,
+                            "page", num(page), "pageSize", num(pageSize)), null);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，API Key 管理需要数据库模式");
         }
@@ -143,7 +159,10 @@ public class ApiKeyController implements AdminSecured {
      * {@code GET /api/v1/api-keys/{id}/grants}：某把 key 的授权关系列表。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
-    public JSONObject listGrants(@PathParam("id") Long id) {
+    public JSONObject listGrants(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/api-keys/" + id + "/grants", null);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -177,6 +196,10 @@ public class ApiKeyController implements AdminSecured {
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys", body);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -244,6 +267,10 @@ public class ApiKeyController implements AdminSecured {
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
     public JSONObject replaceGrants(@PathParam("id") Long id, JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "PUT", "/api/v1/api-keys/" + id + "/grants", body);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -296,7 +323,11 @@ public class ApiKeyController implements AdminSecured {
      * 允许解除最后一条（api_id 主授权同步置 NULL，空授权 = 数据面全部拒绝）。
      */
     @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
-    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId) {
+    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "DELETE",
+                    "/api/v1/api-keys/" + id + "/grants/" + apiId, null);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -323,7 +354,10 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/enable}
      */
     @RequestMapping(value = "/api-keys/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
+    public JSONObject enable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/" + id + "/enable", null);
+        }
         return updateStatus(id, "active", "已启用");
     }
 
@@ -331,7 +365,10 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/disable}
      */
     @RequestMapping(value = "/api-keys/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
+    public JSONObject disable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/" + id + "/disable", null);
+        }
         return updateStatus(id, "disabled", "已禁用");
     }
 
@@ -339,7 +376,10 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/revoke}：吊销（不可恢复）。
      */
     @RequestMapping(value = "/api-keys/{id}/revoke", method = RequestMethod.POST)
-    public JSONObject revoke(@PathParam("id") Long id) {
+    public JSONObject revoke(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/" + id + "/revoke", null);
+        }
         return updateStatus(id, "revoked", "已吊销（不可恢复）");
     }
 
@@ -347,7 +387,10 @@ public class ApiKeyController implements AdminSecured {
      * {@code DELETE /api/v1/api-keys/{id}}：物理删除。
      */
     @RequestMapping(value = "/api-keys/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "DELETE", "/api/v1/api-keys/" + id, null);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -369,6 +412,10 @@ public class ApiKeyController implements AdminSecured {
      */
     @RequestMapping(value = "/api-keys/batch-enable", method = RequestMethod.POST)
     public JSONObject batchEnable(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/batch-enable", body);
+        }
         return batchUpdateStatus(body, "active", "已启用");
     }
 
@@ -377,6 +424,10 @@ public class ApiKeyController implements AdminSecured {
      */
     @RequestMapping(value = "/api-keys/batch-disable", method = RequestMethod.POST)
     public JSONObject batchDisable(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/batch-disable", body);
+        }
         return batchUpdateStatus(body, "disabled", "已禁用");
     }
 
@@ -385,6 +436,10 @@ public class ApiKeyController implements AdminSecured {
      */
     @RequestMapping(value = "/api-keys/batch-delete", method = RequestMethod.POST)
     public JSONObject batchDelete(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/api-keys/batch-delete", body);
+        }
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -521,5 +576,14 @@ public class ApiKeyController implements AdminSecured {
 
     public void setSessionFactory(SqlSessionFactory sessionFactory) {
         this.sessionFactory = sessionFactory;
+    }
+
+    public void setGatewayProber(GatewayProber gatewayProber) {
+        this.gatewayProber = gatewayProber;
+    }
+
+    /** relayQuery 取 String 可变参数：null 的数值转成 null 跳过，非 null 转十进制文本 */
+    private static String num(Number value) {
+        return value == null ? null : value.toString();
     }
 }

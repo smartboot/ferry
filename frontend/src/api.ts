@@ -63,19 +63,22 @@ export class RequestError extends Error {
 }
 
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
-  // 网关作用域转发：选中被纳管实例时，资源请求经管理台 relay 透传到该实例的 OpenAPI
-  //（浏览器不能直连远端——admin key 不能进前端）
+  // 网关作用域：选中被纳管实例时，同一套资源接口额外携带 gatewayId，由本服务转发到
+  // 该网关的同名 API（浏览器不直连远端——admin key 不能进前端）。
+  // 位置与后端 Feat 参数绑定一一对应：无 JSON body 的请求（GET/DELETE/无体 POST）
+  // 从查询串绑定 → 拼 query；带 JSON body 的请求（POST/PUT）从 body 绑定 → 注入字段。
   let target = path
-  let sendMethod = method
   let sendBody = body
   if (managedScope != null && isRelayable(path)) {
-    target = `/api/v1/gateway-instances/${managedScope}/relay`
-    sendMethod = 'POST'
-    sendBody = { method, path, body: body ?? null }
+    if (body === undefined) {
+      target = path + (path.includes('?') ? '&' : '?') + 'gatewayId=' + managedScope
+    } else {
+      sendBody = { ...(body as Record<string, unknown>), gatewayId: managedScope }
+    }
   }
   const key = effectiveKey()
   const r = await fetch(target, {
-    method: sendMethod,
+    method,
     headers: {
       ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
       ...(sendBody !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -100,10 +103,11 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
 
 // ---------------------------------------------------------------------------
 // 网关作用域（多网关资源维护）：
-//   null    = 本网关（默认，资源请求走本管理台 /api/v1/*）
-//   number  = 被纳管实例 id（资源请求经 /gateway-instances/{id}/relay 透传到它的 OpenAPI）
-// 作用域只影响资源白名单路径（与后端 assertRelayPath 同口径）；首页/用量/设置等
-// 管理台自身数据永远读本网关。localStorage 不参与（由 Shell 持久化并驱动这里）。
+//   null    = 本网关（默认，资源请求直接操作本管理台）
+//   number  = 被纳管实例 id（同一套资源接口额外带 gatewayId，由后端转发到它的 OpenAPI）
+// 作用域只影响资源白名单路径（与后端声明 gatewayId 参数的资源 Controller 同口径）；
+// 首页/用量/设置等管理台自身数据永远读本网关。localStorage 不参与（由 Shell 持久化
+// 并驱动这里）。
 // ---------------------------------------------------------------------------
 
 let managedScope: number | null = null
@@ -116,7 +120,7 @@ export function setManagedScope(id: number | null): void {
   managedScope = id
 }
 
-/** 可转发路径（与后端白名单同口径：providers/models/model-apis/api-keys/model-prices） */
+/** 可转发路径（后端在这些 Controller 的方法上声明了 gatewayId 转发分支） */
 const RELAYABLE_PREFIXES = [
   '/api/v1/providers',
   '/api/v1/models',
@@ -600,7 +604,4 @@ export const gatewayInstancesApi = {
   /** 远程触发该网关配置热更新（透传远端 /admin/reload 响应） */
   reload: (id: number) =>
     api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/api/v1/gateway-instances/${id}/reload`),
-  /** CRUD 透传：{method, path, body} 转发到该实例的 OpenAPI（path 需在资源白名单内） */
-  relay: (id: number, payload: { method: string; path: string; body?: unknown }) =>
-    api.post<unknown>(`/api/v1/gateway-instances/${id}/relay`, payload),
 }

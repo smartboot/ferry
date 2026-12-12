@@ -9,6 +9,7 @@ import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.PathParam;
+import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
@@ -17,6 +18,7 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
+import tech.smartboot.ferry.instance.GatewayProber;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -35,6 +37,9 @@ import java.util.List;
  *   <li>一条 fallback 链（fallback_routes）</li>
  * </ul>
  * 创建/更新采用整体提交语义：先删旧子资源，再插新子资源。
+ * <p>
+ * 网关作用域：请求带 {@code gatewayId} 即转发到被纳管网关的同名 API（GET/DELETE 从
+ * 查询串绑定，POST/PUT 从 JSON body 绑定），null 走本地。
  */
 @Controller("api/v1")
 @Interceptors(AdminAuthInterceptor.class)
@@ -64,13 +69,20 @@ public class ModelApiController implements AdminSecured {
     @Autowired
     private DbConfigReloader dbConfigReloader;
 
+    /** 网关作用域转发（gatewayId != null 时资源操作发给被纳管实例） */
+    @Autowired
+    private GatewayProber gatewayProber;
+
     // ------------------------------------------------------------------ GET
 
     /**
      * {@code GET /api/v1/model-apis}：列表。
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.GET)
-    public JSONObject list() {
+    public JSONObject list(@Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/model-apis", null);
+        }
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -90,7 +102,10 @@ public class ModelApiController implements AdminSecured {
      * {@code GET /api/v1/model-apis/{id}}：详情（含嵌套的模型 + 路由 + fallback）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id) {
+    public JSONObject detail(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/model-apis/" + id, null);
+        }
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -130,6 +145,10 @@ public class ModelApiController implements AdminSecured {
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/model-apis", body);
+        }
         requireDbMode();
         validateModelApiCreate(body);
 
@@ -213,6 +232,10 @@ public class ModelApiController implements AdminSecured {
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "PUT", "/api/v1/model-apis/" + id, body);
+        }
         requireDbMode();
 
         ModelApi existing = modelApiMapper.selectById(id);
@@ -305,7 +328,10 @@ public class ModelApiController implements AdminSecured {
      * {@code DELETE /api/v1/model-apis/{id}}：删除入口（CASCADE 删除子资源）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "DELETE", "/api/v1/model-apis/" + id, null);
+        }
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) {
@@ -322,7 +348,10 @@ public class ModelApiController implements AdminSecured {
     // ------------------------------------------------------------------ 启用/禁用
 
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
+    public JSONObject enable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/model-apis/" + id + "/enable", null);
+        }
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
@@ -334,7 +363,10 @@ public class ModelApiController implements AdminSecured {
     }
 
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
+    public JSONObject disable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/model-apis/" + id + "/disable", null);
+        }
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
@@ -511,4 +543,6 @@ public class ModelApiController implements AdminSecured {
     public void setModelMapper(ModelMapper modelMapper) { this.modelMapper = modelMapper; }
     public void setSessionFactory(SqlSessionFactory sessionFactory) { this.sessionFactory = sessionFactory; }
     public void setDbConfigReloader(DbConfigReloader dbConfigReloader) { this.dbConfigReloader = dbConfigReloader; }
+
+    public void setGatewayProber(GatewayProber gatewayProber) { this.gatewayProber = gatewayProber; }
 }

@@ -66,8 +66,9 @@ export function Shell() {
     : null
   const gwName = gw == null ? null : gw === 'self' ? '本网关' : (currentInstance?.name ?? '实例')
 
-  // URL 是作用域权威来源：驱动 api 层的 relay 转发；变化时清查询缓存（资源页
-  // queryKey 不含作用域，清缓存保证换网关后立即拉新数据）
+  // URL 是作用域权威来源：驱动 api 层的 gatewayId 注入（选中实例后同一套资源接口
+  // 带网关 ID 转发）；变化时清查询缓存（资源页 queryKey 不含作用域，清缓存保证
+  // 换网关后立即拉新数据）
   const prevGw = useRef(gw)
   useEffect(() => {
     if (prevGw.current !== gw) {

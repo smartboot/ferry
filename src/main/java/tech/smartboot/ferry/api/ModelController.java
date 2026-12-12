@@ -15,6 +15,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
+import tech.smartboot.ferry.instance.GatewayProber;
 import tech.smartboot.ferry.persistence.entity.Model;
 import tech.smartboot.ferry.persistence.entity.ModelPrice;
 import tech.smartboot.ferry.persistence.entity.Provider;
@@ -26,9 +27,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 模型 CRUD API（DB 模式专属端点）。
+ * 模型与单价区间 CRUD API（DB 模式专属端点）。
  * <p>
- * 路由前缀：{@code /api/v1/models}
+ * 路由前缀：{@code /api/v1/models} 与 {@code /api/v1/model-prices}。
+ * <p>
+ * 网关作用域：请求带 {@code gatewayId} 即转发到被纳管网关的同名 API（GET/DELETE 从
+ * 查询串绑定，POST/PUT 从 JSON body 绑定），null 走本地。
  */
 @Controller("api/v1")
 @Interceptors(AdminAuthInterceptor.class)
@@ -47,12 +51,21 @@ public class ModelController implements AdminSecured {
     @Autowired
     private DbConfigReloader dbConfigReloader;
 
+    /** 网关作用域转发（gatewayId != null 时资源操作发给被纳管实例） */
+    @Autowired
+    private GatewayProber gatewayProber;
+
     /**
-     * {@code GET /api/v1/models?providerId=&status=}：模型列表。
+     * {@code GET /api/v1/models?providerId=&status=&gatewayId=}：模型列表。
      */
     @RequestMapping(value = "/models", method = RequestMethod.GET)
     public JSONObject list(@Param("providerId") Long providerId,
-                           @Param("status") String status) {
+                           @Param("status") String status,
+                           @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET",
+                    GatewayProber.relayQuery("/api/v1/models", "providerId", str(providerId), "status", status), null);
+        }
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
         }
@@ -89,7 +102,10 @@ public class ModelController implements AdminSecured {
      * {@code GET /api/v1/models/{id}}：模型详情。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id) {
+    public JSONObject detail(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/models/" + id, null);
+        }
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -105,6 +121,10 @@ public class ModelController implements AdminSecured {
      */
     @RequestMapping(value = "/models", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/models", body);
+        }
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -140,6 +160,10 @@ public class ModelController implements AdminSecured {
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "PUT", "/api/v1/models/" + id, body);
+        }
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -165,7 +189,10 @@ public class ModelController implements AdminSecured {
      * {@code DELETE /api/v1/models/{id}}：删除模型（有路由引用时拒绝）。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id) {
+    public JSONObject delete(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "DELETE", "/api/v1/models/" + id, null);
+        }
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -194,7 +221,10 @@ public class ModelController implements AdminSecured {
      * 含历史与未来）。区间语义：from 含、to 不含；to 为 null = 开放（直到新起点顶替）。
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.GET)
-    public JSONObject listPrices(@PathParam("id") Long id) {
+    public JSONObject listPrices(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/models/" + id + "/prices", null);
+        }
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -227,6 +257,10 @@ public class ModelController implements AdminSecured {
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.POST)
     public JSONObject createPrice(@PathParam("id") Long id, JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/models/" + id + "/prices", body);
+        }
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -248,6 +282,10 @@ public class ModelController implements AdminSecured {
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.PUT)
     public JSONObject updatePrice(@PathParam("priceId") Long priceId, JSONObject body) {
+        Long gatewayId = body.getLong("gatewayId");
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "PUT", "/api/v1/model-prices/" + priceId, body);
+        }
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -269,7 +307,10 @@ public class ModelController implements AdminSecured {
      * {@code DELETE /api/v1/model-prices/{priceId}}：删除单价区间。
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.DELETE)
-    public JSONObject deletePrice(@PathParam("priceId") Long priceId) {
+    public JSONObject deletePrice(@PathParam("priceId") Long priceId, @Param("gatewayId") Long gatewayId) {
+        if (gatewayId != null) {
+            return gatewayProber.relayJson(gatewayId, "DELETE", "/api/v1/model-prices/" + priceId, null);
+        }
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -421,6 +462,15 @@ public class ModelController implements AdminSecured {
 
     public void setDbConfigReloader(DbConfigReloader dbConfigReloader) {
         this.dbConfigReloader = dbConfigReloader;
+    }
+
+    public void setGatewayProber(GatewayProber gatewayProber) {
+        this.gatewayProber = gatewayProber;
+    }
+
+    /** relayQuery 取 String 可变参数：null 的 Long 转成 null 跳过，非 null 转十进制文本 */
+    private static String str(Long value) {
+        return value == null ? null : value.toString();
     }
 
     /**
