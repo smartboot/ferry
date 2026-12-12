@@ -64,6 +64,8 @@ final class ModelApiHandler implements RouterHandler {
     private final ApiKeyMapper apiKeyMapper;
     /** DB 模式下非 null：授权关系（key ↔ 多个 Model API，含权限校验） */
     private final ApiKeyGrantMapper apiKeyGrantMapper;
+    /** 路由代表载入时刻：anthropic /v1/models 的 created_at（见 anthropicModelsJson） */
+    private final long loadedAtMillis = System.currentTimeMillis();
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper,
                     ApiKeyGrantMapper apiKeyGrantMapper) {
@@ -176,7 +178,7 @@ final class ModelApiHandler implements RouterHandler {
                 Responder.error(request, 405, "method not allowed: " + request.getMethod(),
                         "invalid_request_error", "method_not_allowed");
             } else {
-                Responder.json(request, 200, anthropic ? api.anthropicModelsJson() : api.modelsJson());
+                Responder.json(request, 200, anthropic ? api.anthropicModelsJson(loadedAtMillis) : api.modelsJson());
             }
             return false;
         }

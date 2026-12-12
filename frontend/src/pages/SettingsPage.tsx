@@ -39,6 +39,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function SettingsPage() {
   const [keyDialogOpen, setKeyDialogOpen] = useState(false)
+  /** 最近一次 reload 的变更摘要行（changes.changed=false 时为空数组不展示） */
+  const [reloadChanges, setReloadChanges] = useState<string[]>([])
   const toast = useToast()
   const queryClient = useQueryClient()
 
@@ -55,6 +57,7 @@ export function SettingsPage() {
     mutationFn: adminApi.reload,
     onSuccess: (r) => {
       toast.success(r.message || '配置已热更新')
+      setReloadChanges(r.changes && r.changes.changed ? describeChanges(r.changes) : [])
       queryClient.invalidateQueries()
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -157,6 +160,7 @@ export function SettingsPage() {
             >
               <RefreshCw className="w-3.5 h-3.5" /> 重新加载配置
             </Button>
+            {reloadChanges.length > 0 && <ChangeSummary lines={reloadChanges} />}
           </div>
         ) : (
           <div className="space-y-3">
@@ -171,11 +175,42 @@ export function SettingsPage() {
             >
               <RefreshCw className="w-3.5 h-3.5" /> 热更新配置
             </Button>
+            {reloadChanges.length > 0 && <ChangeSummary lines={reloadChanges} />}
           </div>
         )}
       </Card>
 
       <AdminKeyDialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen} />
+    </div>
+  )
+}
+
+/** reload 响应的变更摘要 → 人类可读行（服务 / 入口两级，值不回显只报字段名） */
+function describeChanges(changes: NonNullable<Awaited<ReturnType<typeof adminApi.reload>>['changes']>): string[] {
+  const lines: string[] = []
+  const svc = changes.services ?? {}
+  ;(svc.added ?? []).forEach(n => lines.push(`+ 服务 ${n}`))
+  ;(svc.removed ?? []).forEach(n => lines.push(`- 服务 ${n}`))
+  ;(svc.changed ?? []).forEach(c => lines.push(`~ 服务 ${c}`))
+  const apis = changes.modelApis ?? {}
+  ;(apis.added ?? []).forEach(n => lines.push(`+ 入口 ${n}`))
+  ;(apis.removed ?? []).forEach(n => lines.push(`- 入口 ${n}`))
+  ;(apis.changed ?? []).forEach(c => lines.push(`~ 入口 ${c}`))
+  return lines
+}
+
+/** 变更摘要列表（最近一次 reload 的结果，操作后即时展示） */
+function ChangeSummary({ lines }: { lines: string[] }) {
+  return (
+    <div className="rounded-lg border border-[#E8EDF5] bg-[#F8FAFC] p-3">
+      <div className="text-body font-medium mb-1.5" style={{ color: '#18243B' }}>本次变更摘要</div>
+      <ul className="m-0 pl-4 space-y-1">
+        {lines.map((line, i) => (
+          <li key={i} className="text-body tabular-nums" style={{ color: line.startsWith('+') ? '#24B47E' : line.startsWith('-') ? '#EF5350' : '#71809A' }}>
+            {line}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

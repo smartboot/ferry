@@ -26,6 +26,7 @@ import tech.smartboot.ferry.config.ConfigException;
 import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
+import tech.smartboot.ferry.config.ServiceConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.ServiceConfig;
@@ -34,6 +35,12 @@ import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -118,6 +125,7 @@ public class AdminController implements AdminSecured {
      * {@code POST /admin/reload}：重新加载并校验 ferry.yaml，成功则原子替换运行快照
      * （连接池换代退役 + 路由表重建；在途请求持旧引用收尾）。失败抛 400（框架错误响应），
      * 运行时保持原状。路径解析与启动一致（sysprop / env / feat.yaml 兜底）。
+     * 响应带变更摘要（services / model-apis 的增删改口径，密钥只报"已更换"不回显值）。
      */
     @RequestMapping(value = "/reload", method = RequestMethod.POST)
     public JSONObject reload() {
@@ -128,12 +136,14 @@ public class AdminController implements AdminSecured {
             throw new HttpException(HttpStatus.BAD_REQUEST,
                     "配置校验失败，运行时未变更: " + e.getMessage());
         }
+        JSONObject changes = configDiff(config(), fresh);
         swapRuntime(fresh);
         JSONObject json = new JSONObject();
         json.put("success", true);
         json.put("message", "已生效: services=" + fresh.services().size()
                 + ", modelApis=" + fresh.modelApis().size()
                 + (fresh.admin().enabled() ? ", admin=on" : ", admin=off"));
+        json.put("changes", changes);
         return json;
     }
 
@@ -239,6 +249,100 @@ public class AdminController implements AdminSecured {
             apis.add(apiJson);
         }
         root.put("modelApis", apis);
+        return root;
+    }
+
+    /**
+     * 新旧快照的变更摘要（reload 响应用）：services / model-apis 的增删改口径。
+     * 值级变化只报字段名不报值（密钥类尤其不回显）；model-apis 的模型集合变化
+     * 报模型名增删，路由变体（weight/上游模型）不逐条展开——要看值去 /admin/config。
+     */
+    private static JSONObject configDiff(FerryConfig oldConfig, FerryConfig fresh) {
+        JSONObject root = new JSONObject();
+
+        // services：按名称对齐
+        JSONObject services = new JSONObject();
+        List<String> svcAdded = new ArrayList<String>();
+        List<String> svcRemoved = new ArrayList<String>();
+        List<String> svcChanged = new ArrayList<String>();
+        for (String name : fresh.services().keySet()) {
+            ServiceConfig svc = fresh.services().get(name);
+            ServiceConfig prev = oldConfig.services().get(name);
+            if (prev == null) {
+                svcAdded.add(name);
+            } else {
+                List<String> fields = new ArrayList<String>();
+                if (!prev.protocol().equals(svc.protocol())) fields.add("protocol");
+                if (!prev.baseUrl().equals(svc.baseUrl())) fields.add("baseUrl");
+                if (!Objects.equals(prev.apiKey(), svc.apiKey())) fields.add("apiKey");
+                if (prev.timeoutMs() != svc.timeoutMs()) fields.add("timeout");
+                if (prev.maxConcurrency() != svc.maxConcurrency()) fields.add("maxConcurrency");
+                if (!fields.isEmpty()) {
+                    svcChanged.add(name + ": " + String.join(", ", fields));
+                }
+            }
+        }
+        for (String name : oldConfig.services().keySet()) {
+            if (!fresh.services().containsKey(name)) {
+                svcRemoved.add(name);
+            }
+        }
+        services.put("added", svcAdded);
+        services.put("removed", svcRemoved);
+        services.put("changed", svcChanged);
+        root.put("services", services);
+
+        // model-apis：按名称对齐
+        JSONObject apis = new JSONObject();
+        List<String> apiAdded = new ArrayList<String>();
+        List<String> apiRemoved = new ArrayList<String>();
+        List<String> apiChanged = new ArrayList<String>();
+        Map<String, ModelApiConfig> freshApis = new LinkedHashMap<String, ModelApiConfig>();
+        for (ModelApiConfig api : fresh.modelApis()) {
+            freshApis.put(api.name(), api);
+        }
+        Map<String, ModelApiConfig> oldApis = new LinkedHashMap<String, ModelApiConfig>();
+        for (ModelApiConfig api : oldConfig.modelApis()) {
+            oldApis.put(api.name(), api);
+        }
+        for (Map.Entry<String, ModelApiConfig> entry : freshApis.entrySet()) {
+            ModelApiConfig api = entry.getValue();
+            ModelApiConfig prev = oldApis.get(entry.getKey());
+            if (prev == null) {
+                apiAdded.add(entry.getKey());
+                continue;
+            }
+            List<String> fields = new ArrayList<String>();
+            if (!prev.protocol().equals(api.protocol())) fields.add("protocol");
+            if (!prev.basePath().equals(api.basePath())) fields.add("basePath");
+            if (prev.authEnabled() != api.authEnabled()) fields.add("authEnabled");
+            // 模型集合增删（公开模型名的增删；变体权重不展开）
+            Set<String> freshModels = api.exposedModels();
+            Set<String> oldModels = prev.exposedModels();
+            List<String> modelsAdded = new ArrayList<String>(freshModels);
+            modelsAdded.removeAll(oldModels);
+            List<String> modelsRemoved = new ArrayList<String>(oldModels);
+            modelsRemoved.removeAll(freshModels);
+            if (!modelsAdded.isEmpty()) fields.add("+models: " + String.join(", ", modelsAdded));
+            if (!modelsRemoved.isEmpty()) fields.add("-models: " + String.join(", ", modelsRemoved));
+            if (!fields.isEmpty()) {
+                apiChanged.add(entry.getKey() + ": " + String.join(", ", fields));
+            }
+        }
+        for (String name : oldApis.keySet()) {
+            if (!freshApis.containsKey(name)) {
+                apiRemoved.add(name);
+            }
+        }
+        apis.put("added", apiAdded);
+        apis.put("removed", apiRemoved);
+        apis.put("changed", apiChanged);
+        root.put("modelApis", apis);
+
+        // 无任何变化时给一个显式标记，前端可以区分"重载成功且无变化"
+        boolean any = !svcAdded.isEmpty() || !svcRemoved.isEmpty() || !svcChanged.isEmpty()
+                || !apiAdded.isEmpty() || !apiRemoved.isEmpty() || !apiChanged.isEmpty();
+        root.put("changed", any);
         return root;
     }
 

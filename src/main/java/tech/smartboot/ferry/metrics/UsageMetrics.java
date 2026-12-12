@@ -69,6 +69,8 @@ public final class UsageMetrics {
     private final RequestLog requestLog = new RequestLog(200);
     /** service × 上游模型 -> 成本估算统计（token 消耗与估算金额，按币种分组汇总在视图层）。 */
     private final ConcurrentHashMap<String, UpstreamStat> byUpstream = new ConcurrentHashMap<String, UpstreamStat>();
+    /** 按分钟的滑动窗口（60 槽 = 1 小时，进程级）——回答"最近几分钟怎么样"。 */
+    private final MinuteBuckets minuteBuckets = new MinuteBuckets(60);
 
     // ------------------------------------------------------------------ 记录
 
@@ -104,6 +106,7 @@ public final class UsageMetrics {
                                  long bytesOut, Long promptTokens, Long completionTokens,
                                  long cacheWriteTokens, long cacheReadTokens) {
         inFlight.decrementAndGet();
+        minuteBuckets.record(status, Math.max(0, durationMs));
         UsageStat stat = routeStat(api, model, finalService == null ? GATEWAY_ROW : finalService);
         stat.requests.incrementAndGet();
         if (status >= 200 && status < 300) {
@@ -171,6 +174,12 @@ public final class UsageMetrics {
         root.put("since", startedAtMillis);
         root.put("uptimeSeconds", (System.currentTimeMillis() - startedAtMillis) / 1000);
         root.put("inFlight", inFlight.get());
+
+        // 时间窗口（进程级）：事故时回答"最近几分钟怎么样"，不受"自启动以来"的长尾稀释
+        JSONObject windows = new JSONObject(new LinkedHashMap<String, Object>());
+        windows.put("last5m", minuteBuckets.toJson(5));
+        windows.put("last1h", minuteBuckets.toJson(60));
+        root.put("windows", windows);
 
         List<UsageStat> routes = new ArrayList<UsageStat>(byRoute.values());
         routes.sort(Comparator.comparing((UsageStat s) -> s.api).thenComparing(s -> s.model)
@@ -303,6 +312,106 @@ public final class UsageMetrics {
             return existing == null ? stat : existing;
         }
         return stat;
+    }
+
+    /**
+     * 按分钟的滑动窗口（进程级）。写线程（Forwarder 终态收口）与读线程（/admin/usage）并发：
+     * 槽位是不可变分钟对象数组，同一分钟内的写先取槽（按分钟戳校验属主，过期即整体换新）
+     * 再累加。并发同分钟换槽会覆盖对端的部分累计——粗统计口径下的可接受误差（与 RequestLog 同一
+     * 既定口径）。分钟对象内仍是 AtomicLong，避免"取槽后跨线程增量丢失"的更常见路径。
+     */
+    static final class MinuteBuckets {
+        private final AtomicReferenceArray<MinuteStat> slots;
+        /** 递增序号：index = epochMinute % capacity，分钟戳写进槽对象判新旧。 */
+        private static final long SECONDS_PER_MINUTE = 60L;
+
+        MinuteBuckets(int capacity) {
+            this.slots = new AtomicReferenceArray<MinuteStat>(capacity);
+        }
+
+        void record(int status, long durationMs) {
+            long minute = System.currentTimeMillis() / 1000 / SECONDS_PER_MINUTE;
+            int index = (int) (minute % slots.length());
+            MinuteStat stat = slots.get(index);
+            if (stat == null || stat.minute != minute) {
+                MinuteStat fresh = new MinuteStat(minute);
+                slots.set(index, fresh);
+                stat = fresh;
+            }
+            stat.requests.incrementAndGet();
+            if (status >= 200 && status < 300) {
+                stat.success.incrementAndGet();
+            } else {
+                stat.failed.incrementAndGet();
+                // 失败原因分类（状态码维度）：key 是 Integer，盒子是 AtomicLong
+                AtomicLong count = stat.failedByStatus.get(status);
+                if (count == null) {
+                    count = new AtomicLong();
+                    AtomicLong existing = stat.failedByStatus.putIfAbsent(status, count);
+                    count = existing == null ? count : existing;
+                }
+                count.incrementAndGet();
+            }
+            stat.durationSumMs.addAndGet(durationMs);
+            stat.durationCount.incrementAndGet();
+        }
+
+        /** 最近 {@code minutes} 分钟的聚合视图（窗口与进程生命期取交集，分钟口径粗糙到分）。 */
+        JSONObject toJson(int minutes) {
+            long nowMinute = System.currentTimeMillis() / 1000 / SECONDS_PER_MINUTE;
+            long fromMinute = nowMinute - minutes + 1;
+            long requests = 0, success = 0, failed = 0, durationSum = 0, durationCount = 0;
+            Map<Integer, Long> failedByStatus = new LinkedHashMap<Integer, Long>();
+            for (int i = 0; i < slots.length(); i++) {
+                MinuteStat stat = slots.get(i);
+                if (stat == null || stat.minute < fromMinute) {
+                    continue;
+                }
+                requests += stat.requests.get();
+                success += stat.success.get();
+                failed += stat.failed.get();
+                durationSum += stat.durationSumMs.get();
+                durationCount += stat.durationCount.get();
+                for (Map.Entry<Integer, AtomicLong> entry : stat.failedByStatus.entrySet()) {
+                    Long sum = failedByStatus.get(entry.getKey());
+                    failedByStatus.put(entry.getKey(), (sum == null ? 0L : sum) + entry.getValue().get());
+                }
+            }
+            JSONObject json = new JSONObject(new LinkedHashMap<String, Object>());
+            json.put("requests", requests);
+            json.put("success", success);
+            json.put("failed", failed);
+            if (durationCount > 0) {
+                json.put("avgDurationMs", durationSum / durationCount);
+            }
+            if (!failedByStatus.isEmpty()) {
+                JSONObject byStatus = new JSONObject(new LinkedHashMap<String, Object>());
+                // 状态码降序：占比最大的原因排最前
+                List<Map.Entry<Integer, Long>> entries = new ArrayList<Map.Entry<Integer, Long>>(failedByStatus.entrySet());
+                entries.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+                for (Map.Entry<Integer, Long> entry : entries) {
+                    byStatus.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+                json.put("failedByStatus", byStatus);
+            }
+            return json;
+        }
+    }
+
+    /** 一分钟的进程级计数（写后仅累加，分钟戳不可变）。 */
+    static final class MinuteStat {
+        final long minute;
+        final AtomicLong requests = new AtomicLong();
+        final AtomicLong success = new AtomicLong();
+        final AtomicLong failed = new AtomicLong();
+        /** 失败的状态码分布（2xx 不记）——"最近失败是什么原因"的分类维度 */
+        final ConcurrentHashMap<Integer, AtomicLong> failedByStatus = new ConcurrentHashMap<Integer, AtomicLong>();
+        final AtomicLong durationSumMs = new AtomicLong();
+        final AtomicLong durationCount = new AtomicLong();
+
+        MinuteStat(long minute) {
+            this.minute = minute;
+        }
     }
 
     /** 上游模型维度的成本估算统计（service × upstreamModel）。 */

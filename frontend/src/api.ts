@@ -184,6 +184,18 @@ export interface AdminUsage {
   upstreams?: AdminUpstreamUsage[]
   /** 按币种分组的总估算金额 */
   estimatedCosts?: { currency: string; amount: number }[]
+  /** 时间窗口（进程级，分钟桶）：事故时回答"最近几分钟怎么样" */
+  windows?: { last5m?: AdminUsageWindow; last1h?: AdminUsageWindow }
+}
+
+/** 一个时间窗口的进程级聚合 */
+export interface AdminUsageWindow {
+  requests: number
+  success: number
+  failed: number
+  avgDurationMs?: number
+  /** 失败的状态码分布（降序，如 {"500": 3, "429": 2}） */
+  failedByStatus?: Record<string, number>
 }
 
 export interface AdminUpstreamUsage {
@@ -258,13 +270,20 @@ export interface AdminConfigView {
   }[]
 }
 
+/** reload 响应的变更摘要（服务/入口的增删改；字段级只报名不报值） */
+export interface ReloadChanges {
+  changed: boolean
+  services?: { added?: string[]; removed?: string[]; changed?: string[] }
+  modelApis?: { added?: string[]; removed?: string[]; changed?: string[] }
+}
+
 export const adminApi = {
   status: () => api.get<AdminStatus>('/admin/status'),
   usage: () => api.get<AdminUsage>('/admin/usage'),
   logs: (limit = 50) => api.get<AdminRequestLog>(`/admin/logs?limit=${limit}`),
   config: () => api.get<AdminConfigView>('/admin/config'),
-  /** YAML 模式热更新（校验失败 400 且运行时不变） */
-  reload: () => api.post<{ success: boolean; message: string }>('/admin/reload'),
+  /** YAML 模式热更新（校验失败 400 且运行时不变）；响应带变更摘要 */
+  reload: () => api.post<{ success: boolean; message: string; changes?: ReloadChanges }>('/admin/reload'),
 }
 
 // ---------------------------------------------------------------------------

@@ -128,6 +128,45 @@ function SectionHeader({ title, sub }: { title: string; sub?: string }) {
   )
 }
 
+/** 近 5 分钟窗口条：分钟桶聚合的排障口径（不累计"自启动以来"），回答"最近几分钟怎么样" */
+function RecentWindow({ usage }: { usage?: AdminUsage }) {
+  const w = usage?.windows?.last5m
+  const total = w?.requests ?? 0
+  const failed = w?.failed ?? 0
+  const rate = total > 0 ? (failed / total) * 100 : 0
+  // 失败原因分类（状态码降序，最多展示 3 类，其余并入"其他"）
+  const statusEntries = Object.entries(w?.failedByStatus ?? {})
+  const shown = statusEntries.slice(0, 3)
+  const rest = statusEntries.slice(3).reduce((s, [, n]) => s + n, 0)
+  return (
+    <Card className="px-5 py-3.5 flex items-center gap-6 flex-wrap">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <Activity className="w-4 h-4" style={{ color: C.primary }} />
+        <span className="text-body font-semibold" style={{ color: C.ink }}>最近 5 分钟</span>
+      </div>
+      <div className="flex items-center gap-6 flex-wrap text-body tabular-nums" style={{ color: C.sub }}>
+        <span>调用 <b style={{ color: C.ink }}>{fmtNum(total)}</b></span>
+        <span>失败 <b style={{ color: failed > 0 ? C.danger : C.ink }}>{fmtNum(failed)}</b></span>
+        {total > 0 && <span>失败率 <b style={{ color: rate > 5 ? C.danger : C.ink }}>{rate.toFixed(1)}%</b></span>}
+        {w?.avgDurationMs != null && <span>平均 <b style={{ color: C.ink }}>{fmtNum(w.avgDurationMs)} ms</b></span>}
+        <span style={{ color: C.sub }}>约 {fmtNum(Math.round(total / 5))} 次/分</span>
+        {shown.length > 0 && (
+          <span className="flex items-center gap-2 flex-wrap">
+            {shown.map(([code, n]) => (
+              <span key={code} className="rounded px-1.5 py-0.5 text-caption tabular-nums"
+                style={{ background: '#FDECEC', color: C.danger }}>{code}×{fmtNum(n)}</span>
+            ))}
+            {rest > 0 && (
+              <span className="rounded px-1.5 py-0.5 text-caption tabular-nums"
+                style={{ background: '#FDECEC', color: C.danger }}>其他×{fmtNum(rest)}</span>
+            )}
+          </span>
+        )}
+      </div>
+    </Card>
+  )
+}
+
 export function Dashboard({ status, usage, config, logs, loading }: {
   status?: AdminStatus
   usage?: AdminUsage
@@ -201,6 +240,9 @@ export function Dashboard({ status, usage, config, logs, loading }: {
           sub="本进程周期内发起过调用的 key"
         />
       </div>
+
+      {/* ---- 近 5 分钟窗口（分钟桶聚合，排障口径） ---- */}
+      <RecentWindow usage={usage} />
 
       {/* ---- 图表行 ---- */}
       <div className="grid grid-cols-5 gap-4">

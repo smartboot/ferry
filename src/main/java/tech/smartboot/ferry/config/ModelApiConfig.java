@@ -173,8 +173,13 @@ public final class ModelApiConfig {
 
     /**
      * {@code GET {base-path}/v1/models} 的 Anthropic 形状返回：这个入口下客户端可用的模型名。
+     *
+     * @param loadedAtMillis 当前路由代表的载入时刻——模型目录本身没有创建时间元数据，
+     *                       用"这份列表开始被服务的时间"做诚实值；热更新换代即刷新，
+     *                       客户端可借此感知列表变更
      */
-    public String anthropicModelsJson() {
+    public String anthropicModelsJson(long loadedAtMillis) {
+        String createdAt = java.time.Instant.ofEpochMilli(loadedAtMillis).toString();
         StringBuilder sb = new StringBuilder(256);
         sb.append("{\"data\":[");
         String firstId = null;
@@ -191,7 +196,8 @@ public final class ModelApiConfig {
             lastId = model;
             sb.append("{\"id\":").append(JSON.toJSONString(model))
                     .append(",\"type\":\"model\",\"display_name\":").append(JSON.toJSONString(model))
-                    .append(",\"created_at\":\"1970-01-01T00:00:00Z\"}");
+                    .append(",\"created_at\":").append(JSON.toJSONString(createdAt));
+            sb.append('}');
         }
         sb.append("],\"has_more\":false")
                 .append(",\"first_id\":").append(JSON.toJSONString(firstId))
