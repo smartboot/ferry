@@ -1,32 +1,42 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity, Server, X } from 'lucide-react'
+import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity, Server, X, ArrowLeft } from 'lucide-react'
 import { gatewayInstancesApi, hasAdminKey, setManagedScope } from './api'
 import { AdminKeyDialog } from './components/AdminKeyDialog'
 
 interface NavItem { to: string; name: string; icon: typeof Home; demo?: boolean }
 
 /**
- * 侧栏导航。业务区（模型 API / 供应商 / 消费者 / 模型单价）只在进入某个网关的
- * 管理界面后出现——入口是「网关实例」页（本网关置顶固定行 + 各被纳管实例的
- * 「进入管理」）。URL 形态 /gw/:gw/...（gw = 'self' | 实例 id）是作用域的权威来源。
+ * 侧栏导航按是否处于网关上下文整体切换：
+ * <ul>
+ *   <li>控制台态（gw=null）：首页 / 网关实例（入口枢纽）+ 系统区</li>
+ *   <li>网关管理态（gw≠null）：只有该网关的业务菜单 + 返回实例列表——专注单网关维护，
+ *       控制台级菜单（首页/试调用/系统设置）收起，经「返回」或顶栏 × 退出后恢复</li>
+ * </ul>
+ * URL 形态 /gw/:gw/...（gw = 'self' | 实例 id）是作用域的权威来源。
  */
-const NAV: { section: (gw: string | null) => string | null; items: (gw: string | null) => NavItem[] }[] = [
-  { section: () => null, items: () => [
+const CONSOLE_NAV: { section: string | null; items: NavItem[] }[] = [
+  { section: null, items: [
     { to: '/',            name: '首页',      icon: Home },
     { to: '/gateways',    name: '网关实例',  icon: Server },
   ]},
-  { section: gw => gw != null ? '网关管理' : null, items: gw => gw == null ? [] : [
+  { section: '系统', items: [
+    { to: '/playground',  name: '试调用',     icon: FlaskConical, demo: true },
+    { to: '/troubleshoot', name: '值班排障',  icon: Activity, demo: true },
+    { to: '/settings',    name: '系统设置',   icon: Settings },
+  ]},
+]
+
+const gatewayNav = (gw: string): { section: string | null; items: NavItem[] }[] => [
+  { section: null, items: [
+    { to: '/gateways',    name: '返回实例列表', icon: ArrowLeft },
+  ]},
+  { section: '网关管理', items: [
     { to: `/gw/${gw}/routing`,  name: '模型 API',  icon: Network },
     { to: `/gw/${gw}/services`, name: '供应商',    icon: Cpu },
     { to: `/gw/${gw}/keys`,     name: '消费者',    icon: KeyRound },
     { to: `/gw/${gw}/pricing`,  name: '模型单价',  icon: Coins },
-  ]},
-  { section: () => '系统', items: () => [
-    { to: '/playground',  name: '试调用',     icon: FlaskConical, demo: true },
-    { to: '/troubleshoot', name: '值班排障',  icon: Activity, demo: true },
-    { to: '/settings',    name: '系统设置',   icon: Settings },
   ]},
 ]
 
@@ -115,10 +125,9 @@ export function Shell() {
         </div>
 
         <nav className="px-3 pt-2 flex-1 overflow-y-auto">
-          {NAV.map((g, gi) => {
-            const section = g.section(gw)
-            const items = g.items(gw)
-            if (section == null && items.length === 0) return null
+          {(gw == null ? CONSOLE_NAV : gatewayNav(gw)).map((g, gi) => {
+            const section = g.section
+            const items = g.items
             return (
               <div key={gi} className="mb-2">
                 {section && (
