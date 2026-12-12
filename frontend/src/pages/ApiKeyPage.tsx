@@ -170,7 +170,7 @@ export function ApiKeyPage() {
           <span className="flex items-center gap-2">
             消费者
             {data && (
-              <span className="text-[11px] font-normal text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5 tabular-nums">
+              <span className="text-[12px] font-normal text-slate-500 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5 tabular-nums">
                 {data.total.toLocaleString()}
               </span>
             )}
@@ -222,7 +222,7 @@ export function ApiKeyPage() {
       >
         {/* 批量操作栏：选中项 > 0 时浮现 */}
         {selected.size > 0 && (
-          <div className="flex items-center gap-3 px-4 py-2 bg-[#EFF6FF] border-b border-[#DBEAFE] text-[12px] text-slate-700">
+          <div className="flex items-center gap-3 px-4 py-2 bg-[#EFF6FF] border-b border-[#DBEAFE] text-[13px] text-slate-700">
             <span className="font-medium">已选 {selected.size} 项</span>
             <span className="text-slate-300">|</span>
             <Button size="sm" variant="outline" disabled={batchMutation.isPending}
@@ -233,7 +233,7 @@ export function ApiKeyPage() {
               onClick={() => setBatchConfirm('delete')}>
               <Trash2 className="w-3 h-3" /> 批量删除
             </Button>
-            <button className="ml-auto text-slate-400 hover:text-slate-600 text-[11px]"
+            <button className="ml-auto text-slate-400 hover:text-slate-600 text-[12px]"
               onClick={() => setSelected(new Set())}>取消选择</button>
           </div>
         )}
@@ -242,10 +242,10 @@ export function ApiKeyPage() {
         ) : error && !yamlMode ? (
           <ErrorState message={errorMessage(error)} />
         ) : yamlMode ? (
-          <div className="text-center py-10 text-[12px] text-slate-400">消费者管理需要数据库模式</div>
+          <div className="text-center py-10 text-[13px] text-slate-400">消费者管理需要数据库模式</div>
         ) : !items.length ? (
           total > 0 ? (
-            <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有密钥</div>
+            <div className="text-center py-10 text-[13px] text-slate-400">当前筛选条件下没有密钥</div>
           ) : (
             <EmptyState
               icon={KeyRound}
@@ -283,7 +283,7 @@ export function ApiKeyPage() {
                         onChange={() => toggleItem(k.id)} className="w-3.5 h-3.5 accent-[#3478F6]" />
                     </TD>
                     <TD className="font-medium text-slate-800">{k.name}</TD>
-                    <TD className="font-mono text-[10px] text-slate-500">
+                    <TD className="font-mono text-[11px] text-slate-500">
                       <span className="inline-flex items-center gap-0.5">
                         {k.keyPrefix}…
                         <CopyButton text={k.keyPrefix} title="复制前缀" />
@@ -294,24 +294,24 @@ export function ApiKeyPage() {
                         <span className="inline-flex items-center gap-1.5 flex-wrap">
                           {k.grantedApis.slice(0, 2).map(name => (
                             <span key={name}
-                              className="text-[#047857] bg-[#ECFDF5] border border-[#D1FAE5] rounded-full px-2 py-0.5 text-[10px] font-medium">
+                              className="text-[#047857] bg-[#ECFDF5] border border-[#D1FAE5] rounded-full px-2 py-0.5 text-[11px] font-medium">
                               {name}
                             </span>
                           ))}
                           {k.grantedApis.length > 2 && (
-                            <span className="text-slate-400 text-[10px]">+{k.grantedApis.length - 2}</span>
+                            <span className="text-slate-400 text-[11px]">+{k.grantedApis.length - 2}</span>
                           )}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-red-400">未授权（无法访问任何 API）</span>
+                        <span className="text-[11px] text-red-400">未授权（无法访问任何 API）</span>
                       )}
                     </TD>
                     <TD><StatusBadge status={k.status} /></TD>
                     <TD><ExpiryBadge expiresAt={k.expiresAt} /></TD>
-                    <TD className="text-slate-400 text-[11px] tabular-nums">
+                    <TD className="text-slate-400 text-[12px] tabular-nums">
                       {k.lastUsedAt ? formatDateTime(k.lastUsedAt) : '从未使用'}
                     </TD>
-                    <TD className="text-slate-400 text-[11px] tabular-nums">
+                    <TD className="text-slate-400 text-[12px] tabular-nums">
                       {formatDateTime(k.createdAt)}
                     </TD>
                     <TD>
@@ -456,7 +456,7 @@ function ApiCheckList({ modelApis, selected, onToggle, error }: {
 }) {
   return (
     <div>
-      <label className="block text-[12px] font-medium text-slate-700 mb-1.5">授权模型 API</label>
+      <label className="block text-[13px] font-medium text-slate-700 mb-1.5">授权模型 API</label>
       <div className={cn(
         "rounded-lg border max-h-[220px] overflow-y-auto divide-y divide-slate-50",
         error ? "border-red-400" : "border-[#E8EDF5]"
@@ -475,16 +475,16 @@ function ApiCheckList({ modelApis, selected, onToggle, error }: {
                 onChange={() => onToggle(a.id)}
                 className="w-3.5 h-3.5 accent-[#3478F6]"
               />
-              <span className="text-[12px] font-medium text-slate-700">{a.name}</span>
-              <span className="font-mono text-[10px] text-slate-400">{a.basePath || '/'}</span>
-              <span className="ml-auto text-[10px] text-slate-400">{a.models.length} 个模型</span>
+              <span className="text-[13px] font-medium text-slate-700">{a.name}</span>
+              <span className="font-mono text-[11px] text-slate-400">{a.basePath || '/'}</span>
+              <span className="ml-auto text-[11px] text-slate-400">{a.models.length} 个模型</span>
             </label>
           )
         })}
       </div>
-      {error && <p className="text-[10px] text-red-600 mt-0.5">{error}</p>}
+      {error && <p className="text-[11px] text-red-600 mt-0.5">{error}</p>}
       {!error && (
-        <p className="text-[10px] text-slate-400 mt-0.5">
+        <p className="text-[11px] text-slate-400 mt-0.5">
           已选 {selected.length} 个；保存后授权即时生效，解除授权的入口会立即拒绝该密钥
         </p>
       )}
@@ -545,7 +545,7 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
 
         <div className="px-6 py-4 space-y-4">
           {serverError && (
-            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {serverError}
             </div>
           )}
@@ -560,7 +560,7 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
             onChange={e => { setExpiresAt(e.target.value); setErrors(errs => ({ ...errs, expiresAt: undefined })) }}
             error={errors.expiresAt} hint="留空表示永不过期；按本地时区解析" />
 
-          <div className="text-[11px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-[12px] text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
             密钥使用 <b>SHA-256</b> 不可逆存储，创建后<b>立即生效</b>（鉴权逐请求实时校验，禁用/吊销/过期/解除授权即时拦截）。
             完整密钥只在创建成功后显示一次，请立即保存。
           </div>
@@ -627,7 +627,7 @@ function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
 
         <div className="px-6 py-4 space-y-4">
           {(serverError || error) && (
-            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {serverError ?? error}
             </div>
           )}
@@ -667,17 +667,17 @@ function KeyDisplayDialog({ response, onClose }: { response: CreateApiKeyRespons
         </DialogHeader>
 
         <div className="px-6 py-4 space-y-4">
-          <div className="text-[12px] text-slate-500 leading-relaxed">
+          <div className="text-[13px] text-slate-500 leading-relaxed">
             {response.message}
           </div>
 
           <div className="relative">
-            <div className="bg-slate-900 text-slate-100 font-mono text-[11px] rounded-lg p-4 pr-32 break-all leading-relaxed">
+            <div className="bg-slate-900 text-slate-100 font-mono text-[12px] rounded-lg p-4 pr-32 break-all leading-relaxed">
               {response.key}
             </div>
             <button
               onClick={copy}
-              className="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 border border-white/15 text-slate-300 hover:bg-white/20 hover:text-white transition-colors"
+              className="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium bg-white/10 border border-white/15 text-slate-300 hover:bg-white/20 hover:text-white transition-colors"
               title={copied ? '已复制' : failed ? '复制失败，请手动选择复制' : '复制密钥'}
             >
               {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
@@ -685,7 +685,7 @@ function KeyDisplayDialog({ response, onClose }: { response: CreateApiKeyRespons
             </button>
           </div>
 
-          <div className="text-[11px] text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-[12px] text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2 leading-relaxed">
             ⚠️ 出于安全原因，此密钥<b>不会再次显示</b>。关闭此弹窗后无法找回，请立即保存到安全位置。
           </div>
         </div>

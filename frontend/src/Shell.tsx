@@ -119,8 +119,8 @@ export function Shell() {
             </svg>
           </div>
           <div>
-            <div className="font-bold text-[15px] text-[#18243b] tracking-tight">Ferry</div>
-            <div className="text-[10px] text-[#9aa8bd] -mt-0.5">AI 网关管理台</div>
+            <div className="font-bold text-[16px] text-[#18243b] tracking-tight">Ferry</div>
+            <div className="text-[11px] text-[#9aa8bd] -mt-0.5">AI 网关管理台</div>
           </div>
         </div>
 
@@ -131,7 +131,7 @@ export function Shell() {
             return (
               <div key={gi} className="mb-2">
                 {section && (
-                  <div className="text-[10px] text-[#9aa8bd] px-3 mb-1 font-medium uppercase tracking-wider truncate" title={gwName ?? section}>
+                  <div className="text-[11px] text-[#9aa8bd] px-3 mb-1 font-medium uppercase tracking-wider truncate" title={gwName ?? section}>
                     {section === '网关管理' && gwName ? `${section} · ${gwName}` : section}
                   </div>
                 )}
@@ -141,7 +141,7 @@ export function Shell() {
                     to={i.to}
                     end={i.to === '/'}
                     className={({ isActive }) =>
-                      `flex items-center gap-2.5 px-3 py-[9px] rounded-lg text-[14px] mb-0.5 transition-all ${
+                      `flex items-center gap-2.5 px-3 py-[9px] rounded-lg text-[15px] mb-0.5 transition-all ${
                         isActive
                           ? 'bg-[#3478F6] text-white font-medium'
                           : 'text-[#71809a] hover:bg-[#f6f8fc] hover:text-[#18243b]'
@@ -153,7 +153,7 @@ export function Shell() {
                         <i.icon className="w-[18px] h-[18px]" />
                         <span>{i.name}</span>
                         {i.demo && (
-                          <span className={`ml-auto text-[9px] px-1.5 py-0.5 rounded ${
+                          <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded ${
                             isActive ? 'bg-white/25 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200'
                           }`}>演示</span>
                         )}
@@ -179,10 +179,10 @@ export function Shell() {
               <LockOpen className="w-4 h-4 text-[#F5A623]" />
             )}
             <span className="flex-1 min-w-0 text-left">
-              <span className="block text-[12px] font-medium text-[#18243b]">
+              <span className="block text-[13px] font-medium text-[#18243b]">
                 {keyReady ? '管理密钥已配置' : '未配置管理密钥'}
               </span>
-              <span className="block text-[10px] text-[#9aa8bd]">点击设置 · admin.api-keys</span>
+              <span className="block text-[11px] text-[#9aa8bd]">点击设置 · admin.api-keys</span>
             </span>
           </button>
         </div>
@@ -194,7 +194,7 @@ export function Shell() {
           <div className="flex-1" />
           {/* 网关上下文 chip：进入网关管理后显示，退出回实例列表 */}
           {gw != null && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#dbeafe] bg-[#EFF6FF] text-[12px]"
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#dbeafe] bg-[#EFF6FF] text-[13px]"
               title="正在维护的网关（资源页的数据源）">
               <Server className="w-3.5 h-3.5 text-[#3478F6]" />
               <span className="font-medium text-[#1e40af] max-w-[180px] truncate">{gwName}</span>
@@ -213,7 +213,7 @@ export function Shell() {
           {!keyReady && (
             <button
               onClick={() => setKeyDialogOpen(true)}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[12px] text-amber-700 hover:bg-amber-100 transition-colors"
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[13px] text-amber-700 hover:bg-amber-100 transition-colors"
             >
               <LockOpen className="w-3.5 h-3.5" />
               配置管理密钥后即可管理
@@ -221,7 +221,7 @@ export function Shell() {
           )}
           <button
             onClick={() => navigate('/settings')}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#f6f8fc] text-[12px] text-[#71809a] transition-colors"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#f6f8fc] text-[13px] text-[#71809a] transition-colors"
           >
             <Settings className="w-4 h-4" />
             系统设置

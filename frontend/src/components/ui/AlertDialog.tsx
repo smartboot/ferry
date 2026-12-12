@@ -45,7 +45,7 @@ const AlertDialogTitle = React.forwardRef<
   React.ComponentRef<typeof AlertDialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title>
 >(({ className, ...props }, ref) => (
-  <AlertDialogPrimitive.Title ref={ref} className={cn("text-[14px] font-semibold text-slate-800", className)} {...props} />
+  <AlertDialogPrimitive.Title ref={ref} className={cn("text-[15px] font-semibold text-slate-800", className)} {...props} />
 ))
 AlertDialogTitle.displayName = "AlertDialogTitle"
 
@@ -53,7 +53,7 @@ const AlertDialogDescription = React.forwardRef<
   React.ComponentRef<typeof AlertDialogPrimitive.Description>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Description>
 >(({ className, ...props }, ref) => (
-  <AlertDialogPrimitive.Description ref={ref} className={cn("text-[12px] text-slate-500 leading-relaxed", className)} {...props} />
+  <AlertDialogPrimitive.Description ref={ref} className={cn("text-[13px] text-slate-500 leading-relaxed", className)} {...props} />
 ))
 AlertDialogDescription.displayName = "AlertDialogDescription"
 
@@ -69,7 +69,7 @@ const AlertDialogCancel = React.forwardRef<
   <AlertDialogPrimitive.Cancel
     ref={ref}
     className={cn(
-      "inline-flex h-7 items-center justify-center rounded-lg border border-[#E8EDF5] bg-white px-3 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50",
+      "inline-flex h-7 items-center justify-center rounded-lg border border-[#E8EDF5] bg-white px-3 text-[12px] font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50",
       className
     )}
     {...props}
@@ -84,7 +84,7 @@ const AlertDialogAction = React.forwardRef<
   <AlertDialogPrimitive.Action
     ref={ref}
     className={cn(
-      "inline-flex h-7 items-center justify-center rounded-lg px-3 text-[11px] font-medium text-white transition-colors disabled:opacity-50",
+      "inline-flex h-7 items-center justify-center rounded-lg px-3 text-[12px] font-medium text-white transition-colors disabled:opacity-50",
       variant === "destructive" ? "bg-[#EF5350] hover:bg-[#e53e3e]" : "bg-[#3478F6] hover:bg-[#2b65d9]",
       className
     )}

@@ -1,17 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, RefreshCw, RotateCw, Globe, ArrowRight } from 'lucide-react'
+import { Plus, Globe, ArrowRight, Pencil, Trash2 } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, gatewayInstancesApi, adminApi } from '../api'
 import type { GatewayInstance, RemoteGatewayStatus, AdminStatus } from '../api'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Badge } from '../components/ui/Badge'
-import { Table, THead, TBody, TR, TH, TD } from '../components/ui/Table'
-import { TableSkeleton } from '../components/ui/Skeleton'
 import { useToast } from '../components/ui/Toast'
 import { PageHeader, ListCard, ErrorState, YamlNotice } from '../components/list'
-import { StatusBadge } from '../components/badges'
 import { CopyButton } from '../components/CopyButton'
 import { formatDateTime } from '../lib/format'
 import {
@@ -22,14 +18,6 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '../components/ui/AlertDialog'
 
-/** 在线状态徽章：在线 / 离线 / 未探测（禁用纳管的实例保留最后一次探测结果展示） */
-function OnlineBadge({ g }: { g: GatewayInstance }) {
-  if (g.lastProbeAt == null) return <Badge variant="secondary">未探测</Badge>
-  return g.online
-    ? <Badge variant="success">在线</Badge>
-    : <Badge variant="destructive">离线</Badge>
-}
-
 /** uptime 秒数 → 人读格式（90 天内逐级降档） */
 function formatUptime(seconds?: number): string {
   if (seconds == null) return '—'
@@ -39,20 +27,23 @@ function formatUptime(seconds?: number): string {
   return `${Math.floor(seconds / 86_400)}d ${Math.floor((seconds % 86_400) / 3600)}h`
 }
 
-/** 运行状态摘要（/admin/status 快照）：离线/未探测时折叠为一行说明。
- *  结构化入参而非完整 GatewayInstance——本网关行用本地 status 查询合成同构对象 */
-function RemoteStatus({ g }: { g: { online: boolean; remote?: RemoteGatewayStatus | null; lastProbeError?: string | null } }) {
-  if (!g.online) {
+/** 运行状态摘要（/admin/status 快照）：在线时一行摘要；离线时原因说明 */
+function StatusSummary({ online, remote, error }: {
+  online: boolean
+  remote?: RemoteGatewayStatus | null
+  error?: string | null
+}) {
+  if (!online) {
     return (
-      <span className="text-[11px] text-slate-400" title={g.lastProbeError ?? undefined}>
-        {g.lastProbeError ? '探测失败' : '无快照'}
-      </span>
+      <div className="text-[12px] text-red-400 truncate" title={error ?? undefined}>
+        {error ? `离线 · ${error}` : '离线'}
+      </div>
     )
   }
-  const r: RemoteGatewayStatus | null = g.remote ?? null
-  if (!r) return <span className="text-[11px] text-slate-400">无快照</span>
+  const r = remote ?? null
+  if (!r) return <div className="text-[12px] text-slate-400">在线</div>
   return (
-    <div className="text-[11px] text-slate-500 leading-relaxed">
+    <div className="text-[12px] text-slate-500 leading-relaxed">
       <span title={`ready=${r.ready}（连接池就绪与否）`} className={r.ready ? 'text-[#24B47E]' : 'text-[#F5A623]'}>
         {r.ready ? '就绪' : '未就绪'}
       </span>
@@ -73,16 +64,14 @@ export function GatewayInstancePage() {
   const [showCreate, setShowCreate] = useState(false)
   const [editing, setEditing] = useState<GatewayInstance | null>(null)
   const [deleting, setDeleting] = useState<GatewayInstance | null>(null)
-  const [probingId, setProbingId] = useState<number | null>(null)
   const [search, setSearch] = useState('')
 
-  // queryClient 全局 15s 自动轮询：后台探活 30s 一轮，页面天然跟进最新落库结果
   const { data, isLoading, error } = useQuery({
     queryKey: ['gateway-instances'],
     queryFn: () => gatewayInstancesApi.list(),
   })
 
-  // 本网关行的运行状态：直接读本进程 /admin/status（不经 relay，本机永远可见）
+  // 本网关卡片的状态：读本进程 /admin/status（不经 relay，本机永远可见）
   const { data: localStatus } = useQuery<AdminStatus>({
     queryKey: ['admin-status'],
     queryFn: () => adminApi.status(),
@@ -90,41 +79,6 @@ export function GatewayInstancePage() {
 
   const yamlMode = isYamlModeError(error)
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['gateway-instances'] })
-
-  const statusMutation = useMutation({
-    mutationFn: (g: GatewayInstance) => g.status === 'active'
-      ? gatewayInstancesApi.disable(g.id)
-      : gatewayInstancesApi.enable(g.id),
-    onSuccess: (_r, g) => {
-      toast.success(g.status === 'active' ? `已暂停纳管：${g.name}` : `已恢复纳管：${g.name}`)
-      invalidate()
-    },
-    onError: e => toast.error(errorMessage(e)),
-  })
-
-  const probeMutation = useMutation({
-    mutationFn: (g: GatewayInstance) => gatewayInstancesApi.probe(g.id),
-    onSuccess: (r, g) => {
-      if (r.online) {
-        toast.success(`${g.name} 在线（运行 ${formatUptime(r.remote?.uptimeSeconds)}）`)
-      } else {
-        toast.error(`${g.name} 离线：${r.lastProbeError ?? '未知原因'}`)
-      }
-      invalidate()
-    },
-    onError: e => toast.error(errorMessage(e)),
-  })
-
-  const reloadMutation = useMutation({
-    mutationFn: (g: GatewayInstance) => gatewayInstancesApi.reload(g.id),
-    onSuccess: (r, g) => {
-      const msg = r.reload?.message ?? '远端已重新加载配置'
-      if (r.reload?.success === false) toast.error(`${g.name} 远程 reload：${msg}`)
-      else toast.success(`${g.name} 远程 reload 成功：${msg}`)
-      invalidate()
-    },
-    onError: e => toast.error(errorMessage(e)),
-  })
 
   const deleteMutation = useMutation({
     mutationFn: (g: GatewayInstance) => gatewayInstancesApi.remove(g.id),
@@ -145,16 +99,11 @@ export function GatewayInstancePage() {
     (g.environment ?? '').toLowerCase().includes(search.toLowerCase())
   )
 
-  const onProbe = (g: GatewayInstance) => {
-    setProbingId(g.id)
-    probeMutation.mutate(g, { onSettled: () => setProbingId(null) })
-  }
-
   return (
     <div className="space-y-4">
       <PageHeader
         title="网关实例"
-        desc="各网关的管理入口：本网关 + 被纳管实例。进入后可维护该网关的模型 API、供应商与消费者"
+        desc="点击卡片进入对应网关的管理界面，维护它的模型 API、供应商与消费者"
         actions={!yamlMode && (
           <Button onClick={() => setShowCreate(true)}>
             <Plus className="w-3.5 h-3.5" /> 纳管网关实例
@@ -164,140 +113,129 @@ export function GatewayInstancePage() {
 
       {yamlMode && <YamlNotice snapshot />}
 
-      <ListCard
-        toolbar={
-          <div className="max-w-xs">
-            <Input
-              placeholder="搜索名称 / 地址 / 环境…"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-          </div>
-        }
-      >
-        {isLoading ? (
-          <TableSkeleton rows={6} cols={7} />
-        ) : error ? (
-          !yamlMode && <ErrorState message={errorMessage(error)} />
-        ) : (
-          <Table>
-            <THead>
-              <TR className="hover:bg-transparent">
-                <TH>实例</TH>
-                <TH>地址</TH>
-                <TH>纳管状态</TH>
-                <TH>连通性</TH>
-                <TH>运行状态</TH>
-                <TH>最近探测</TH>
-                <TH className="text-right">操作</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {/* 本网关：置顶固定行——管理台所在实例，无需登记、永远在线 */}
-              <TR key="self" className="bg-[#F8FAFF]">
-                <TD>
-                  <div className="font-medium text-slate-800">
-                    本网关
-                    <span className="ml-1.5 align-middle text-[10px] font-normal text-[#3478F6] bg-[#EFF6FF] border border-[#DBEAFE] rounded-full px-1.5 py-0.5">
-                      本机
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">管理台所在实例，无需纳管登记</div>
-                </TD>
-                <TD>
-                  <span className="text-slate-600 font-mono text-[10px] flex items-center gap-0.5">
-                    <Globe className="w-3 h-3 text-slate-300" />
-                    {typeof window !== 'undefined' ? window.location.host : 'localhost'}
-                  </span>
-                </TD>
-                <TD><span className="text-[11px] text-slate-400">—</span></TD>
-                <TD><Badge variant="success">运行中</Badge></TD>
-                <TD><RemoteStatus g={{ online: true, remote: localStatus ?? null, lastProbeError: null }} /></TD>
-                <TD><span className="text-[11px] text-slate-400">—</span></TD>
-                <TD>
-                  <div className="flex justify-end">
-                    <Button size="sm" variant="outline" onClick={() => navigate('/gw/self')}>
-                      <ArrowRight className="w-3 h-3" /> 进入管理
-                    </Button>
-                  </div>
-                </TD>
-              </TR>
+      {error && !yamlMode ? (
+        <ListCard><ErrorState message={errorMessage(error)} /></ListCard>
+      ) : isLoading ? (
+        <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4">
+          {[0, 1, 2].map(i => (
+            <div key={i} className="h-[150px] rounded-xl border border-[#E8EDF5] bg-white animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <ListCard
+          toolbar={
+            <div className="max-w-xs">
+              <Input
+                placeholder="搜索名称 / 地址 / 环境…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+              />
+            </div>
+          }
+        >
+          <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4">
+            {/* ---- 本网关：管理台所在实例，无需登记，常驻入口 ---- */}
+            <button
+              onClick={() => navigate('/gw/self')}
+              className="text-left rounded-xl border border-[#DBEAFE] bg-gradient-to-b from-[#F5F9FF] to-white p-4 hover:border-[#93C5FD] hover:shadow-sm transition-all group"
+              title="进入本网关的管理界面"
+            >
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#24B47E] shrink-0" />
+                <span className="font-medium text-[16px] text-slate-800 group-hover:text-[#3478F6] transition-colors">本网关</span>
+                <span className="text-[11px] text-[#3478F6] bg-white border border-[#DBEAFE] rounded-full px-1.5 py-0.5">本机</span>
+                <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all" />
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-400">管理台所在实例，无需纳管登记</div>
+              <div className="mt-3 flex items-center gap-1.5 text-[12px] text-slate-500 font-mono">
+                <Globe className="w-3 h-3 text-slate-300" />
+                {typeof window !== 'undefined' ? window.location.host : 'localhost'}
+              </div>
+              <div className="mt-2.5">
+                <StatusSummary online remote={localStatus ?? null} />
+              </div>
+            </button>
 
-              {items.length === 0 ? (
-                <TR>
-                  <TD colSpan={7}>
-                    <div className="text-center py-8 text-[12px] text-slate-400">
-                      暂无被纳管的网关实例——登记其他 Ferry 实例后，可在此进入它的管理界面
-                    </div>
-                  </TD>
-                </TR>
-              ) : items.map(g => (
-                <TR key={g.id}>
-                  <TD>
-                    <div className="font-medium text-slate-800">
+            {/* ---- 被纳管实例卡片 ---- */}
+            {items.map(g => {
+              const enterable = g.online && g.status === 'active'
+              return (
+                <div
+                  key={g.id}
+                  onClick={() => enterable && navigate(`/gw/${g.id}`)}
+                  className={`relative rounded-xl border p-4 transition-all group ${
+                    enterable
+                      ? 'border-[#E8EDF5] bg-white hover:border-[#93C5FD] hover:shadow-sm cursor-pointer'
+                      : 'border-[#E8EDF5] bg-[#FAFBFC] opacity-70'
+                  }`}
+                  title={enterable ? '进入该网关的管理界面' : '实例离线，恢复在线后可进入'}
+                >
+                  {/* 悬停出现的行内操作（阻止冒泡，不触发进入） */}
+                  <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={e => { e.stopPropagation(); setEditing(g) }}
+                      className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-[#3478F6] hover:bg-[#EFF6FF] transition-colors"
+                      title="编辑登记信息"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={e => { e.stopPropagation(); setDeleting(g) }}
+                      className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                      title="解除纳管（只删登记，不影响该网关运行）"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 pr-14">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${g.online ? 'bg-[#24B47E]' : 'bg-[#EF4444]'}`} />
+                    <span className={`font-medium text-[16px] truncate transition-colors ${
+                      enterable ? 'text-slate-800 group-hover:text-[#3478F6]' : 'text-slate-500'
+                    }`}>
                       {g.name}
-                      {g.environment && (
-                        <span className="ml-1.5 align-middle text-[10px] font-normal text-[#7c3aed] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5">
-                          {g.environment}
-                        </span>
-                      )}
-                    </div>
-                    {g.description && <div className="text-[10px] text-slate-400 mt-0.5">{g.description}</div>}
-                  </TD>
-                  <TD>
-                    <span className="text-slate-600 font-mono text-[10px] flex items-center gap-0.5">
-                      <Globe className="w-3 h-3 text-slate-300" />
-                      {g.baseUrl.replace(/^https?:\/\//, '')}
-                      <CopyButton text={g.baseUrl} title="复制完整地址" />
                     </span>
-                  </TD>
-                  <TD><StatusBadge status={g.status} /></TD>
-                  <TD>
-                    <div className="flex flex-col gap-0.5">
-                      <OnlineBadge g={g} />
-                      {!g.online && g.lastProbeError && (
-                        <div className="text-[10px] text-red-400 max-w-[260px] truncate" title={g.lastProbeError}>
-                          {g.lastProbeError}
-                        </div>
-                      )}
-                    </div>
-                  </TD>
-                  <TD><RemoteStatus g={g} /></TD>
-                  <TD className="text-slate-400 text-[11px] tabular-nums">{formatDateTime(g.lastProbeAt)}</TD>
-                  <TD>
-                    <div className="flex justify-end gap-1">
-                      <Button size="sm" variant="outline" title={g.online ? '进入该网关的管理界面' : '实例离线，探测恢复在线后可进入'}
-                        disabled={!g.online || g.status !== 'active'}
-                        onClick={() => navigate(`/gw/${g.id}`)}>
-                        <ArrowRight className="w-3 h-3" /> 进入管理
-                      </Button>
-                      <Button size="sm" variant="ghost" title="立即探测一次（同步等待结果）"
-                        loading={probeMutation.isPending && probingId === g.id}
-                        disabled={reloadMutation.isPending}
-                        onClick={() => onProbe(g)}>
-                        <RefreshCw className="w-3 h-3" /> 探测
-                      </Button>
-                      <Button size="sm" variant="ghost" title="远程触发该网关配置热更新"
-                        disabled={probeMutation.isPending}
-                        loading={reloadMutation.isPending && reloadMutation.variables?.id === g.id}
-                        onClick={() => reloadMutation.mutate(g)}>
-                        <RotateCw className="w-3 h-3" /> 远程 reload
-                      </Button>
-                      <Button size="sm" variant="ghost" disabled={statusMutation.isPending}
-                        onClick={() => statusMutation.mutate(g)}>
-                        {g.status === 'active' ? '暂停纳管' : '恢复纳管'}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(g)}>编辑</Button>
-                      <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50"
-                        onClick={() => setDeleting(g)}>解除纳管</Button>
-                    </div>
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        )}
-      </ListCard>
+                    {g.environment && (
+                      <span className="text-[11px] text-[#7c3aed] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5 shrink-0">
+                        {g.environment}
+                      </span>
+                    )}
+                    {enterable && (
+                      <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all shrink-0" />
+                    )}
+                  </div>
+                  {g.description && <div className="mt-1.5 text-[11px] text-slate-400 truncate pr-12">{g.description}</div>}
+
+                  <div className="mt-3 flex items-center gap-1.5 text-[12px] text-slate-500 font-mono min-w-0">
+                    <Globe className="w-3 h-3 text-slate-300 shrink-0" />
+                    <span className="truncate">{g.baseUrl.replace(/^https?:\/\//, '')}</span>
+                    <CopyButton text={g.baseUrl} title="复制完整地址" />
+                  </div>
+
+                  <div className="mt-2.5">
+                    <StatusSummary online={g.online} remote={g.remote} error={g.lastProbeError} />
+                  </div>
+                  <div className="mt-1.5 text-[11px] text-slate-400">
+                    {g.lastProbeAt ? `最近探测 ${formatDateTime(g.lastProbeAt)}` : '尚未探测'}
+                  </div>
+                </div>
+              )
+            })}
+
+            {items.length === 0 && !yamlMode && (
+              <div className="rounded-xl border border-dashed border-[#E8EDF5] p-8 text-center">
+                <div className="text-[13px] text-slate-400">暂无被纳管的网关实例</div>
+                <div className="text-[12px] text-slate-300 mt-1">登记其他 Ferry 实例的地址与管理密钥后，即可在此进入它的管理界面</div>
+                <div className="mt-4">
+                  <Button size="sm" onClick={() => setShowCreate(true)}>
+                    <Plus className="w-3 h-3" /> 纳管网关实例
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </ListCard>
+      )}
 
       {/* 创建/编辑弹窗 */}
       {showCreate && <InstanceDialog onClose={() => setShowCreate(false)} />}
@@ -326,7 +264,7 @@ export function GatewayInstancePage() {
             </AlertDialogAction>
           </AlertDialogFooter>
           {deleteMutation.error instanceof RequestError && (
-            <div className="text-[11px] text-red-600 px-6 pb-3">
+            <div className="text-[12px] text-red-600 px-6 pb-3">
               {deleteMutation.error.serverMessage}
             </div>
           )}
@@ -411,7 +349,7 @@ function InstanceDialog({ instance, onClose }: { instance?: GatewayInstance; onC
 
         <div className="px-6 py-4 space-y-4">
           {serverError && (
-            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {serverError}
             </div>
           )}
@@ -435,7 +373,7 @@ function InstanceDialog({ instance, onClose }: { instance?: GatewayInstance; onC
           <Input label="描述（可选）" placeholder="这个实例跑在哪个机房、服务哪个业务？" value={form.description}
             onChange={e => set('description', e.target.value)} />
 
-          <div className="text-[10px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
             纳管只是管理台单方面登记——被纳管的网关无感知、无需任何上报配置。登记后后台每 30 秒
             调用一次它的 /admin/status 探活，状态异常只影响展示，不影响该网关运行。
           </div>

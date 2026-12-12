@@ -81,8 +81,8 @@ function AuthGate() {
 function PageHeader() {
   return (
     <div>
-      <h1 className="text-[28px] font-bold m-0 tracking-tight" style={{ color: C.ink }}>概览</h1>
-      <p className="text-[14px] mt-1.5" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
+      <h1 className="text-[30px] font-bold m-0 tracking-tight" style={{ color: C.ink }}>概览</h1>
+      <p className="text-[15px] mt-1.5" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
     </div>
   )
 }
@@ -112,9 +112,9 @@ function KpiCard({ icon, bg, label, value, sub }: {
   return (
     <Card className="p-[18px]">
       <div className="w-10 h-10 rounded-full flex items-center justify-center mb-3" style={{ background: bg }}>{icon}</div>
-      <div className="text-[13px]" style={{ color: C.sub }}>{label}</div>
-      <div className="text-[26px] font-semibold mt-1 tracking-tight tabular-nums" style={{ color: C.ink }}>{value}</div>
-      {sub && <div className="mt-1.5 h-4 text-[11px]" style={{ color: C.sub }}>{sub}</div>}
+      <div className="text-[14px]" style={{ color: C.sub }}>{label}</div>
+      <div className="text-[28px] font-semibold mt-1 tracking-tight tabular-nums" style={{ color: C.ink }}>{value}</div>
+      {sub && <div className="mt-1.5 h-4 text-[12px]" style={{ color: C.sub }}>{sub}</div>}
     </Card>
   )
 }
@@ -122,8 +122,8 @@ function KpiCard({ icon, bg, label, value, sub }: {
 function SectionHeader({ title, sub }: { title: string; sub?: string }) {
   return (
     <div className="mb-3">
-      <h2 className="text-[16px] font-semibold m-0" style={{ color: C.ink }}>{title}</h2>
-      {sub && <p className="text-[12px] mt-0.5" style={{ color: C.sub }}>{sub}</p>}
+      <h2 className="text-[17px] font-semibold m-0" style={{ color: C.ink }}>{title}</h2>
+      {sub && <p className="text-[13px] mt-0.5" style={{ color: C.sub }}>{sub}</p>}
     </div>
   )
 }
@@ -165,7 +165,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
     return (
       <div className="space-y-4">
         <PageHeader />
-        <div className="text-center py-16 text-sm" style={{ color: C.muted }}>加载中…</div>
+        <div className="text-center py-16 text-[14px]" style={{ color: C.muted }}>加载中…</div>
       </div>
     )
   }
@@ -223,16 +223,16 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                   }]
                 }} style={{ width: 165, height: 165 }} opts={{ renderer: 'svg' }} />
                 <div className="absolute text-center">
-                  <div className="text-[20px] font-bold tabular-nums" style={{ color: C.ink }}>{fmtNum(totalServiceReq)}</div>
-                  <div className="text-[10px]" style={{ color: C.sub }}>总请求</div>
+                  <div className="text-[22px] font-bold tabular-nums" style={{ color: C.ink }}>{fmtNum(totalServiceReq)}</div>
+                  <div className="text-[11px]" style={{ color: C.sub }}>总请求</div>
                 </div>
               </div>
               <div className="flex-1 space-y-3">
                 {services.map(s => (
                   <div key={s.name} className="flex items-center gap-2.5">
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: s.color }} />
-                    <span className="text-[13px] flex-1 truncate" style={{ color: C.sub }}>{s.name}</span>
-                    <span className="text-[13px] font-semibold tabular-nums" style={{ color: C.ink }}>{(s.value / totalServiceReq * 100).toFixed(1)}%</span>
+                    <span className="text-[14px] flex-1 truncate" style={{ color: C.sub }}>{s.name}</span>
+                    <span className="text-[14px] font-semibold tabular-nums" style={{ color: C.ink }}>{(s.value / totalServiceReq * 100).toFixed(1)}%</span>
                   </div>
                 ))}
               </div>
@@ -249,7 +249,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
             </div>
           ) : (
             <div className="overflow-x-auto -mx-1">
-              <table className="w-full text-[12px]">
+              <table className="w-full text-[13px]">
                 <thead>
                   <tr className="text-left" style={{ color: C.muted }}>
                     <th className="font-medium py-1.5 px-1">时间</th>
@@ -310,8 +310,8 @@ export function Dashboard({ status, usage, config, logs, loading }: {
               return (
                 <div key={api.name} className="p-3.5 rounded-xl border" style={{ borderColor: '#F1F5F9' }}>
                   <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-medium" style={{ color: C.ink }}>{api.name}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded font-medium"
+                    <span className="text-[14px] font-medium" style={{ color: C.ink }}>{api.name}</span>
+                    <span className="text-[11px] px-2 py-0.5 rounded font-medium"
                       style={{
                         background: status?.ready ? '#ECFDF5' : '#FFF7ED',
                         color: status?.ready ? C.success : C.warning,
@@ -320,7 +320,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                       {api.protocol}
                     </span>
                   </div>
-                  <div className="text-[11px] mt-1.5" style={{ color: C.sub }}>
+                  <div className="text-[12px] mt-1.5" style={{ color: C.sub }}>
                     {api.basePath === '/' ? '根路径' : api.basePath} · {api.models.length} 个模型 · 调用 {fmtNum(req)} 次
                     {fail > 0 && <span style={{ color: C.danger }}> · 失败 {fmtNum(fail)}</span>}
                   </div>

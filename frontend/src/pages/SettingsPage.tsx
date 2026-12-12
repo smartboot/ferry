@@ -19,7 +19,7 @@ function Card({ title, icon, children, action }: {
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-[#F6F8FC] flex items-center justify-center text-[#3478F6]">{icon}</div>
-          <h2 className="text-[15px] font-semibold text-slate-800 m-0">{title}</h2>
+          <h2 className="text-[16px] font-semibold text-slate-800 m-0">{title}</h2>
         </div>
         {action}
       </div>
@@ -31,8 +31,8 @@ function Card({ title, icon, children, action }: {
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between py-2.5 border-b border-[#F1F5F9] last:border-0">
-      <span className="text-[12px] text-slate-500">{label}</span>
-      <span className="text-[12px] text-slate-800 font-medium">{children}</span>
+      <span className="text-[13px] text-slate-500">{label}</span>
+      <span className="text-[13px] text-slate-800 font-medium">{children}</span>
     </div>
   )
 }

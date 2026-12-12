@@ -155,7 +155,7 @@ export function PricingPage() {
                   onChange={e => setSearch(e.target.value)} className="pl-9" />
               </div>
               <div className="flex-1" />
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[12px] text-slate-400">
                 当前已定价 {priced.length} / {data?.items.length ?? 0} 个模型
               </span>
             </>
@@ -276,10 +276,10 @@ function PriceVersionsDialog({ model, onClose }: { model: Model; onClose: () => 
         </DialogHeader>
         <div className="px-6 py-4">
           {isLoading ? (
-            <div className="py-8 text-center text-[12px] text-slate-400">加载中…</div>
+            <div className="py-8 text-center text-[13px] text-slate-400">加载中…</div>
           ) : !prices.length ? (
             <div className="text-center py-8">
-              <div className="text-[13px] text-slate-400 mb-3">尚无价格版本</div>
+              <div className="text-[14px] text-slate-400 mb-3">尚无价格版本</div>
               <Button size="sm" onClick={() => setEditing('new')}>
                 <Plus className="w-3.5 h-3.5" /> 创建首个单价区间
               </Button>
@@ -313,13 +313,13 @@ function PriceVersionsDialog({ model, onClose }: { model: Model; onClose: () => 
                     return (
                       <TR key={p.id} className={state === 'past' ? 'opacity-50' : ''}>
                         <TD>
-                          <div className="tabular-nums text-[11px] leading-snug">
+                          <div className="tabular-nums text-[12px] leading-snug">
                             <div>{fmtRange(p.effectiveFrom)} 起</div>
                             <div className="text-slate-400">{p.effectiveTo ? `至 ${fmtRange(p.effectiveTo)}` : '（开放，直到被新区间顶替）'}</div>
                           </div>
                         </TD>
                         <TD>
-                          <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${state === 'current' ? 'text-[#24B47E]' : state === 'future' ? 'text-[#F5A623]' : 'text-slate-400'}`}>
+                          <span className={`inline-flex items-center gap-1 text-[12px] font-medium ${state === 'current' ? 'text-[#24B47E]' : state === 'future' ? 'text-[#F5A623]' : 'text-slate-400'}`}>
                             {state === 'current' && <CircleDot className="w-3 h-3" />}
                             {state === 'future' && <Clock className="w-3 h-3" />}
                             {state === 'past' && <History className="w-3 h-3" />}
@@ -350,7 +350,7 @@ function PriceVersionsDialog({ model, onClose }: { model: Model; onClose: () => 
                   })}
                 </TBody>
               </Table>
-              <p className="text-[10px] text-slate-400 mt-3 leading-relaxed">
+              <p className="text-[11px] text-slate-400 mt-3 leading-relaxed">
                 估算用<b>请求发生时刻</b>落在的区间取价——历史请求不受后续调价影响；未来区间到点自动生效。
                 红色行是<b>无价时段</b>：该时段的请求不参与成本估算，可补录。
               </p>
@@ -401,7 +401,7 @@ function CoverageBanner({ prices }: { prices: ModelPrice[] }) {
   const coverage = coverageOf(prices)
   if (coverage === 'ok') {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] px-3.5 py-2.5 text-[12px] text-[#047857] mb-3">
+      <div className="flex items-center gap-2 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] px-3.5 py-2.5 text-[13px] text-[#047857] mb-3">
         <CheckCircle2 className="w-4 h-4 shrink-0" />
         价格连续覆盖——当前生效，区间无缺口
       </div>
@@ -410,7 +410,7 @@ function CoverageBanner({ prices }: { prices: ModelPrice[] }) {
   if (coverage === 'gaps') {
     const gapCount = timelineRows(prices).filter(r => r.kind === 'gap').length
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-[12px] text-[#9a3412] mb-3">
+      <div className="flex items-center gap-2 rounded-lg border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-[13px] text-[#9a3412] mb-3">
         <TriangleAlert className="w-4 h-4 shrink-0 text-[#f59e0b]" />
         当前生效，但时间线上有 <b>{gapCount}</b> 个无价时段（红色行）——该时段的请求未参与成本估算，建议补录
       </div>
@@ -418,7 +418,7 @@ function CoverageBanner({ prices }: { prices: ModelPrice[] }) {
   }
   // current-missing
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12px] text-red-700 mb-3">
+    <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] text-red-700 mb-3">
       <TriangleAlert className="w-4 h-4 shrink-0" />
       当前时刻没有生效的单价——新请求不会参与成本估算。可把最近区间的终点延到未来，或新增当前区间
     </div>
@@ -445,10 +445,10 @@ function GapRow({ row, onFill }: { row: GapPreset; onFill: () => void }) {
       <TD colSpan={6}>
         <div className="flex items-center gap-2.5">
           <TriangleAlert className="w-3.5 h-3.5 shrink-0" />
-          <span className="tabular-nums text-[11px]">
+          <span className="tabular-nums text-[12px]">
             无价时段：{fmtRange(row.from)} → {row.to ? fmtRange(row.to) : '此后'}{days ? `（约 ${days} 天）` : ''}
           </span>
-          <span className="text-[10px] opacity-70">{note}</span>
+          <span className="text-[11px] opacity-70">{note}</span>
           <span className="flex-1" />
           <Button size="sm" variant="outline"
             className={`h-6 ${future || active ? 'border-red-200 text-red-600 hover:bg-red-50' : ''}`}
@@ -573,14 +573,14 @@ function PriceEditDialog({ model, source, preset, onDone, onClose }: {
                 options={[{ value: 'CNY', label: 'CNY 人民币' }, { value: 'USD', label: 'USD 美元' }]} />
             </div>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-400">
+          <p className="text-[12px] leading-relaxed text-slate-400">
             {preset
               ? <>起止已按缺口时段预填——落在这段里的请求<b>不会追溯补账</b>（估算在请求发生时点完成），补录只影响之后的估算口径。 </>
               : <>未来的调价把起点设为生效日即可——到点自动切换，历史请求仍按当时价格记账。 </>}
             同一模型的区间不可重叠。缓存单价留空时，缓存 token 按输入单价估算。
           </p>
           {errors.server && (
-            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {errors.server}
             </div>
           )}

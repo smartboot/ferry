@@ -128,7 +128,7 @@ export function ProviderPage() {
           <ErrorState message={errorMessage(error)} />
         ) : !pageItems.length ? (
           items.length ? (
-            <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有供应商</div>
+            <div className="text-center py-10 text-[13px] text-slate-400">当前筛选条件下没有供应商</div>
           ) : (
             <EmptyState
               icon={Server}
@@ -161,27 +161,27 @@ export function ProviderPage() {
                       <div className="font-medium text-slate-800">
                         {p.name}
                         {p.vendor && (
-                          <span className="ml-1.5 align-middle text-[10px] font-normal text-[#a78bfa] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5">
+                          <span className="ml-1.5 align-middle text-[11px] font-normal text-[#a78bfa] bg-[#F5F3FF] border border-[#EDE9FE] rounded-full px-1.5 py-0.5">
                             {p.vendor}
                           </span>
                         )}
                       </div>
-                      {p.description && <div className="text-[10px] text-slate-400 mt-0.5">{p.description}</div>}
+                      {p.description && <div className="text-[11px] text-slate-400 mt-0.5">{p.description}</div>}
                     </TD>
                     <TD><ProtocolBadge protocol={p.protocol} /></TD>
                     <TD>
-                      <span className="text-slate-600 font-mono text-[10px] flex items-center gap-0.5">
+                      <span className="text-slate-600 font-mono text-[11px] flex items-center gap-0.5">
                         <Globe className="w-3 h-3 text-slate-300" />
                         {p.baseUrl.replace(/^https?:\/\//, '')}
                         <CopyButton text={p.baseUrl} title="复制完整地址" />
                       </span>
                     </TD>
-                    <TD className="font-mono text-[10px] text-slate-500">
+                    <TD className="font-mono text-[11px] text-slate-500">
                       {p.apiKey || <span className="text-slate-300">未配置</span>}
                     </TD>
                     <TD className="text-right text-slate-500">{(p.timeoutMs / 1000).toFixed(0)}s</TD>
                     <TD><StatusBadge status={p.status} /></TD>
-                    <TD className="text-slate-400 text-[11px] tabular-nums">{formatDateTime(p.createdAt)}</TD>
+                    <TD className="text-slate-400 text-[12px] tabular-nums">{formatDateTime(p.createdAt)}</TD>
                     <TD>
                       <div className="flex justify-end gap-1">
                         {!yamlMode && p.id != null && (
@@ -233,7 +233,7 @@ export function ProviderPage() {
             </AlertDialogAction>
           </AlertDialogFooter>
           {deleteMutation.error instanceof RequestError && (
-            <div className="text-[11px] text-red-600 px-6 pb-3">
+            <div className="text-[12px] text-red-600 px-6 pb-3">
               {deleteMutation.error.serverMessage}
             </div>
           )}
@@ -327,7 +327,7 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
 
         <div className="px-6 py-4 space-y-4">
           {serverError && (
-            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            <div className="text-[12px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
               {serverError}
             </div>
           )}
@@ -363,7 +363,7 @@ function ProviderDialog({ provider, onClose }: { provider?: Provider; onClose: (
           <Input label="描述" placeholder="这个供应商用于什么业务？" value={form.description}
             onChange={e => set('description', e.target.value)} />
 
-          <div className="text-[10px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
+          <div className="text-[11px] text-slate-400 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 leading-relaxed">
             本供应商提供的大模型能力由第三方服务提供，并非由 Ferry 直接提供。使用前请自行评估该服务的适用性与可靠性，
             并确保使用行为符合相关法律法规与服务协议。
           </div>

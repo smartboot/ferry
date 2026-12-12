@@ -32,7 +32,7 @@ export function CopyButton({ text, title = '复制', label, className, onDark }:
         onClick={copy}
         title={copied ? '已复制' : failed ? '复制失败，请手动选择复制' : title}
         className={cn(
-          'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium border transition-colors shrink-0',
+          'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium border transition-colors shrink-0',
           onDark
             ? copied
               ? 'bg-emerald-500 text-white border-emerald-500'

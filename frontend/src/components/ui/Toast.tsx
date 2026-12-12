@@ -59,7 +59,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map(t => (
           <div
             key={t.id}
-            className={`flex items-start gap-2 rounded-lg border px-3.5 py-2.5 shadow-lg text-[12px] leading-relaxed ${KIND_STYLE[t.kind]}`}
+            className={`flex items-start gap-2 rounded-lg border px-3.5 py-2.5 shadow-lg text-[13px] leading-relaxed ${KIND_STYLE[t.kind]}`}
             role="status"
           >
             {KIND_ICON[t.kind]}

@@ -160,7 +160,7 @@ export function PlaygroundPage() {
         {/* ---- 左列 ---- */}
         <div className="space-y-4">
           <div className="rounded-xl border border-[#E8EDF5] bg-white shadow-sm p-5 space-y-4">
-            <h3 className="text-[15px] font-semibold m-0">请求</h3>
+            <h3 className="text-[16px] font-semibold m-0">请求</h3>
 
             <Select
               label="入口 · 模型 API"
@@ -174,7 +174,7 @@ export function PlaygroundPage() {
                 if (m) setModel(m.value)
               }}
             />
-            <div className="text-[11px] text-slate-400 mono -mt-3">{pathHint}</div>
+            <div className="text-[12px] text-slate-400 mono -mt-3">{pathHint}</div>
 
             <Select
               label="模型(公开名)"
@@ -182,7 +182,7 @@ export function PlaygroundPage() {
               value={model}
               onChange={setModel}
             />
-            <div className="text-[11px] text-slate-400 -mt-3">
+            <div className="text-[12px] text-slate-400 -mt-3">
               {cands.length} 个候选:{cands.map(c => c.service).join(' → ')}
             </div>
 
@@ -194,23 +194,23 @@ export function PlaygroundPage() {
             />
 
             <div>
-              <label className="block text-[12px] font-medium text-slate-700 mb-1.5">消息</label>
+              <label className="block text-[13px] font-medium text-slate-700 mb-1.5">消息</label>
               <textarea
-                className="w-full h-24 rounded-lg border border-[#E8EDF5] px-3 py-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] resize-y"
+                className="w-full h-24 rounded-lg border border-[#E8EDF5] px-3 py-2 text-[14px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] resize-y"
                 defaultValue="用一句话介绍 Ferry 是什么。"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[12px] font-medium text-slate-700 mb-1.5">max_tokens</label>
+                <label className="block text-[13px] font-medium text-slate-700 mb-1.5">max_tokens</label>
                 <input type="number" defaultValue={512}
-                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-[12px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
+                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
               </div>
               <div>
-                <label className="block text-[12px] font-medium text-slate-700 mb-1.5">temperature</label>
+                <label className="block text-[13px] font-medium text-slate-700 mb-1.5">temperature</label>
                 <input type="number" defaultValue={0.7} step={0.1}
-                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-[12px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
+                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-[13px] focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
               </div>
             </div>
 
@@ -220,8 +220,8 @@ export function PlaygroundPage() {
                 <div className="absolute inset-0 rounded-full bg-slate-300 transition-colors peer-checked:bg-[#3478F6]" />
                 <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
               </div>
-              <span className="text-[13px]">流式返回 (stream)</span>
-              <span className="text-[11px] text-slate-400 ml-auto">{stream ? 'SSE 模式' : 'JSON 模式'}</span>
+              <span className="text-[14px]">流式返回 (stream)</span>
+              <span className="text-[12px] text-slate-400 ml-auto">{stream ? 'SSE 模式' : 'JSON 模式'}</span>
             </label>
 
             <div className="flex gap-2">
@@ -236,29 +236,29 @@ export function PlaygroundPage() {
 
           {/* 路由预览 */}
           <div className="rounded-xl border border-[#E8EDF5] bg-white shadow-sm p-5">
-            <h3 className="text-[15px] font-semibold m-0 mb-1">路由预览</h3>
-            <p className="text-[12px] text-slate-500 mb-3">RoutePlanner 将该请求解析为有序候选链(与真实转发一致)</p>
+            <h3 className="text-[16px] font-semibold m-0 mb-1">路由预览</h3>
+            <p className="text-[13px] text-slate-500 mb-3">RoutePlanner 将该请求解析为有序候选链(与真实转发一致)</p>
             <div className="space-y-2">
               {cands.map((c, i) => (
                 <div key={c.service}>
                   {i > 0 && (
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 py-1">
+                    <div className="flex items-center gap-2 text-[12px] text-slate-400 py-1">
                       <ArrowRight className="w-3 h-3" rotate={90} /> 失败降级
                     </div>
                   )}
                   <div className="flex items-center gap-3 rounded-lg border border-[#E8EDF5] bg-slate-50 px-3 py-2.5">
-                    <div className="w-6 h-6 rounded-full bg-[#3478F6] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                    <div className="w-6 h-6 rounded-full bg-[#3478F6] text-white text-[12px] font-semibold flex items-center justify-center shrink-0">
                       {i + 1}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13px] font-semibold mono">{c.service}</div>
-                      <div className="text-[11px] text-slate-400 mono">上游模型 {c.model}</div>
+                      <div className="text-[14px] font-semibold mono">{c.service}</div>
+                      <div className="text-[12px] text-slate-400 mono">上游模型 {c.model}</div>
                     </div>
-                    <div className="text-[11px] text-slate-500">权重 {Math.round(c.weight / totalWeight * 100)}%</div>
+                    <div className="text-[12px] text-slate-500">权重 {Math.round(c.weight / totalWeight * 100)}%</div>
                   </div>
                 </div>
               ))}
-              <div className="text-center text-[11px] text-slate-400 pt-1">✓ 任一候选成功即回写</div>
+              <div className="text-center text-[12px] text-slate-400 pt-1">✓ 任一候选成功即回写</div>
             </div>
           </div>
 
@@ -266,8 +266,8 @@ export function PlaygroundPage() {
           <div className="rounded-xl border border-[#E8EDF5] bg-white shadow-sm overflow-hidden">
             <div className="flex items-center justify-between px-5 pt-4">
               <div>
-                <h3 className="text-[15px] font-semibold m-0">接入示例</h3>
-                <p className="text-[12px] text-slate-500">业务方只需把 base_url 指向 Ferry</p>
+                <h3 className="text-[16px] font-semibold m-0">接入示例</h3>
+                <p className="text-[13px] text-slate-500">业务方只需把 base_url 指向 Ferry</p>
               </div>
               <CopyButton text={snippetText} title="复制接入示例" />
             </div>
@@ -275,7 +275,7 @@ export function PlaygroundPage() {
               <div className="flex gap-0.5 border-b border-[#E8EDF5]">
                 {(['curl', 'java', 'python'] as const).map(k => (
                   <button key={k} onClick={() => setSnippetKind(k)}
-                    className={`px-3.5 py-1.5 text-[12px] border-b-2 -mb-px transition-colors ${
+                    className={`px-3.5 py-1.5 text-[13px] border-b-2 -mb-px transition-colors ${
                       snippetKind === k
                         ? 'border-[#3478F6] text-[#3478F6] font-medium'
                         : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -295,8 +295,8 @@ export function PlaygroundPage() {
         <div className="rounded-xl border border-[#E8EDF5] bg-white shadow-sm flex flex-col min-h-[560px]">
           <div className="px-5 pt-5 pb-0 flex items-center justify-between">
             <div>
-              <h3 className="text-[15px] font-semibold m-0">响应与链路</h3>
-              <p className="text-[12px] text-slate-500">
+              <h3 className="text-[16px] font-semibold m-0">响应与链路</h3>
+              <p className="text-[13px] text-slate-500">
                 {sending ? '请求进行中…'
                  : result ? `POST ${pathHint.split(' ')[1]} · model=${model}${stream ? ' · stream' : ''}`
                  : '发送后这里展示候选链瀑布、指标与原始响应'}
@@ -318,8 +318,8 @@ export function PlaygroundPage() {
           {!result && !sending && (
             <div className="text-center py-16">
               <FlaskConical className="w-10 h-10 mx-auto text-slate-200 mb-3" />
-              <div className="text-[13px] text-slate-400">尚未发送请求</div>
-              <div className="text-[11px] text-slate-300 mt-1">左侧填好请求后点「发送请求」,观察路由决策与每一跳</div>
+              <div className="text-[14px] text-slate-400">尚未发送请求</div>
+              <div className="text-[12px] text-slate-300 mt-1">左侧填好请求后点「发送请求」,观察路由决策与每一跳</div>
             </div>
           )}
 
@@ -331,7 +331,7 @@ export function PlaygroundPage() {
                 <Waterfall scenario={result} />
                 <KpiRow total={result.total} />
                 {result.note && (
-                  <div className={`mt-3 rounded-lg px-3 py-2.5 text-[12px] flex items-start gap-2 ${
+                  <div className={`mt-3 rounded-lg px-3 py-2.5 text-[13px] flex items-start gap-2 ${
                     result.note.type === 'bad'
                       ? 'bg-red-50 text-red-800 border border-red-100'
                       : 'bg-sky-50 text-sky-800 border border-sky-100'
@@ -345,7 +345,7 @@ export function PlaygroundPage() {
               <div className="flex gap-0.5 border-t border-b border-[#E8EDF5] px-4">
                 {(['content', 'raw', 'sse', 'headers'] as ViewKind[]).map(v => (
                   <button key={v} onClick={() => setRespView(v)}
-                    className={`px-3.5 py-2 text-[12px] border-b-2 -mb-px transition-colors ${
+                    className={`px-3.5 py-2 text-[13px] border-b-2 -mb-px transition-colors ${
                       respView === v
                         ? 'border-[#3478F6] text-[#3478F6] font-medium'
                         : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -381,7 +381,7 @@ function Waterfall({ scenario }: { scenario: Scenario }) {
           <div key={i} className="flex items-center gap-2.5">
             <div className="w-[180px] shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-[12px] font-medium">{r.label}</span>
+                <span className="text-[13px] font-medium">{r.label}</span>
                 {r.status != null && (
                   <Badge variant={r.status < 400 ? 'success' : 'destructive'}>{r.status}</Badge>
                 )}
@@ -391,7 +391,7 @@ function Waterfall({ scenario }: { scenario: Scenario }) {
             <div className="flex-1 h-5 bg-slate-100 rounded relative overflow-hidden">
               <div className="absolute top-0.5 bottom-0.5 rounded" style={{ left: 0, width: `${pct}%`, background: color }} />
             </div>
-            <div className="w-[70px] text-right text-[12px] text-slate-500 tabular-nums">{r.ms} ms</div>
+            <div className="w-[70px] text-right text-[13px] text-slate-500 tabular-nums">{r.ms} ms</div>
           </div>
         )
       })}
@@ -412,9 +412,9 @@ function KpiRow({ total }: { total: Scenario['total'] }) {
     <div className="grid grid-cols-5 gap-0 mt-3 -mx-2">
       {items.map((it, i) => (
         <div key={i} className={`px-3 py-2.5 rounded-lg bg-slate-50 ${i > 0 ? 'ml-2' : ''}`}>
-          <div className="text-[11px] text-slate-500">{it.k}</div>
-          <div className="text-[17px] font-semibold mt-0.5 tabular-nums tracking-tight">
-            {it.v}{it.unit && <span className="text-[11px] text-slate-400 font-normal ml-0.5">{it.unit}</span>}
+          <div className="text-[12px] text-slate-500">{it.k}</div>
+          <div className="text-[18px] font-semibold mt-0.5 tabular-nums tracking-tight">
+            {it.v}{it.unit && <span className="text-[12px] text-slate-400 font-normal ml-0.5">{it.unit}</span>}
           </div>
         </div>
       ))}
@@ -433,19 +433,19 @@ function ProgressStages() {
   return (
     <div className="px-5 py-6 space-y-2.5">
       {stages.map((s, i) => (
-        <div key={i} className="flex items-center gap-2.5 text-[12px]">
+        <div key={i} className="flex items-center gap-2.5 text-[13px]">
           <div className={`w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center shrink-0 ${
             s.state === 'done'  ? 'border-[#24B47E] bg-[#24B47E]' :
             s.state === 'doing' ? 'border-[#3478F6]' :
             'border-slate-200'
           }`}>
-            {s.state === 'done' && <span className="text-white text-[9px] font-bold">✓</span>}
+            {s.state === 'done' && <span className="text-white text-[10px] font-bold">✓</span>}
             {s.state === 'doing' && <span className="w-2 h-2 rounded-full bg-[#3478F6] animate-pulse" />}
           </div>
           <span className={s.state === 'done' ? 'text-slate-500' : s.state === 'doing' ? 'text-slate-700' : 'text-slate-300'}>
             {s.label}
           </span>
-          {s.ms && <span className="ml-auto text-[11px] text-slate-400 tabular-nums">{s.ms} ms</span>}
+          {s.ms && <span className="ml-auto text-[12px] text-slate-400 tabular-nums">{s.ms} ms</span>}
         </div>
       ))}
     </div>
@@ -493,7 +493,7 @@ ${body}`}</pre>
     return <SseDemo model={model} />
   }
   if (view === 'sse' && !stream) {
-    return <div className="text-[12px] text-slate-400 text-center py-8">stream 模式开启后,此处展示 SSE 事件流</div>
+    return <div className="text-[13px] text-slate-400 text-center py-8">stream 模式开启后,此处展示 SSE 事件流</div>
   }
   // content
   if (!resp) {

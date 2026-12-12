@@ -13,7 +13,7 @@ interface PaginationProps {
 export function Pagination({ page, pageCount, total, onChange }: PaginationProps) {
   if (total === 0) return null
   return (
-    <div className="flex items-center justify-end gap-2 pt-4 mt-1 border-t border-slate-50 text-[11px] text-slate-400">
+    <div className="flex items-center justify-end gap-2 pt-4 mt-1 border-t border-slate-50 text-[12px] text-slate-400">
       <span>共 {total} 条</span>
       <Button
         size="icon"

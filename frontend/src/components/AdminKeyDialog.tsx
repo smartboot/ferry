@@ -63,7 +63,7 @@ export function AdminKeyDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             onChange={e => setValue(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') save() }}
           />
-          <p className="text-[11px] leading-relaxed text-slate-400">
+          <p className="text-[12px] leading-relaxed text-slate-400">
             密钥来自 ferry.yaml 的 <code className="text-slate-500">admin.api-keys</code>，
             保存在浏览器 localStorage，仅用于本管理台的接口鉴权。
           </p>
