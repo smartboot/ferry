@@ -168,8 +168,6 @@ CREATE TABLE IF NOT EXISTS gateway_instances (
     -- 环境标签（prod/test/dev…）：纯管理元数据，便于分组展示
     environment         VARCHAR(100),
     description         VARCHAR(1024),
-    -- active | disabled：disabled = 暂停纳管（不再探活，保留登记）
-    status              VARCHAR(20) NOT NULL DEFAULT 'active',
     -- 最近一次探测结果（手动或后台轮询写入）
     last_probe_at       TIMESTAMP,
     last_probe_ok       BOOLEAN,
@@ -179,7 +177,9 @@ CREATE TABLE IF NOT EXISTS gateway_instances (
     created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS gateway_instances_by_status ON gateway_instances(status);
+-- 早期版本的 status（active|disabled 暂停纳管）已删除：纳管只有"登记/解除"两态。
+-- 存量库幂等迁移。
+ALTER TABLE gateway_instances DROP COLUMN IF EXISTS status;
 
 CREATE INDEX IF NOT EXISTS api_key_grants_by_api ON api_key_grants(api_id);
 

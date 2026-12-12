@@ -158,7 +158,7 @@ export function GatewayInstancePage() {
 
             {/* ---- 被纳管实例卡片 ---- */}
             {items.map(g => {
-              const enterable = g.online && g.status === 'active'
+              const enterable = g.online
               return (
                 <div
                   key={g.id}

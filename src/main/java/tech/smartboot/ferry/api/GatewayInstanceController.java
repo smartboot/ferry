@@ -33,7 +33,7 @@ import java.util.List;
  *   <li>远程触发实例配置热更新（POST {id}/reload，透传远端 /admin/reload 响应）。</li>
  * </ul>
  * 纳管是纯管理面数据：不进 FerryConfig 快照、不触发本地热更新（实例不是上游 provider，
- * 与数据面路由无关）。禁用（disable）= 暂停轮询探活，登记保留。
+ * 与数据面路由无关）。
  * <p>
  * adminKey 与 provider 的 api-key 同一口径：AES-256-GCM 加密落库、接口层永不回显、
  * 更新时留空不覆盖（COALESCE）。
@@ -53,16 +53,12 @@ public class GatewayInstanceController implements AdminSecured {
 
     /**
      * {@code GET /api/v1/gateway-instances}：列表（含最近一次探测结果与远端状态快照）。
-     * name/environment/status 均为可选过滤；不发探测（读的是轮询/上次手动探测的落库结果）。
+     * name/environment 均为可选过滤；不发探测（读的是轮询/上次手动探测的落库结果）。
      */
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.GET)
-    public JSONObject list(@Param("status") String status, @Param("name") String name,
-                           @Param("environment") String environment) {
+    public JSONObject list(@Param("name") String name, @Param("environment") String environment) {
         requireDbMode();
         List<GatewayInstance> instances = gatewayInstanceMapper.selectAll();
-        if (status != null && !status.isEmpty()) {
-            instances = filter(instances, i -> status.equals(i.getStatus()));
-        }
         if (environment != null && !environment.isEmpty()) {
             instances = filter(instances, i -> environment.equals(i.getEnvironment()));
         }
@@ -175,7 +171,7 @@ public class GatewayInstanceController implements AdminSecured {
 
         GatewayInstance fresh = gatewayInstanceMapper.selectById(id);
         // 地址/密钥可能变了：更新后重新探测，让列表立即反映真实可达性
-        if (fresh != null && "active".equals(fresh.getStatus())) {
+        if (fresh != null) {
             probeQuietly(fresh);
         }
         return toJson(fresh);
@@ -192,34 +188,6 @@ public class GatewayInstanceController implements AdminSecured {
         JSONObject response = new JSONObject();
         response.put("message", "已解除纳管: " + existing.getName());
         return response;
-    }
-
-    // ------------------------------------------------------------------ 启用/禁用
-
-    /**
-     * {@code POST /api/v1/gateway-instances/{id}/enable}：恢复纳管（重新参与轮询）。
-     */
-    @RequestMapping(value = "/gateway-instances/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id) {
-        requireDbMode();
-        GatewayInstance existing = requireInstance(id);
-        gatewayInstanceMapper.updateStatus(id, "active");
-        JSONObject r = new JSONObject();
-        r.put("message", "已恢复纳管（重新参与探活轮询）: " + existing.getName());
-        return r;
-    }
-
-    /**
-     * {@code POST /api/v1/gateway-instances/{id}/disable}：暂停纳管（停止轮询，登记保留）。
-     */
-    @RequestMapping(value = "/gateway-instances/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id) {
-        requireDbMode();
-        GatewayInstance existing = requireInstance(id);
-        gatewayInstanceMapper.updateStatus(id, "disabled");
-        JSONObject r = new JSONObject();
-        r.put("message", "已暂停纳管（停止探活，登记保留）: " + existing.getName());
-        return r;
     }
 
     // ------------------------------------------------------------------ 探测 / 远程 reload / CRUD 透传
@@ -277,9 +245,6 @@ public class GatewayInstanceController implements AdminSecured {
     public Object relay(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
         GatewayInstance instance = requireInstance(id);
-        if (!"active".equals(instance.getStatus())) {
-            throw new HttpException(HttpStatus.CONFLICT, "实例已暂停纳管，恢复后再操作: " + instance.getName());
-        }
 
         String method = body.getString("method");
         String path = body.getString("path");
@@ -387,7 +352,6 @@ public class GatewayInstanceController implements AdminSecured {
         json.put("adminKeyConfigured", instance.getAdminKeyEncrypted() != null);
         json.put("environment", instance.getEnvironment());
         json.put("description", instance.getDescription());
-        json.put("status", instance.getStatus());
         json.put("lastProbeAt", instance.getLastProbeAt() == null ? null : instance.getLastProbeAt().toString());
         json.put("online", instance.getLastProbeOk() != null && instance.getLastProbeOk());
         json.put("lastProbeError", instance.getLastProbeError());

@@ -570,8 +570,6 @@ export interface GatewayInstance {
   adminKeyConfigured: boolean
   environment?: string | null
   description?: string | null
-  /** active | disabled：disabled = 暂停纳管（停止探活轮询，登记保留） */
-  status: string
   lastProbeAt?: string | null
   online: boolean
   lastProbeError?: string | null
@@ -590,18 +588,19 @@ export interface GatewayInstanceBody {
 
 export const gatewayInstancesApi = {
   /** 列表（读最近一次探测落库结果；页面 15s 自动轮询展示后台 30s 探活的新鲜度） */
-  list: (params?: { status?: string; name?: string; environment?: string }) =>
+  list: (params?: { name?: string; environment?: string }) =>
     api.get<ListResponse<GatewayInstance>>(withParams('/api/v1/gateway-instances', params)),
   create: (body: GatewayInstanceBody) =>
     api.post<GatewayInstance & { message?: string }>('/api/v1/gateway-instances', body),
   update: (id: number, body: Partial<GatewayInstanceBody>) =>
     api.put<GatewayInstance>(`/api/v1/gateway-instances/${id}`, body),
   remove: (id: number) => api.del<{ message: string }>(`/api/v1/gateway-instances/${id}`),
-  enable: (id: number) => api.post<{ message: string }>(`/api/v1/gateway-instances/${id}/enable`),
-  disable: (id: number) => api.post<{ message: string }>(`/api/v1/gateway-instances/${id}/disable`),
   /** 手动探测一次（同步返回最新探测结果；离线不报错——体现在 online 字段里） */
   probe: (id: number) => api.post<GatewayInstance>(`/api/v1/gateway-instances/${id}/probe`),
   /** 远程触发该网关配置热更新（透传远端 /admin/reload 响应） */
   reload: (id: number) =>
     api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/api/v1/gateway-instances/${id}/reload`),
+  /** CRUD 透传：{method, path, body} 转发到该实例的 OpenAPI（path 需在资源白名单内） */
+  relay: (id: number, payload: { method: string; path: string; body?: unknown }) =>
+    api.post<unknown>(`/api/v1/gateway-instances/${id}/relay`, payload),
 }
