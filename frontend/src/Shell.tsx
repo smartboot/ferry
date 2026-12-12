@@ -1,32 +1,78 @@
-import { useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity } from 'lucide-react'
-import { hasAdminKey } from './api'
+import { useEffect, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity, Server, X } from 'lucide-react'
+import { gatewayInstancesApi, hasAdminKey, setManagedScope } from './api'
 import { AdminKeyDialog } from './components/AdminKeyDialog'
 
 interface NavItem { to: string; name: string; icon: typeof Home; demo?: boolean }
 
-const NAV: { section: string; items: NavItem[] }[] = [
-  { section: '', items: [
+/**
+ * 侧栏导航。业务区（模型 API / 供应商 / 消费者 / 模型单价）只在进入某个网关的
+ * 管理界面后出现——入口是「网关实例」页（本网关置顶固定行 + 各被纳管实例的
+ * 「进入管理」）。URL 形态 /gw/:gw/...（gw = 'self' | 实例 id）是作用域的权威来源。
+ */
+const NAV: { section: (gw: string | null) => string | null; items: (gw: string | null) => NavItem[] }[] = [
+  { section: () => null, items: () => [
     { to: '/',            name: '首页',      icon: Home },
+    { to: '/gateways',    name: '网关实例',  icon: Server },
   ]},
-  { section: '业务', items: [
-    { to: '/routing',     name: '模型 API',  icon: Network },
-    { to: '/services',    name: '供应商',  icon: Cpu },
-    { to: '/keys',        name: '消费者',  icon: KeyRound },
+  { section: gw => gw != null ? '网关管理' : null, items: gw => gw == null ? [] : [
+    { to: `/gw/${gw}/routing`,  name: '模型 API',  icon: Network },
+    { to: `/gw/${gw}/services`, name: '供应商',    icon: Cpu },
+    { to: `/gw/${gw}/keys`,     name: '消费者',    icon: KeyRound },
+    { to: `/gw/${gw}/pricing`,  name: '模型单价',  icon: Coins },
+  ]},
+  { section: () => '系统', items: () => [
     { to: '/playground',  name: '试调用',     icon: FlaskConical, demo: true },
-  ]},
-  { section: '系统', items: [
-    { to: '/pricing',     name: '模型单价',  icon: Coins },
     { to: '/troubleshoot', name: '值班排障',  icon: Activity, demo: true },
-    { to: '/settings',    name: '系统设置',  icon: Settings },
+    { to: '/settings',    name: '系统设置',   icon: Settings },
   ]},
 ]
+
+/** 当前 URL 的网关上下文：null = 未进入；'self' = 本网关；数字串 = 被纳管实例 id */
+function currentGateway(pathname: string): string | null {
+  const m = pathname.match(/^\/gw\/([^/]+)/)
+  return m ? m[1] : null
+}
 
 export function Shell() {
   const [keyDialogOpen, setKeyDialogOpen] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
+  const queryClient = useQueryClient()
   const keyReady = hasAdminKey()
+
+  const gw = currentGateway(location.pathname)
+
+  // 实例名解析（业务区标题与顶栏 chip 显示用）；本网关不需要实例列表
+  const { data: instancesData } = useQuery({
+    queryKey: ['gateway-instances'],
+    queryFn: () => gatewayInstancesApi.list(),
+    enabled: gw != null && gw !== 'self',
+  })
+  const currentInstance = gw != null && gw !== 'self'
+    ? instancesData?.items.find(g => String(g.id) === gw) ?? null
+    : null
+  const gwName = gw == null ? null : gw === 'self' ? '本网关' : (currentInstance?.name ?? '实例')
+
+  // URL 是作用域权威来源：驱动 api 层的 relay 转发；变化时清查询缓存（资源页
+  // queryKey 不含作用域，清缓存保证换网关后立即拉新数据）
+  const prevGw = useRef(gw)
+  useEffect(() => {
+    if (prevGw.current !== gw) {
+      prevGw.current = gw
+      queryClient.removeQueries()
+    }
+    setManagedScope(gw != null && gw !== 'self' ? Number(gw) : null)
+  }, [gw])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 进入的实例已被解除纳管 → 回到实例列表（宁可不展示错源的数据）
+  useEffect(() => {
+    if (gw != null && gw !== 'self' && instancesData != null && !currentInstance) {
+      navigate('/gateways', { replace: true })
+    }
+  }, [instancesData])  // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="flex h-screen relative overflow-hidden bg-[#f6f8fc]">
@@ -69,37 +115,46 @@ export function Shell() {
         </div>
 
         <nav className="px-3 pt-2 flex-1 overflow-y-auto">
-          {NAV.map((g, gi) => (
-            <div key={gi} className="mb-2">
-              {g.section && <div className="text-[10px] text-[#9aa8bd] px-3 mb-1 font-medium uppercase tracking-wider">{g.section}</div>}
-              {g.items.map(i => (
-                <NavLink
-                  key={i.to}
-                  to={i.to}
-                  end={i.to === '/'}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-3 py-[9px] rounded-lg text-[14px] mb-0.5 transition-all ${
-                      isActive
-                        ? 'bg-[#3478F6] text-white font-medium'
-                        : 'text-[#71809a] hover:bg-[#f6f8fc] hover:text-[#18243b]'
-                    }`
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <i.icon className="w-[18px] h-[18px]" />
-                      <span>{i.name}</span>
-                      {i.demo && (
-                        <span className={`ml-auto text-[9px] px-1.5 py-0.5 rounded ${
-                          isActive ? 'bg-white/25 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                        }`}>演示</span>
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              ))}
-            </div>
-          ))}
+          {NAV.map((g, gi) => {
+            const section = g.section(gw)
+            const items = g.items(gw)
+            if (section == null && items.length === 0) return null
+            return (
+              <div key={gi} className="mb-2">
+                {section && (
+                  <div className="text-[10px] text-[#9aa8bd] px-3 mb-1 font-medium uppercase tracking-wider truncate" title={gwName ?? section}>
+                    {section === '网关管理' && gwName ? `${section} · ${gwName}` : section}
+                  </div>
+                )}
+                {items.map(i => (
+                  <NavLink
+                    key={i.to}
+                    to={i.to}
+                    end={i.to === '/'}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 px-3 py-[9px] rounded-lg text-[14px] mb-0.5 transition-all ${
+                        isActive
+                          ? 'bg-[#3478F6] text-white font-medium'
+                          : 'text-[#71809a] hover:bg-[#f6f8fc] hover:text-[#18243b]'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <i.icon className="w-[18px] h-[18px]" />
+                        <span>{i.name}</span>
+                        {i.demo && (
+                          <span className={`ml-auto text-[9px] px-1.5 py-0.5 rounded ${
+                            isActive ? 'bg-white/25 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}>演示</span>
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
+            )
+          })}
         </nav>
 
         {/* 侧栏底部：管理密钥状态（真实状态，点击设置） */}
@@ -128,6 +183,24 @@ export function Shell() {
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
         <header className="h-[56px] shrink-0 bg-white/60 backdrop-blur-xl border-b border-[#e8edf5] flex items-center px-6 gap-4">
           <div className="flex-1" />
+          {/* 网关上下文 chip：进入网关管理后显示，退出回实例列表 */}
+          {gw != null && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#dbeafe] bg-[#EFF6FF] text-[12px]"
+              title="正在维护的网关（资源页的数据源）">
+              <Server className="w-3.5 h-3.5 text-[#3478F6]" />
+              <span className="font-medium text-[#1e40af] max-w-[180px] truncate">{gwName}</span>
+              {gw !== 'self' && (
+                <span className={`w-1.5 h-1.5 rounded-full ${currentInstance?.online ? 'bg-[#24B47E]' : 'bg-[#EF4444]'}`} />
+              )}
+              <button
+                onClick={() => navigate('/gateways')}
+                className="ml-1 w-5 h-5 flex items-center justify-center rounded hover:bg-[#dbeafe] text-[#1e40af]/60 hover:text-[#1e40af] transition-colors"
+                title="退出网关管理，返回实例列表"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
           {!keyReady && (
             <button
               onClick={() => setKeyDialogOpen(true)}

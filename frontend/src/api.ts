@@ -63,14 +63,24 @@ export class RequestError extends Error {
 }
 
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
+  // 网关作用域转发：选中被纳管实例时，资源请求经管理台 relay 透传到该实例的 OpenAPI
+  //（浏览器不能直连远端——admin key 不能进前端）
+  let target = path
+  let sendMethod = method
+  let sendBody = body
+  if (managedScope != null && isRelayable(path)) {
+    target = `/api/v1/gateway-instances/${managedScope}/relay`
+    sendMethod = 'POST'
+    sendBody = { method, path, body: body ?? null }
+  }
   const key = effectiveKey()
-  const r = await fetch(path, {
-    method,
+  const r = await fetch(target, {
+    method: sendMethod,
     headers: {
       ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(sendBody !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(sendBody !== undefined ? { body: JSON.stringify(sendBody) } : {}),
   })
 
   const text = await r.text()
@@ -86,6 +96,38 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
     throw new RequestError(r.status, serverMsg ?? `${r.status} ${r.statusText}`, serverMsg)
   }
   return json as T
+}
+
+// ---------------------------------------------------------------------------
+// 网关作用域（多网关资源维护）：
+//   null    = 本网关（默认，资源请求走本管理台 /api/v1/*）
+//   number  = 被纳管实例 id（资源请求经 /gateway-instances/{id}/relay 透传到它的 OpenAPI）
+// 作用域只影响资源白名单路径（与后端 assertRelayPath 同口径）；首页/用量/设置等
+// 管理台自身数据永远读本网关。localStorage 不参与（由 Shell 持久化并驱动这里）。
+// ---------------------------------------------------------------------------
+
+let managedScope: number | null = null
+
+export function getManagedScope(): number | null {
+  return managedScope
+}
+
+export function setManagedScope(id: number | null): void {
+  managedScope = id
+}
+
+/** 可转发路径（与后端白名单同口径：providers/models/model-apis/api-keys/model-prices） */
+const RELAYABLE_PREFIXES = [
+  '/api/v1/providers',
+  '/api/v1/models',
+  '/api/v1/model-apis',
+  '/api/v1/api-keys',
+  '/api/v1/model-prices',
+]
+
+function isRelayable(path: string): boolean {
+  const clean = path.split('?')[0]
+  return RELAYABLE_PREFIXES.some(p => clean === p || clean.startsWith(p + '/'))
 }
 
 export const api = {
@@ -511,4 +553,55 @@ export const modelApisApi = {
   remove: (id: number) => api.del<{ message: string }>(`/api/v1/model-apis/${id}`),
   enable: (id: number) => api.post<{ message: string }>(`/api/v1/model-apis/${id}/enable`),
   disable: (id: number) => api.post<{ message: string }>(`/api/v1/model-apis/${id}/disable`),
+}
+
+// ---------------------------------------------------------------------------
+// 网关实例纳管（管理台通过各网关的 OpenAPI 主动对接：探活 + 远程热更新）
+// ---------------------------------------------------------------------------
+
+/** 被纳管网关 /admin/status 的快照（与本管理台自身的 AdminStatus 同构） */
+export type RemoteGatewayStatus = AdminStatus
+
+export interface GatewayInstance {
+  id: number
+  name: string
+  baseUrl: string
+  /** 管理密钥已登记（加密落库，永不回显） */
+  adminKeyConfigured: boolean
+  environment?: string | null
+  description?: string | null
+  /** active | disabled：disabled = 暂停纳管（停止探活轮询，登记保留） */
+  status: string
+  lastProbeAt?: string | null
+  online: boolean
+  lastProbeError?: string | null
+  remote?: RemoteGatewayStatus | null
+  createdAt?: string | null
+}
+
+export interface GatewayInstanceBody {
+  name: string
+  baseUrl: string
+  /** 编辑时留空 = 保留原密钥 */
+  adminKey?: string | null
+  environment?: string | null
+  description?: string | null
+}
+
+export const gatewayInstancesApi = {
+  /** 列表（读最近一次探测落库结果；页面 15s 自动轮询展示后台 30s 探活的新鲜度） */
+  list: (params?: { status?: string; name?: string; environment?: string }) =>
+    api.get<ListResponse<GatewayInstance>>(withParams('/api/v1/gateway-instances', params)),
+  create: (body: GatewayInstanceBody) =>
+    api.post<GatewayInstance & { message?: string }>('/api/v1/gateway-instances', body),
+  update: (id: number, body: Partial<GatewayInstanceBody>) =>
+    api.put<GatewayInstance>(`/api/v1/gateway-instances/${id}`, body),
+  remove: (id: number) => api.del<{ message: string }>(`/api/v1/gateway-instances/${id}`),
+  enable: (id: number) => api.post<{ message: string }>(`/api/v1/gateway-instances/${id}/enable`),
+  disable: (id: number) => api.post<{ message: string }>(`/api/v1/gateway-instances/${id}/disable`),
+  /** 手动探测一次（同步返回最新探测结果；离线不报错——体现在 online 字段里） */
+  probe: (id: number) => api.post<GatewayInstance>(`/api/v1/gateway-instances/${id}/probe`),
+  /** 远程触发该网关配置热更新（透传远端 /admin/reload 响应） */
+  reload: (id: number) =>
+    api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/api/v1/gateway-instances/${id}/reload`),
 }

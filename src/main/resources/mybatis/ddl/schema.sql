@@ -155,6 +155,32 @@ CREATE TABLE IF NOT EXISTS api_key_grants (
     FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
 );
 
+-- 网关实例（实例纳管）：管理台登记各网关实例的 OpenAPI 地址与管理密钥，
+-- 主动调它们的 /admin/status 探活、/admin/reload 远程热更新。
+-- 本表只存在于"充当管理台"的实例上；被纳管的网关无感知（不要求任何上报逻辑）。
+-- 实例纳管是纯管理面数据，不参与数据面路由，不进 FerryConfig 快照。
+CREATE TABLE IF NOT EXISTS gateway_instances (
+    id                  BIGINT AUTO_INCREMENT PRIMARY KEY,
+    name                VARCHAR(255) NOT NULL UNIQUE,
+    base_url            VARCHAR(1024) NOT NULL,
+    -- 该实例 admin.api-keys 之一（AES-256-GCM 加密，接口层永不回显）
+    admin_key_encrypted VARCHAR(2048),
+    -- 环境标签（prod/test/dev…）：纯管理元数据，便于分组展示
+    environment         VARCHAR(100),
+    description         VARCHAR(1024),
+    -- active | disabled：disabled = 暂停纳管（不再探活，保留登记）
+    status              VARCHAR(20) NOT NULL DEFAULT 'active',
+    -- 最近一次探测结果（手动或后台轮询写入）
+    last_probe_at       TIMESTAMP,
+    last_probe_ok       BOOLEAN,
+    last_probe_error    VARCHAR(1024),
+    -- 被纳管网关 /admin/status 返回的 JSON 快照原文
+    remote_status       VARCHAR(2048),
+    created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS gateway_instances_by_status ON gateway_instances(status);
+
 CREATE INDEX IF NOT EXISTS api_key_grants_by_api ON api_key_grants(api_id);
 
 CREATE INDEX IF NOT EXISTS api_keys_by_hash ON api_keys(key_hash);
