@@ -145,6 +145,8 @@ export interface AdminUpstreamUsage {
   model: string
   promptTokens: number
   completionTokens: number
+  cacheWriteTokens?: number
+  cacheReadTokens?: number
   estimatedCost: number
   currency: string | null
 }
@@ -184,6 +186,8 @@ export interface AdminRequestEntry {
   durationMs: number
   promptTokens?: number
   completionTokens?: number
+  cacheWriteTokens?: number
+  cacheReadTokens?: number
   estimatedCost?: number
 }
 
@@ -245,13 +249,32 @@ export interface Model {
   displayName?: string
   modelType?: string
   contextLength?: number
-  /** 每百万 prompt tokens 单价；null = 未定价（成本估算跳过） */
+  /** 当前生效区间的每百万 prompt tokens 单价；null = 未定价（成本估算跳过） */
   inputPrice?: number | null
-  /** 每百万 completion tokens 单价；null = 未定价 */
+  /** 当前生效区间的每百万 completion tokens 单价 */
   outputPrice?: number | null
+  /** 当前生效区间的缓存写入单价（null = 按输入单价估算） */
+  cacheWritePrice?: number | null
+  /** 当前生效区间的缓存读取单价（null = 按输入单价估算） */
+  cacheReadPrice?: number | null
   /** 币种口径（CNY/USD…，展示分组用） */
   currency?: string | null
+  /** 该模型的价格版本数（区间数） */
+  priceVersions?: number
   status: string
+}
+
+/** 一条单价区间（model_prices 表）。from 含、to 不含；to null = 开放 */
+export interface ModelPrice {
+  id: number
+  modelId: number
+  inputPrice: number | null
+  outputPrice: number | null
+  cacheWritePrice?: number | null
+  cacheReadPrice?: number | null
+  currency: string
+  effectiveFrom: string
+  effectiveTo: string | null
 }
 
 export interface RouteStrategy {
@@ -371,10 +394,20 @@ export interface ModelBody {
   modelType?: string | null
   contextLength?: number | null
   status?: string
-  /** 定价分支：传任一价格键即进入（null = 清除定价，不传 = 不动） */
-  inputPrice?: number | null
-  outputPrice?: number | null
-  currency?: string | null
+}
+
+/** 单价区间提交体：价格 null = 该区间未定价（退出估算）；
+ * cache 两价 null = 按输入单价估算缓存 token */
+export interface ModelPriceBody {
+  inputPrice: number | null
+  outputPrice: number | null
+  cacheWritePrice?: number | null
+  cacheReadPrice?: number | null
+  currency: string
+  /** ISO-8601 带时区（必填） */
+  effectiveFrom: string
+  /** null = 开放区间 */
+  effectiveTo: string | null
 }
 
 export const modelsApi = {
@@ -384,6 +417,13 @@ export const modelsApi = {
   update: (id: number, body: ModelBody) =>
     api.put<Model & { message: string }>(`/api/v1/models/${id}`, body),
   remove: (id: number) => api.del<{ message: string }>(`/api/v1/models/${id}`),
+  prices: (modelId: number) => api.get<ListResponse<ModelPrice>>(`/api/v1/models/${modelId}/prices`),
+  createPrice: (modelId: number, body: ModelPriceBody) =>
+    api.post<ModelPrice & { message: string }>(`/api/v1/models/${modelId}/prices`, body),
+  updatePrice: (priceId: number, body: ModelPriceBody) =>
+    api.put<ModelPrice & { message: string }>(`/api/v1/model-prices/${priceId}`, body),
+  removePrice: (priceId: number) =>
+    api.del<{ message: string }>(`/api/v1/model-prices/${priceId}`),
 }
 
 export interface ApiKeyBody {

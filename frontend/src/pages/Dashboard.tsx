@@ -275,8 +275,12 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                         <span className="font-medium" style={{ color: e.status < 400 ? STATUS_OK : STATUS_FAIL }}>{e.status}</span>
                       </td>
                       <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>{e.durationMs} ms</td>
-                      <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>
+                      <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}
+                        title={(e.cacheWriteTokens || e.cacheReadTokens)
+                          ? `缓存写入 ${e.cacheWriteTokens ?? 0} · 缓存读取 ${e.cacheReadTokens ?? 0}`
+                          : undefined}>
                         {e.promptTokens != null ? `${e.promptTokens}/${e.completionTokens}` : '—'}
+                        {e.cacheReadTokens ? <span className="text-[#35C9C1]"> ⚡{e.cacheReadTokens}</span> : null}
                       </td>
                       <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>
                         {e.estimatedCost != null

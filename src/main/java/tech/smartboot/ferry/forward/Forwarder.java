@@ -220,7 +220,7 @@ public final class Forwarder {
                                     }
                                     long[] usage = relay.usage();
                                     if (usage != null) {
-                                        ctx.usageTokens(usage[0], usage[1]);
+                                        ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
                                     }
                                 }
                                 if (end) {
@@ -461,16 +461,24 @@ public final class Forwarder {
         if (usage == null) {
             return;
         }
-        Long prompt = usage.getLong("prompt_tokens");
-        Long completion = usage.getLong("completion_tokens");
-        if (prompt == null && completion == null) {
-            prompt = usage.getLong("input_tokens");
-            completion = usage.getLong("output_tokens");
-        }
-        if (prompt == null && completion == null) {
+        // OpenAI 形状（prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens）
+        long[] tokens = tech.smartboot.ferry.protocol.adapter.StreamRelay.openAiUsageOf(usage);
+        if (tokens != null) {
+            ctx.usageTokens(tokens[0], tokens[1], tokens[2], tokens[3]);
             return;
         }
-        ctx.usageTokens(prompt == null ? 0 : prompt, completion == null ? 0 : completion);
+        // Anthropic 形状（input_tokens / output_tokens / cache_creation / cache_read）：
+        // input_tokens 不含缓存部分，总输入 = 三者相加
+        Long input = usage.getLong("input_tokens");
+        Long output = usage.getLong("output_tokens");
+        if (input == null && output == null) {
+            return;
+        }
+        long[] cache = tech.smartboot.ferry.protocol.adapter.StreamRelay.anthropicInputUsageOf(usage);
+        if (cache == null) {
+            cache = new long[]{input == null ? 0 : input, 0, 0};
+        }
+        ctx.usageTokens(cache[0], output == null ? 0 : output, cache[1], cache[2]);
     }
 
     private static int indexOf(byte[] haystack, byte[] needle) {
@@ -510,7 +518,8 @@ public final class Forwarder {
         if (usageMetrics != null) {
             usageMetrics.requestCompleted(ctx.info.api(), ctx.info.model(), ctx.info.keyHash(),
                     ctx.currentService(), ctx.upstreamModel(), status, ctx.durationMs(),
-                    ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens());
+                    ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(),
+                    ctx.cacheWriteTokens(), ctx.cacheReadTokens());
         }
         LOGGER.info("access: api=" + ctx.info.api() + " model=" + ctx.info.model()
                 + " key=" + (ctx.info.keyHash() == null ? "-" : ctx.info.keyHash())

@@ -55,6 +55,27 @@ ALTER TABLE models ADD COLUMN IF NOT EXISTS input_price NUMERIC(12,6);
 ALTER TABLE models ADD COLUMN IF NOT EXISTS output_price NUMERIC(12,6);
 ALTER TABLE models ADD COLUMN IF NOT EXISTS currency VARCHAR(8) DEFAULT 'CNY';
 
+-- 模型单价版本（生效时间区间）：价格会变，历史请求按发生时刻的价格记账，
+-- 未来的调价可提前录入（到点自动生效）。同一模型区间不可重叠。
+-- models.input_price 等列是上一版遗留口径，启动时一次性迁移为开放区间行后不再使用。
+CREATE TABLE IF NOT EXISTS model_prices (
+    id                BIGINT AUTO_INCREMENT PRIMARY KEY,
+    model_id          BIGINT NOT NULL,
+    input_price       NUMERIC(12,6),
+    output_price      NUMERIC(12,6),
+    -- 缓存写入（Anthropic cache creation）：每百万 tokens 单价；NULL = 按输入单价估算
+    cache_write_price NUMERIC(12,6),
+    -- 缓存读取（OpenAI cached_tokens / Anthropic cache read）：NULL = 按输入单价估算
+    cache_read_price  NUMERIC(12,6),
+    currency          VARCHAR(8) NOT NULL DEFAULT 'CNY',
+    effective_from    TIMESTAMP NOT NULL,
+    effective_to      TIMESTAMP,
+    created_at        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(model_id, effective_from),
+    FOREIGN KEY (model_id) REFERENCES models(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS model_prices_by_model ON model_prices(model_id);
+
 -- 模型 API 入口（替代 ferry.yaml model-apis[]）
 CREATE TABLE IF NOT EXISTS model_apis (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,

@@ -101,7 +101,8 @@ public final class UsageMetrics {
      */
     public void requestCompleted(String api, String model, String keyHash, String finalService,
                                  String upstreamModel, int status, long durationMs, Long firstByteMs,
-                                 long bytesOut, Long promptTokens, Long completionTokens) {
+                                 long bytesOut, Long promptTokens, Long completionTokens,
+                                 long cacheWriteTokens, long cacheReadTokens) {
         inFlight.decrementAndGet();
         UsageStat stat = routeStat(api, model, finalService == null ? GATEWAY_ROW : finalService);
         stat.requests.incrementAndGet();
@@ -125,14 +126,18 @@ public final class UsageMetrics {
             stat.withUsage.incrementAndGet();
             stat.promptTokens.addAndGet(Math.max(0, promptTokens));
             stat.completionTokens.addAndGet(Math.max(0, completionTokens));
+            stat.cacheWriteTokens.addAndGet(Math.max(0, cacheWriteTokens));
+            stat.cacheReadTokens.addAndGet(Math.max(0, cacheReadTokens));
         }
-        // 成本估算（旁路）：终态 service × 上游模型 × tokens × 单价快照。
+        // 成本估算（旁路）：请求发生时刻 × 生效区间的单价 × token 四元组。
         // 未定价 / 无 usage / 一个候选都没连上 = 不估算；估算失败绝不影响计数。
+        long now = System.currentTimeMillis();
         Double cost = null;
         if (promptTokens != null && completionTokens != null
                 && finalService != null && modelPrices != null) {
             try {
-                cost = modelPrices.estimate(finalService, upstreamModel, promptTokens, completionTokens);
+                cost = modelPrices.estimate(finalService, upstreamModel, now,
+                        promptTokens, completionTokens, cacheWriteTokens, cacheReadTokens);
             } catch (RuntimeException ignored) {
                 // 估算是旁路，任何异常都按未定价处理
             }
@@ -140,10 +145,12 @@ public final class UsageMetrics {
         requestLog.record(api, model, keyHash,
                 finalService == null ? GATEWAY_ROW : finalService,
                 upstreamModel == null ? "" : upstreamModel,
-                status, duration, promptTokens, completionTokens, cost);
+                status, duration, promptTokens, completionTokens,
+                cacheWriteTokens, cacheReadTokens, cost);
         if (cost != null) {
             upstreamStat(finalService, upstreamModel)
-                    .record(promptTokens, completionTokens, cost, modelPrices.currencyOf(finalService, upstreamModel));
+                    .record(promptTokens, completionTokens, cacheWriteTokens, cacheReadTokens,
+                            cost, modelPrices.currencyOf(finalService, upstreamModel, now));
         }
     }
 
@@ -304,6 +311,8 @@ public final class UsageMetrics {
         final String model;
         final AtomicLong promptTokens = new AtomicLong();
         final AtomicLong completionTokens = new AtomicLong();
+        final AtomicLong cacheWriteTokens = new AtomicLong();
+        final AtomicLong cacheReadTokens = new AtomicLong();
         /** 估算金额累计（以 1e-6 为单位的整数，避免浮点累加漂移） */
         final AtomicLong microCostSum = new AtomicLong();
         /** 币种（首次计费时登记；同一模型的单价币种在快照内必然一致） */
@@ -314,10 +323,13 @@ public final class UsageMetrics {
             this.model = model;
         }
 
-        /** 记一次已定价请求的成本（prompt/completion tokens + 估算金额 + 币种）。 */
-        void record(Long promptTokens, Long completionTokens, double cost, String currency) {
+        /** 记一次已定价请求的成本（token 四元组 + 估算金额 + 币种）。 */
+        void record(Long promptTokens, Long completionTokens, long cacheWriteTokens,
+                    long cacheReadTokens, double cost, String currency) {
             if (promptTokens != null) this.promptTokens.addAndGet(Math.max(0, promptTokens));
             if (completionTokens != null) this.completionTokens.addAndGet(Math.max(0, completionTokens));
+            this.cacheWriteTokens.addAndGet(Math.max(0, cacheWriteTokens));
+            this.cacheReadTokens.addAndGet(Math.max(0, cacheReadTokens));
             microCostSum.addAndGet(Math.round(cost * 1e6));
             if (currency != null && this.currency == null) {
                 this.currency = currency;
@@ -334,6 +346,12 @@ public final class UsageMetrics {
             json.put("model", model);
             json.put("promptTokens", promptTokens.get());
             json.put("completionTokens", completionTokens.get());
+            if (cacheWriteTokens.get() > 0) {
+                json.put("cacheWriteTokens", cacheWriteTokens.get());
+            }
+            if (cacheReadTokens.get() > 0) {
+                json.put("cacheReadTokens", cacheReadTokens.get());
+            }
             json.put("estimatedCost", Math.round(costSum() * 1e6) / 1e6d);
             json.put("currency", currency);
             return json;
@@ -353,6 +371,8 @@ public final class UsageMetrics {
         final AtomicLong withUsage = new AtomicLong();
         final AtomicLong promptTokens = new AtomicLong();
         final AtomicLong completionTokens = new AtomicLong();
+        final AtomicLong cacheWriteTokens = new AtomicLong();
+        final AtomicLong cacheReadTokens = new AtomicLong();
         final AtomicLong durationSumMs = new AtomicLong();
         final AtomicLong durationCount = new AtomicLong();
         final AtomicLong durationMaxMs = new AtomicLong();
@@ -390,6 +410,12 @@ public final class UsageMetrics {
                 json.put("withUsage", withUsage.get());
                 json.put("promptTokens", promptTokens.get());
                 json.put("completionTokens", completionTokens.get());
+                if (cacheWriteTokens.get() > 0) {
+                    json.put("cacheWriteTokens", cacheWriteTokens.get());
+                }
+                if (cacheReadTokens.get() > 0) {
+                    json.put("cacheReadTokens", cacheReadTokens.get());
+                }
             }
             return json;
         }
@@ -432,9 +458,11 @@ public final class UsageMetrics {
         }
 
         void record(String api, String model, String keyHash, String service, String upstreamModel,
-                    int status, long durationMs, Long promptTokens, Long completionTokens, Double cost) {
+                    int status, long durationMs, Long promptTokens, Long completionTokens,
+                    long cacheWriteTokens, long cacheReadTokens, Double cost) {
             Entry entry = new Entry(System.currentTimeMillis(), api, model, keyHash, service,
-                    upstreamModel, status, durationMs, promptTokens, completionTokens, cost);
+                    upstreamModel, status, durationMs, promptTokens, completionTokens,
+                    cacheWriteTokens, cacheReadTokens, cost);
             long seq = sequence.incrementAndGet();
             slots.set((int) (seq % slots.length()), entry);
         }
@@ -470,12 +498,15 @@ public final class UsageMetrics {
         final long durationMs;
         final Long promptTokens;
         final Long completionTokens;
-        /** 按单价快照估算的成本（未定价/无 usage = null） */
+        final long cacheWriteTokens;
+        final long cacheReadTokens;
+        /** 按请求发生时刻的生效单价估算的成本（未定价/无 usage = null） */
         final Double estimatedCost;
 
         Entry(long timestamp, String api, String model, String keyHash, String service,
               String upstreamModel, int status, long durationMs, Long promptTokens,
-              Long completionTokens, Double estimatedCost) {
+              Long completionTokens, long cacheWriteTokens, long cacheReadTokens,
+              Double estimatedCost) {
             this.timestamp = timestamp;
             this.api = api;
             this.model = model;
@@ -486,6 +517,8 @@ public final class UsageMetrics {
             this.durationMs = durationMs;
             this.promptTokens = promptTokens;
             this.completionTokens = completionTokens;
+            this.cacheWriteTokens = cacheWriteTokens;
+            this.cacheReadTokens = cacheReadTokens;
             this.estimatedCost = estimatedCost;
         }
 
@@ -502,6 +535,12 @@ public final class UsageMetrics {
             if (promptTokens != null && completionTokens != null) {
                 json.put("promptTokens", promptTokens);
                 json.put("completionTokens", completionTokens);
+                if (cacheWriteTokens > 0) {
+                    json.put("cacheWriteTokens", cacheWriteTokens);
+                }
+                if (cacheReadTokens > 0) {
+                    json.put("cacheReadTokens", cacheReadTokens);
+                }
             }
             if (estimatedCost != null) {
                 json.put("estimatedCost", Math.round(estimatedCost * 1e6) / 1e6d);

@@ -292,33 +292,90 @@ public final class ConfigBridge {
      * 未定价（价格为 null）的条目不入表；非 active 状态同样跳过。
      * 供 {@code ModelPrices.replace} 整体换代——成本估算旁路使用。
      */
-    public java.util.Map<String, tech.smartboot.ferry.metrics.ModelPrices.Price> loadModelPrices() {
-        Map<String, tech.smartboot.ferry.metrics.ModelPrices.Price> prices =
-                new LinkedHashMap<String, tech.smartboot.ferry.metrics.ModelPrices.Price>();
+    public java.util.Map<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>> loadModelPrices() {
+        migrateLegacyModelPrices();
+        Map<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>> prices =
+                new LinkedHashMap<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>>();
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             ProviderMapper providerMapper = session.getMapper(ProviderMapper.class);
             ModelMapper modelMapper = session.getMapper(ModelMapper.class);
+            ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
             Map<Long, String> providerNameById = new HashMap<Long, String>();
-            for (Model m : modelMapper.selectAll()) {
-                if (!"active".equals(m.getStatus()) || m.getInputPrice() == null || m.getOutputPrice() == null) {
+            for (ModelPrice p : priceMapper.selectAll()) {
+                if (p.getInputPrice() == null || p.getOutputPrice() == null) {
+                    continue; // 输入/输出价缺一 = 该区间未定价
+                }
+                Model model = modelMapper.selectById(p.getModelId());
+                if (model == null || !"active".equals(model.getStatus())) {
                     continue;
                 }
-                String providerName = providerNameById.get(m.getProviderId());
+                String providerName = providerNameById.get(model.getProviderId());
                 if (providerName == null) {
-                    Provider provider = providerMapper.selectById(m.getProviderId());
+                    Provider provider = providerMapper.selectById(model.getProviderId());
                     if (provider == null) {
                         continue;
                     }
                     providerName = provider.getName();
-                    providerNameById.put(m.getProviderId(), providerName);
+                    providerNameById.put(model.getProviderId(), providerName);
                 }
-                String currency = m.getCurrency() == null || m.getCurrency().trim().isEmpty()
-                        ? "CNY" : m.getCurrency().trim();
-                prices.put(providerName + PRICE_SEP + m.getName(),
-                        new tech.smartboot.ferry.metrics.ModelPrices.Price(
-                                m.getInputPrice().doubleValue(), m.getOutputPrice().doubleValue(), currency));
+                String currency = p.getCurrency() == null || p.getCurrency().trim().isEmpty()
+                        ? "CNY" : p.getCurrency().trim();
+                String key = providerName + PRICE_SEP + model.getName();
+                java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price> versions = prices.get(key);
+                if (versions == null) {
+                    versions = new ArrayList<tech.smartboot.ferry.metrics.ModelPrices.Price>();
+                    prices.put(key, versions);
+                }
+                versions.add(new tech.smartboot.ferry.metrics.ModelPrices.Price(
+                        p.getInputPrice().doubleValue(), p.getOutputPrice().doubleValue(),
+                        p.getCacheWritePrice() == null ? null : p.getCacheWritePrice().doubleValue(),
+                        p.getCacheReadPrice() == null ? null : p.getCacheReadPrice().doubleValue(),
+                        currency,
+                        safeMillis(p.getEffectiveFrom(), Long.MIN_VALUE),
+                        p.getEffectiveTo() == null ? null : safeMillis(p.getEffectiveTo(), Long.MAX_VALUE)));
+            }
+            // 保证升序（价格表读取按 model 排序，这里再按 from 全局保证）
+            for (java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price> versions : prices.values()) {
+                java.util.Collections.sort(versions, (a, b) -> Long.compare(a.fromMillis, b.fromMillis));
             }
         }
         return prices;
+    }
+
+    /**
+     * 旧口径一次性迁移：models.input_price 等列（前一版本写入的）转成
+     * model_prices 的开放区间行。幂等：model_prices 已有该模型的行即跳过。
+     * 迁移后旧列不再读取（保留列本身，便于回滚查看）。
+     */
+    /** 时间转 millis 的防御封装：极端值（OffsetDateTime.MIN/MAX 一类）落到哨兵，不抛溢出 */
+    private static long safeMillis(java.time.OffsetDateTime time, long sentinel) {
+        try {
+            return time.toInstant().toEpochMilli();
+        } catch (ArithmeticException e) {
+            return sentinel;
+        }
+    }
+
+    private void migrateLegacyModelPrices() {
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            ModelMapper modelMapper = session.getMapper(ModelMapper.class);
+            ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
+            for (Model m : modelMapper.selectAll()) {
+                if (m.getInputPrice() == null || m.getOutputPrice() == null) {
+                    continue;
+                }
+                if (priceMapper.countByModel(m.getId()) > 0) {
+                    continue;
+                }
+                priceMapper.insert(new ModelPrice(m.getId(), m.getInputPrice(), m.getOutputPrice(),
+                        null, null,
+                        m.getCurrency() == null || m.getCurrency().trim().isEmpty() ? "CNY" : m.getCurrency().trim(),
+                        // epoch 起点作为"自古生效"的哨兵（OffsetDateTime.MIN 转 millis 会溢出）
+                        java.time.OffsetDateTime.ofInstant(java.time.Instant.EPOCH, java.time.ZoneOffset.UTC),
+                        null));
+            }
+        } catch (RuntimeException e) {
+            // 迁移失败不阻断启动：估算退化为"未定价"，价格可在管理台重新录入
+        }
     }
 }

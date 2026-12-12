@@ -16,8 +16,10 @@ import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.entity.Model;
+import tech.smartboot.ferry.persistence.entity.ModelPrice;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ModelMapper;
+import tech.smartboot.ferry.persistence.mapper.ModelPriceMapper;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
 
 import java.util.ArrayList;
@@ -34,6 +36,9 @@ public class ModelController implements AdminSecured {
 
     @Autowired
     private ModelMapper modelMapper;
+
+    @Autowired
+    private ModelPriceMapper modelPriceMapper;
 
     @Autowired
     private ProviderMapper providerMapper;
@@ -147,7 +152,6 @@ public class ModelController implements AdminSecured {
         if (body.getString("modelType") != null) existing.setModelType(body.getString("modelType"));
         if (body.getInteger("contextLength") != null) existing.setContextLength(body.getInteger("contextLength"));
         if (body.getString("status") != null) existing.setStatus(body.getString("status"));
-        applyPricing(existing, body);
 
         modelMapper.update(existing);
         triggerReload();
@@ -182,32 +186,198 @@ public class ModelController implements AdminSecured {
         return response;
     }
 
+
+    // ------------------------------------------------------------------ 单价区间（版本化定价）
+
     /**
-     * 单价字段落库（body 含任一价格键即进入定价分支）：
-     * null = 清除定价（该模型退出成本估算）；负数拒绝；币种缺省 CNY。
-     * 字段存在性用 containsKey 判断——显式传 null 才是"清除"，不传是"不动"。
+     * {@code GET /api/v1/models/{id}/prices}：该模型的单价区间列表（按生效起点倒序，
+     * 含历史与未来）。区间语义：from 含、to 不含；to 为 null = 开放（直到新起点顶替）。
      */
-    private static void applyPricing(Model existing, JSONObject body) {
-        boolean hasPricing = body.containsKey("inputPrice") || body.containsKey("outputPrice")
-                || body.containsKey("currency");
-        if (!hasPricing) {
-            return;
+    @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.GET)
+    public JSONObject listPrices(@PathParam("id") Long id, Context ctx) {
+        if (modelPriceMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
+        if (modelMapper.selectById(id) == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
+        }
+        List<ModelPrice> prices = modelPriceMapper.selectByModel(id);
+        JSONObject response = new JSONObject();
+        response.put("total", prices.size());
+        JSONArray items = new JSONArray();
+        for (ModelPrice price : prices) {
+            items.add(priceJson(price));
+        }
+        response.put("items", items);
+        return response;
+    }
+
+    /**
+     * {@code POST /api/v1/models/{id}/prices}：新增单价区间。
+     * <pre>
+     * {
+     *   "inputPrice": 2, "outputPrice": 8,
+     *   "cacheWritePrice": 2.5, "cacheReadPrice": 0.2,   // 可选，null = 按输入单价估算
+     *   "currency": "CNY",
+     *   "effectiveFrom": "2026-12-12T00:00:00+08:00",   // 必填（ISO-8601 带时区）
+     *   "effectiveTo": null                               // 可选，null = 开放区间
+     * }
+     * </pre>
+     * 同一模型区间不可重叠——预录入的未来调价到点自动生效，历史请求仍按当时价格记账。
+     */
+    @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.POST)
+    public JSONObject createPrice(@PathParam("id") Long id, Context ctx, JSONObject body) {
+        if (modelPriceMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        if (modelMapper.selectById(id) == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
+        }
+        ModelPrice price = parsePriceBody(id, null, body);
+        assertNoOverlap(id, null, price);
+        modelPriceMapper.insert(price);
+        triggerReload();
+
+        JSONObject response = priceJson(price);
+        response.put("message", "单价区间已创建，估算立即生效");
+        return response;
+    }
+
+    /**
+     * {@code PUT /api/v1/model-prices/{priceId}}：修改单价区间（价格与时间都可改）。
+     */
+    @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.PUT)
+    public JSONObject updatePrice(@PathParam("priceId") Long priceId, Context ctx, JSONObject body) {
+        if (modelPriceMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        ModelPrice existing = modelPriceMapper.selectById(priceId);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
+        }
+        ModelPrice price = parsePriceBody(existing.getModelId(), priceId, body);
+        assertNoOverlap(existing.getModelId(), priceId, price);
+        modelPriceMapper.update(price);
+        triggerReload();
+
+        JSONObject response = priceJson(price);
+        response.put("message", "单价区间已更新，估算立即生效");
+        return response;
+    }
+
+    /**
+     * {@code DELETE /api/v1/model-prices/{priceId}}：删除单价区间。
+     */
+    @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.DELETE)
+    public JSONObject deletePrice(@PathParam("priceId") Long priceId, Context ctx) {
+        if (modelPriceMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        ModelPrice existing = modelPriceMapper.selectById(priceId);
+        if (existing == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
+        }
+        modelPriceMapper.deleteById(priceId);
+        triggerReload();
+        JSONObject response = new JSONObject();
+        response.put("message", "单价区间已删除");
+        return response;
+    }
+
+    private static JSONObject priceJson(ModelPrice price) {
+        JSONObject json = new JSONObject();
+        json.put("id", price.getId());
+        json.put("modelId", price.getModelId());
+        json.put("inputPrice", price.getInputPrice());
+        json.put("outputPrice", price.getOutputPrice());
+        json.put("cacheWritePrice", price.getCacheWritePrice());
+        json.put("cacheReadPrice", price.getCacheReadPrice());
+        json.put("currency", price.getCurrency());
+        json.put("effectiveFrom", price.getEffectiveFrom() != null ? price.getEffectiveFrom().toString() : null);
+        json.put("effectiveTo", price.getEffectiveTo() != null ? price.getEffectiveTo().toString() : null);
+        return json;
+    }
+
+    /**
+     * body → ModelPrice。价格非负校验；from 必填且早于 to；币种缺省 CNY。
+     */
+    private static ModelPrice parsePriceBody(Long modelId, Long priceId, JSONObject body) {
         java.math.BigDecimal input = body.getBigDecimal("inputPrice");
         java.math.BigDecimal output = body.getBigDecimal("outputPrice");
-        if ((input != null && input.signum() < 0) || (output != null && output.signum() < 0)) {
+        java.math.BigDecimal cacheWrite = body.getBigDecimal("cacheWritePrice");
+        java.math.BigDecimal cacheRead = body.getBigDecimal("cacheReadPrice");
+        if (negative(input) || negative(output) || negative(cacheWrite) || negative(cacheRead)) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "单价不能为负数（每百万 tokens 口径）");
         }
-        existing.setInputPrice(input);
-        existing.setOutputPrice(output);
+        String fromText = body.getString("effectiveFrom");
+        if (fromText == null || fromText.trim().isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "effectiveFrom: 生效起点必填（ISO-8601 带时区）");
+        }
+        java.time.OffsetDateTime from;
+        try {
+            from = java.time.OffsetDateTime.parse(fromText.trim());
+        } catch (RuntimeException e) {
+            throw new HttpException(HttpStatus.BAD_REQUEST,
+                    "effectiveFrom: 不是合法的 ISO-8601 时间（示例 2026-12-12T00:00:00+08:00）");
+        }
+        java.time.OffsetDateTime to = null;
+        String toText = body.getString("effectiveTo");
+        if (toText != null && !toText.trim().isEmpty()) {
+            try {
+                to = java.time.OffsetDateTime.parse(toText.trim());
+            } catch (RuntimeException e) {
+                throw new HttpException(HttpStatus.BAD_REQUEST, "effectiveTo: 不是合法的 ISO-8601 时间");
+            }
+            if (!to.isAfter(from)) {
+                throw new HttpException(HttpStatus.BAD_REQUEST, "effectiveTo 必须晚于 effectiveFrom");
+            }
+        }
         String currency = body.getString("currency");
-        if (currency != null && !currency.trim().isEmpty()) {
-            existing.setCurrency(currency.trim().toUpperCase(java.util.Locale.ROOT));
-        } else if (existing.getCurrency() == null || existing.getCurrency().trim().isEmpty()) {
-            existing.setCurrency("CNY");
+        ModelPrice price = new ModelPrice(modelId, input, output, cacheWrite, cacheRead,
+                currency == null || currency.trim().isEmpty() ? "CNY" : currency.trim().toUpperCase(java.util.Locale.ROOT),
+                from, to);
+        if (priceId != null) {
+            price.setId(priceId);
+        }
+        return price;
+    }
+
+    private static boolean negative(java.math.BigDecimal value) {
+        return value != null && value.signum() < 0;
+    }
+
+    /**
+     * 区间重叠校验：与同模型其他区间 [from, to) 不相交（to 为 null 视作 +∞）。
+     */
+    private void assertNoOverlap(Long modelId, Long excludeId, ModelPrice candidate) {
+        for (ModelPrice other : modelPriceMapper.selectByModel(modelId)) {
+            if (excludeId != null && excludeId.equals(other.getId())) {
+                continue;
+            }
+            java.time.OffsetDateTime otherStart = other.getEffectiveFrom();
+            java.time.OffsetDateTime otherEnd = other.getEffectiveTo();
+            boolean candidateStartsBeforeOtherEnd = candidate.getEffectiveFrom()
+                    .isBefore(otherEnd == null ? java.time.OffsetDateTime.MAX : otherEnd);
+            boolean candidateEndsAfterOtherStart = candidate.getEffectiveTo() == null
+                    || candidate.getEffectiveTo().isAfter(otherStart);
+            if (candidateStartsBeforeOtherEnd && candidateEndsAfterOtherStart) {
+                throw new HttpException(HttpStatus.CONFLICT,
+                        "生效区间与已有区间重叠（" + otherStart + " 起）；同一模型的区间必须前后衔接或不相交");
+            }
         }
     }
 
+    /** 当前时刻生效的价格区间（无 = null）。 */
+    private ModelPrice currentPriceOf(Long modelId) {
+        java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
+        for (ModelPrice price : modelPriceMapper.selectByModel(modelId)) {
+            if (!price.getEffectiveFrom().isAfter(now)
+                    && (price.getEffectiveTo() == null || price.getEffectiveTo().isAfter(now))) {
+                return price;
+            }
+        }
+        return null;
+    }
     private JSONObject toJson(Model m) {
         JSONObject json = new JSONObject();
         json.put("id", m.getId());
@@ -221,15 +391,28 @@ public class ModelController implements AdminSecured {
         json.put("displayName", m.getDisplayName() != null ? m.getDisplayName() : m.getName());
         json.put("modelType", m.getModelType());
         json.put("contextLength", m.getContextLength());
-        json.put("inputPrice", m.getInputPrice());
-        json.put("outputPrice", m.getOutputPrice());
-        json.put("currency", m.getCurrency());
+        // 回显"当前时刻"生效区间的价格（全部区间在 /models/{id}/prices 查看）
+        if (modelPriceMapper != null) {
+            ModelPrice current = currentPriceOf(m.getId());
+            if (current != null) {
+                json.put("inputPrice", current.getInputPrice());
+                json.put("outputPrice", current.getOutputPrice());
+                json.put("cacheWritePrice", current.getCacheWritePrice());
+                json.put("cacheReadPrice", current.getCacheReadPrice());
+                json.put("currency", current.getCurrency());
+            }
+            json.put("priceVersions", modelPriceMapper.countByModel(m.getId()));
+        }
         json.put("status", m.getStatus());
         return json;
     }
 
     public void setModelMapper(ModelMapper modelMapper) {
         this.modelMapper = modelMapper;
+    }
+
+    public void setModelPriceMapper(ModelPriceMapper modelPriceMapper) {
+        this.modelPriceMapper = modelPriceMapper;
     }
 
     public void setProviderMapper(ProviderMapper providerMapper) {

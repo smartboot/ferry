@@ -47,7 +47,11 @@ public final class ForwardContext {
      * 保证每次 acquire 恰好配对一次 release——热更新退役连接靠它安全排干。
      */
     private ProviderConnection boundConnection;
-    /** 终态 token（解析到 usage 时设置；null = 无 usage）。 */
+    /**
+     * 终态 token（解析到 usage 时设置；null = 无 usage）。四元组口径
+     * {@code [总输入, 输出, 缓存写入, 缓存读取]}，与 StreamRelay 一致——
+     * 总输入含缓存读取部分（成本估算按缓存价细分）。
+     */
     private volatile long[] tokens;
     /** 跨协议请求体转换缓存（按上游模型名；见 {@link #convertedPayload}）。 */
     private final Map<String, JSONObject> convertedPayloads = new HashMap<String, JSONObject>();
@@ -174,10 +178,17 @@ public final class ForwardContext {
     }
 
     /**
-     * 登记解析到的 usage（prompt, completion）。
+     * 登记解析到的 usage（prompt, completion）——无缓存细分时的兼容口径。
      */
     void usageTokens(long promptTokens, long completionTokens) {
-        this.tokens = new long[]{promptTokens, completionTokens};
+        this.tokens = new long[]{promptTokens, completionTokens, 0, 0};
+    }
+
+    /**
+     * 登记解析到的 usage 四元组：总输入（含缓存读取）、输出、缓存写入、缓存读取。
+     */
+    void usageTokens(long totalInput, long output, long cacheWrite, long cacheRead) {
+        this.tokens = new long[]{totalInput, output, cacheWrite, cacheRead};
     }
 
     long durationMs() {
@@ -214,5 +225,13 @@ public final class ForwardContext {
 
     Long completionTokens() {
         return tokens == null ? null : tokens[1];
+    }
+
+    long cacheWriteTokens() {
+        return tokens == null ? 0 : tokens[2];
+    }
+
+    long cacheReadTokens() {
+        return tokens == null ? 0 : tokens[3];
     }
 }

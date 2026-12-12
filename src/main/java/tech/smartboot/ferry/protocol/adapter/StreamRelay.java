@@ -53,7 +53,9 @@ public abstract class StreamRelay {
     public abstract boolean complete();
 
     /**
-     * 从流里归集到的 usage（input, output）；null = 上游没给。
+     * 从流里归集到的 usage，四元组口径 {@code [总输入, 输出, 缓存写入, 缓存读取]}：
+     * 总输入含缓存读取部分（OpenAI prompt_tokens 即此口径；Anthropic 需把
+     * input/creation/read 相加）。缓存写入仅 Anthropic 报告。null = 上游没给。
      */
     public abstract long[] usage();
 
@@ -61,6 +63,58 @@ public abstract class StreamRelay {
     abstract byte[] onUpstream(byte[] bytes);
 
     abstract byte[] onUpstreamEnd();
+
+    // ------------------------------------------------------------------ usage 解析（跨实现共享）
+
+    /**
+     * OpenAI usage 对象 → 四元组 {@code [prompt(总), completion, 0, cached]}。
+     * cached 来自 prompt_tokens_details.cached_tokens（OpenAI 只报读缓存）。
+     * 缺关键字段返回 null。
+     */
+    public static long[] openAiUsageOf(JSONObject usage) {
+        if (usage == null) {
+            return null;
+        }
+        Long prompt = usage.getLong("prompt_tokens");
+        Long completion = usage.getLong("completion_tokens");
+        if (prompt == null || completion == null) {
+            return null;
+        }
+        long cached = 0;
+        JSONObject details = usage.getJSONObject("prompt_tokens_details");
+        if (details != null) {
+            Long cachedTokens = details.getLong("cached_tokens");
+            if (cachedTokens != null) {
+                cached = Math.max(0, Math.min(cachedTokens, prompt));
+            }
+        }
+        return new long[]{prompt, completion, 0, cached};
+    }
+
+    /**
+     * Anthropic 入侧 usage 对象 → {@code [总输入, cache_creation, cache_read]}
+     * （Anthropic 的 input_tokens 不含缓存部分，总输入 = 三者相加）。null = 没有 usage。
+     */
+    public static long[] anthropicInputUsageOf(JSONObject usage) {
+        if (usage == null) {
+            return null;
+        }
+        Long input = usage.getLong("input_tokens");
+        if (input == null) {
+            return null;
+        }
+        long write = 0;
+        long read = 0;
+        Long creation = usage.getLong("cache_creation_input_tokens");
+        if (creation != null) {
+            write = Math.max(0, creation);
+        }
+        Long cacheRead = usage.getLong("cache_read_input_tokens");
+        if (cacheRead != null) {
+            read = Math.max(0, cacheRead);
+        }
+        return new long[]{Math.max(0, input) + write + read, write, read};
+    }
 
     // ------------------------------------------------------------------ 工厂
 
@@ -220,11 +274,7 @@ public abstract class StreamRelay {
                     try {
                         JSONObject json = JSON.parseObject(data);
                         JSONObject usageJson = json == null ? null : json.getJSONObject("usage");
-                        Long prompt = usageJson == null ? null : usageJson.getLong("prompt_tokens");
-                        Long completion = usageJson == null ? null : usageJson.getLong("completion_tokens");
-                        if (prompt != null && completion != null) {
-                            usage = new long[]{prompt, completion};
-                        }
+                        usage = openAiUsageOf(usageJson);
                     } catch (RuntimeException ignored) {
                         // 解析失败的 usage 帧只影响统计，不影响转发
                     }
@@ -263,7 +313,8 @@ public abstract class StreamRelay {
             if (parser.inputTokens < 0 || parser.outputTokens < 0) {
                 return null;
             }
-            return new long[]{parser.inputTokens, parser.outputTokens};
+            return new long[]{parser.inputTokens, parser.outputTokens,
+                    parser.cacheWriteTokens, parser.cacheReadTokens};
         }
 
         static JSONObject truncatedAnthropicError() {
@@ -278,8 +329,10 @@ public abstract class StreamRelay {
 
         private static final class State extends SseParser {
             boolean stopped;
-            long inputTokens = -1;
+            long inputTokens = -1;      // 总输入（input + cache_creation + cache_read）
             long outputTokens = -1;
+            long cacheWriteTokens;
+            long cacheReadTokens;
 
             @Override
             void onEvent(String event, String data) {
@@ -291,9 +344,11 @@ public abstract class StreamRelay {
                     JSONObject json = parse(data);
                     JSONObject message = json == null ? null : json.getJSONObject("message");
                     JSONObject usage = message == null ? null : message.getJSONObject("usage");
-                    Long input = usage == null ? null : usage.getLong("input_tokens");
+                    long[] input = anthropicInputUsageOf(usage);
                     if (input != null) {
-                        inputTokens = input;
+                        inputTokens = input[0];
+                        cacheWriteTokens = input[1];
+                        cacheReadTokens = input[2];
                     }
                 } else if ("message_delta".equals(event)) {
                     JSONObject json = parse(data);
@@ -359,7 +414,7 @@ public abstract class StreamRelay {
             if (parser.promptTokens < 0 || parser.completionTokens < 0) {
                 return null;
             }
-            return new long[]{parser.promptTokens, parser.completionTokens};
+            return new long[]{parser.promptTokens, parser.completionTokens, 0, parser.cacheReadTokens};
         }
 
         private final class State extends SseParser {
@@ -370,6 +425,7 @@ public abstract class StreamRelay {
             private String stopReason = "end_turn";
             private long promptTokens = -1;
             private long completionTokens = -1;
+            private long cacheReadTokens;
             boolean stopped;
 
             @Override
@@ -392,13 +448,11 @@ public abstract class StreamRelay {
                 }
                 JSONObject usage = chunk.getJSONObject("usage");
                 if (usage != null) {
-                    Long prompt = usage.getLong("prompt_tokens");
-                    Long completion = usage.getLong("completion_tokens");
-                    if (prompt != null) {
-                        promptTokens = prompt;
-                    }
-                    if (completion != null) {
-                        completionTokens = completion;
+                    long[] tokens = openAiUsageOf(usage);
+                    if (tokens != null) {
+                        promptTokens = tokens[0];
+                        completionTokens = tokens[1];
+                        cacheReadTokens = tokens[3];
                     }
                 }
                 JSONArray choices = chunk.getJSONArray("choices");
@@ -544,7 +598,8 @@ public abstract class StreamRelay {
             if (parser.inputTokens < 0 || parser.outputTokens < 0) {
                 return null;
             }
-            return new long[]{parser.inputTokens, parser.outputTokens};
+            return new long[]{parser.inputTokens, parser.outputTokens,
+                    parser.cacheWriteTokens, parser.cacheReadTokens};
         }
 
         private final class State extends SseParser {
@@ -554,6 +609,8 @@ public abstract class StreamRelay {
             private String finishReason;
             private long inputTokens = -1;
             private long outputTokens = -1;
+            private long cacheWriteTokens;
+            private long cacheReadTokens;
             boolean stopped;
 
             @Override
@@ -582,10 +639,11 @@ public abstract class StreamRelay {
                     JSONObject message = json.getJSONObject("message");
                     if (message != null) {
                         messageId = message.getString("id");
-                        JSONObject usage = message.getJSONObject("usage");
-                        Long input = usage == null ? null : usage.getLong("input_tokens");
+                        long[] input = anthropicInputUsageOf(message.getJSONObject("usage"));
                         if (input != null) {
-                            inputTokens = input;
+                            inputTokens = input[0];
+                            cacheWriteTokens = input[1];
+                            cacheReadTokens = input[2];
                         }
                     }
                     ensureOpened();
