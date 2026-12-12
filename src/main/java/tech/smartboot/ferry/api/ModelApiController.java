@@ -12,7 +12,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.router.Context;
+
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
@@ -70,7 +70,7 @@ public class ModelApiController implements AdminSecured {
      * {@code GET /api/v1/model-apis}：列表。
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.GET)
-    public JSONObject list(Context ctx) {
+    public JSONObject list() {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -90,7 +90,7 @@ public class ModelApiController implements AdminSecured {
      * {@code GET /api/v1/model-apis/{id}}：详情（含嵌套的模型 + 路由 + fallback）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
+    public JSONObject detail(@PathParam("id") Long id) {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -129,7 +129,7 @@ public class ModelApiController implements AdminSecured {
      * </pre>
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.POST)
-    public JSONObject create(Context ctx, JSONObject body) {
+    public JSONObject create(JSONObject body) {
         requireDbMode();
         validateModelApiCreate(body);
 
@@ -212,7 +212,7 @@ public class ModelApiController implements AdminSecured {
      * {@code PUT /api/v1/model-apis/{id}}：更新（整体替换 models + routes + fallbacks）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
 
         ModelApi existing = modelApiMapper.selectById(id);
@@ -305,7 +305,7 @@ public class ModelApiController implements AdminSecured {
      * {@code DELETE /api/v1/model-apis/{id}}：删除入口（CASCADE 删除子资源）。
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
+    public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) {
@@ -322,7 +322,7 @@ public class ModelApiController implements AdminSecured {
     // ------------------------------------------------------------------ 启用/禁用
 
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject enable(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
@@ -334,7 +334,7 @@ public class ModelApiController implements AdminSecured {
     }
 
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject disable(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);

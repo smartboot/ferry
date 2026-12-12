@@ -11,7 +11,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.router.Context;
+
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
@@ -51,7 +51,7 @@ public class ModelController implements AdminSecured {
      * {@code GET /api/v1/models?providerId=&status=}：模型列表。
      */
     @RequestMapping(value = "/models", method = RequestMethod.GET)
-    public JSONObject list(Context ctx, @Param("providerId") Long providerId,
+    public JSONObject list(@Param("providerId") Long providerId,
                            @Param("status") String status) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
@@ -89,7 +89,7 @@ public class ModelController implements AdminSecured {
      * {@code GET /api/v1/models/{id}}：模型详情。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
+    public JSONObject detail(@PathParam("id") Long id) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -104,7 +104,7 @@ public class ModelController implements AdminSecured {
      * {@code POST /api/v1/models}：创建模型。
      */
     @RequestMapping(value = "/models", method = RequestMethod.POST)
-    public JSONObject create(Context ctx, JSONObject body) {
+    public JSONObject create(JSONObject body) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -139,7 +139,7 @@ public class ModelController implements AdminSecured {
      * {@code PUT /api/v1/models/{id}}：更新模型。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -165,7 +165,7 @@ public class ModelController implements AdminSecured {
      * {@code DELETE /api/v1/models/{id}}：删除模型（有路由引用时拒绝）。
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
+    public JSONObject delete(@PathParam("id") Long id) {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -194,7 +194,7 @@ public class ModelController implements AdminSecured {
      * 含历史与未来）。区间语义：from 含、to 不含；to 为 null = 开放（直到新起点顶替）。
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.GET)
-    public JSONObject listPrices(@PathParam("id") Long id, Context ctx) {
+    public JSONObject listPrices(@PathParam("id") Long id) {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -226,7 +226,7 @@ public class ModelController implements AdminSecured {
      * 同一模型区间不可重叠——预录入的未来调价到点自动生效，历史请求仍按当时价格记账。
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.POST)
-    public JSONObject createPrice(@PathParam("id") Long id, Context ctx, JSONObject body) {
+    public JSONObject createPrice(@PathParam("id") Long id, JSONObject body) {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -247,7 +247,7 @@ public class ModelController implements AdminSecured {
      * {@code PUT /api/v1/model-prices/{priceId}}：修改单价区间（价格与时间都可改）。
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.PUT)
-    public JSONObject updatePrice(@PathParam("priceId") Long priceId, Context ctx, JSONObject body) {
+    public JSONObject updatePrice(@PathParam("priceId") Long priceId, JSONObject body) {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -269,7 +269,7 @@ public class ModelController implements AdminSecured {
      * {@code DELETE /api/v1/model-prices/{priceId}}：删除单价区间。
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.DELETE)
-    public JSONObject deletePrice(@PathParam("priceId") Long priceId, Context ctx) {
+    public JSONObject deletePrice(@PathParam("priceId") Long priceId) {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }

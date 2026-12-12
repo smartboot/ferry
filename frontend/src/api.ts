@@ -458,6 +458,12 @@ export const apiKeysApi = {
   /** 解除单条授权（即时生效） */
   revokeGrant: (id: number, apiId: number) =>
     api.del<{ message: string }>(`/api/v1/api-keys/${id}/grants/${apiId}`),
+  /** 批量启用 */
+  batchEnable: (ids: number[]) => api.post<{ updated: number; message: string }>('/api/v1/api-keys/batch-enable', { ids }),
+  /** 批量禁用 */
+  batchDisable: (ids: number[]) => api.post<{ updated: number; message: string }>('/api/v1/api-keys/batch-disable', { ids }),
+  /** 批量删除 */
+  batchDelete: (ids: number[]) => api.post<{ deleted: number; message: string }>('/api/v1/api-keys/batch-delete', { ids }),
 }
 
 /** 入口路由条目（route_strategies）提交体 */

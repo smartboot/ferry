@@ -11,7 +11,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.router.Context;
+
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
@@ -53,7 +53,7 @@ public class ProviderController implements AdminSecured {
      * {@code GET /api/v1/providers?name=&status=}：供应商列表（密钥只露前 4 位）。
      */
     @RequestMapping(value = "/providers", method = RequestMethod.GET)
-    public JSONObject list(Context ctx, @Param("name") String name,
+    public JSONObject list(@Param("name") String name,
                            @Param("status") String status) {
         if (providerMapper == null) {
             return yamlSnapshotAsProviders();
@@ -92,7 +92,7 @@ public class ProviderController implements AdminSecured {
      * {@code GET /api/v1/providers/{id}}：供应商详情。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id, Context ctx) {
+    public JSONObject detail(@PathParam("id") Long id) {
         if (providerMapper == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "YAML 模式不支持按 ID 查询供应商");
         }
@@ -109,7 +109,7 @@ public class ProviderController implements AdminSecured {
      * {@code POST /api/v1/providers}：创建供应商。
      */
     @RequestMapping(value = "/providers", method = RequestMethod.POST)
-    public JSONObject create(Context ctx, JSONObject body) {
+    public JSONObject create(JSONObject body) {
         requireDbMode();
         validateCreate(body);
 
@@ -144,7 +144,7 @@ public class ProviderController implements AdminSecured {
      * apiKey 为 null 或空字符串时不修改密钥（保留原值）。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.PUT)
-    public JSONObject update(@PathParam("id") Long id, Context ctx, JSONObject body) {
+    public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
         validateUpdate(body);
 
@@ -187,7 +187,7 @@ public class ProviderController implements AdminSecured {
      * {@code DELETE /api/v1/providers/{id}}：删除供应商（有路由引用时拒绝）。
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
+    public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
 
         Provider existing = providerMapper.selectById(id);
@@ -214,7 +214,7 @@ public class ProviderController implements AdminSecured {
      * {@code POST /api/v1/providers/{id}/enable}
      */
     @RequestMapping(value = "/providers/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject enable(@PathParam("id") Long id) {
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {
@@ -232,7 +232,7 @@ public class ProviderController implements AdminSecured {
      * {@code POST /api/v1/providers/{id}/disable}
      */
     @RequestMapping(value = "/providers/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject disable(@PathParam("id") Long id) {
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {

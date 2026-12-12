@@ -13,7 +13,6 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.router.Context;
 import tech.smartboot.ferry.metrics.KeyHasher;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
@@ -67,7 +66,7 @@ public class ApiKeyController implements AdminSecured {
      * 密钥分页列表（脱敏）。pageSize 上限 200，默认 20。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.GET)
-    public JSONObject list(Context ctx, @Param("apiId") Long apiId,
+    public JSONObject list(@Param("apiId") Long apiId,
                            @Param("excludeApiId") Long excludeApiId,
                            @Param("status") String status, @Param("name") String name,
                            @Param("page") Integer page, @Param("pageSize") Integer pageSize) {
@@ -144,7 +143,7 @@ public class ApiKeyController implements AdminSecured {
      * {@code GET /api/v1/api-keys/{id}/grants}：某把 key 的授权关系列表。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
-    public JSONObject listGrants(@PathParam("id") Long id, Context ctx) {
+    public JSONObject listGrants(@PathParam("id") Long id) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -177,7 +176,7 @@ public class ApiKeyController implements AdminSecured {
      * expiresAt 为 ISO-8601（可选）。apiId 语义上等于单元素 apiIds（向后兼容）。
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.POST)
-    public JSONObject create(Context ctx, JSONObject body) {
+    public JSONObject create(JSONObject body) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -244,7 +243,7 @@ public class ApiKeyController implements AdminSecured {
      * 同步置 NULL，数据面鉴权对空集合 fail-closed）。鉴权逐请求查库，替换即时生效。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
-    public JSONObject replaceGrants(@PathParam("id") Long id, Context ctx, JSONObject body) {
+    public JSONObject replaceGrants(@PathParam("id") Long id, JSONObject body) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -297,7 +296,7 @@ public class ApiKeyController implements AdminSecured {
      * 允许解除最后一条（api_id 主授权同步置 NULL，空授权 = 数据面全部拒绝）。
      */
     @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
-    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId, Context ctx) {
+    public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -324,7 +323,7 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/enable}
      */
     @RequestMapping(value = "/api-keys/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject enable(@PathParam("id") Long id) {
         return updateStatus(id, "active", "已启用");
     }
 
@@ -332,7 +331,7 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/disable}
      */
     @RequestMapping(value = "/api-keys/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id, Context ctx) {
+    public JSONObject disable(@PathParam("id") Long id) {
         return updateStatus(id, "disabled", "已禁用");
     }
 
@@ -340,7 +339,7 @@ public class ApiKeyController implements AdminSecured {
      * {@code POST /api/v1/api-keys/{id}/revoke}：吊销（不可恢复）。
      */
     @RequestMapping(value = "/api-keys/{id}/revoke", method = RequestMethod.POST)
-    public JSONObject revoke(@PathParam("id") Long id, Context ctx) {
+    public JSONObject revoke(@PathParam("id") Long id) {
         return updateStatus(id, "revoked", "已吊销（不可恢复）");
     }
 
@@ -348,7 +347,7 @@ public class ApiKeyController implements AdminSecured {
      * {@code DELETE /api/v1/api-keys/{id}}：物理删除。
      */
     @RequestMapping(value = "/api-keys/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id, Context ctx) {
+    public JSONObject delete(@PathParam("id") Long id) {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -361,6 +360,86 @@ public class ApiKeyController implements AdminSecured {
         JSONObject response = new JSONObject();
         response.put("message", "密钥已删除: " + existing.getName());
         return response;
+    }
+
+    // ------------------------------------------------------------------ 批量操作
+
+    /**
+     * {@code POST /api/v1/api-keys/batch-enable}：批量启用。
+     */
+    @RequestMapping(value = "/api-keys/batch-enable", method = RequestMethod.POST)
+    public JSONObject batchEnable(JSONObject body) {
+        return batchUpdateStatus(body, "active", "已启用");
+    }
+
+    /**
+     * {@code POST /api/v1/api-keys/batch-disable}：批量禁用。
+     */
+    @RequestMapping(value = "/api-keys/batch-disable", method = RequestMethod.POST)
+    public JSONObject batchDisable(JSONObject body) {
+        return batchUpdateStatus(body, "disabled", "已禁用");
+    }
+
+    /**
+     * {@code POST /api/v1/api-keys/batch-delete}：批量删除。
+     */
+    @RequestMapping(value = "/api-keys/batch-delete", method = RequestMethod.POST)
+    public JSONObject batchDelete(JSONObject body) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        java.util.List<Long> ids = parseIds(body);
+        if (ids.isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "ids: 至少提供一个密钥 ID");
+        }
+        int deleted = 0;
+        for (Long id : ids) {
+            ApiKey existing = apiKeyMapper.selectById(id);
+            if (existing != null) {
+                apiKeyMapper.deleteById(id);
+                deleted++;
+            }
+        }
+        JSONObject response = new JSONObject();
+        response.put("deleted", deleted);
+        response.put("message", "已删除 " + deleted + " 个密钥");
+        return response;
+    }
+
+    private JSONObject batchUpdateStatus(JSONObject body, String status, String label) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        java.util.List<Long> ids = parseIds(body);
+        if (ids.isEmpty()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "ids: 至少提供一个密钥 ID");
+        }
+        int updated = 0;
+        for (Long id : ids) {
+            ApiKey existing = apiKeyMapper.selectById(id);
+            if (existing != null) {
+                apiKeyMapper.updateStatus(id, status);
+                updated++;
+            }
+        }
+        JSONObject response = new JSONObject();
+        response.put("updated", updated);
+        response.put("message", "已" + label + " " + updated + " 个密钥");
+        return response;
+    }
+
+    private java.util.List<Long> parseIds(JSONObject body) {
+        java.util.List<Long> ids = new java.util.ArrayList<Long>();
+        com.alibaba.fastjson2.JSONArray arr = body.getJSONArray("ids");
+        if (arr != null) {
+            for (int i = 0; i < arr.size(); i++) {
+                Long id = arr.getLong(i);
+                if (id != null) {
+                    ids.add(id);
+                }
+            }
+        }
+        return ids;
     }
 
     // ------------------------------------------------------------------ 内部方法

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, KeyRound, Copy, Check, ShieldCheck } from 'lucide-react'
+import { Plus, KeyRound, Copy, Check, ShieldCheck, Trash2 } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, apiKeysApi, modelApisApi } from '../api'
 import type { ApiKey, CreateApiKeyResponse, ModelApi, ListResponse } from '../api'
 import { Button } from '../components/ui/Button'
@@ -38,6 +38,9 @@ export function ApiKeyPage() {
   const [apiFilter, setApiFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
+  // 批量选择
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [batchConfirm, setBatchConfirm] = useState<'enable' | 'disable' | 'delete' | null>(null)
 
   // 搜索防抖：减少服务端 LIKE 查询频率
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -109,6 +112,48 @@ export function ApiKeyPage() {
     },
   })
 
+  // 批量操作
+  const batchMutation = useMutation({
+    mutationFn: ({ action, ids }: { action: 'enable' | 'disable' | 'delete'; ids: number[] }):
+      Promise<{ count: number; message: string }> => {
+      if (action === 'delete') return apiKeysApi.batchDelete(ids).then(r => ({ count: r.deleted, message: r.message }))
+      if (action === 'disable') return apiKeysApi.batchDisable(ids).then(r => ({ count: r.updated, message: r.message }))
+      return apiKeysApi.batchEnable(ids).then(r => ({ count: r.updated, message: r.message }))
+    },
+    onSuccess: (r, { action }) => {
+      const label = action === 'delete' ? '删除' : action === 'disable' ? '禁用' : '启用'
+      toast.success(`批量${label}完成：${r.message}`)
+      setBatchConfirm(null)
+      setSelected(new Set())
+      invalidate()
+    },
+    onError: e => toast.error(errorMessage(e)),
+  })
+
+  // 翻页/筛选变化时清空选择
+  useEffect(() => { setSelected(new Set()) }, [apiFilter, statusFilter, debouncedSearch, page])
+
+  const toggleItem = (id: number) => {
+    setSelected(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+
+  const toggleAll = () => {
+    setSelected(prev => {
+      const allSelected = items.length > 0 && items.every(k => prev.has(k.id))
+      if (allSelected) return new Set()
+      return new Set(items.map(k => k.id))
+    })
+  }
+
+  const runBatch = () => {
+    if (!batchConfirm || selected.size === 0) return
+    batchMutation.mutate({ action: batchConfirm, ids: [...selected] })
+  }
+
   const modelApis = apisData?.items ?? []
   // 服务端分页：items 即当前页，total 为过滤后总数
   const items = data?.items ?? []
@@ -175,6 +220,23 @@ export function ApiKeyPage() {
           </>
         }
       >
+        {/* 批量操作栏：选中项 > 0 时浮现 */}
+        {selected.size > 0 && (
+          <div className="flex items-center gap-3 px-4 py-2 bg-[#EFF6FF] border-b border-[#DBEAFE] text-[12px] text-slate-700">
+            <span className="font-medium">已选 {selected.size} 项</span>
+            <span className="text-slate-300">|</span>
+            <Button size="sm" variant="outline" disabled={batchMutation.isPending}
+              onClick={() => setBatchConfirm('enable')}>批量启用</Button>
+            <Button size="sm" variant="outline" disabled={batchMutation.isPending}
+              onClick={() => setBatchConfirm('disable')}>批量禁用</Button>
+            <Button size="sm" variant="destructive" disabled={batchMutation.isPending}
+              onClick={() => setBatchConfirm('delete')}>
+              <Trash2 className="w-3 h-3" /> 批量删除
+            </Button>
+            <button className="ml-auto text-slate-400 hover:text-slate-600 text-[11px]"
+              onClick={() => setSelected(new Set())}>取消选择</button>
+          </div>
+        )}
         {isLoading ? (
           <TableSkeleton rows={6} cols={8} />
         ) : error && !yamlMode ? (
@@ -199,6 +261,10 @@ export function ApiKeyPage() {
             <Table>
               <THead>
                 <TR className="hover:bg-transparent">
+                  <TH className="w-8">
+                    <input type="checkbox" checked={items.length > 0 && items.every(k => selected.has(k.id))}
+                      onChange={toggleAll} className="w-3.5 h-3.5 accent-[#3478F6]" />
+                  </TH>
                   <TH>名称</TH>
                   <TH>密钥前缀</TH>
                   <TH>授权模型 API</TH>
@@ -211,7 +277,11 @@ export function ApiKeyPage() {
               </THead>
               <TBody>
                 {items.map(k => (
-                  <TR key={k.id}>
+                  <TR key={k.id} className={selected.has(k.id) ? 'bg-[#EFF6FF]/50' : undefined}>
+                    <TD>
+                      <input type="checkbox" checked={selected.has(k.id)}
+                        onChange={() => toggleItem(k.id)} className="w-3.5 h-3.5 accent-[#3478F6]" />
+                    </TD>
                     <TD className="font-medium text-slate-800">{k.name}</TD>
                     <TD className="font-mono text-[10px] text-slate-500">
                       <span className="inline-flex items-center gap-0.5">
@@ -335,6 +405,37 @@ export function ApiKeyPage() {
               onClick={e => { e.preventDefault(); if (deleting) deleteMutation.mutate(deleting) }}
             >
               {deleteMutation.isPending ? '删除中…' : '删除'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 批量操作确认 */}
+      <AlertDialog open={batchConfirm != null} onOpenChange={(open) => !open && setBatchConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {batchConfirm === 'delete' ? '确认批量删除'
+                : batchConfirm === 'disable' ? '确认批量禁用' : '确认批量启用'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {batchConfirm === 'delete'
+                ? <>将物理删除 <b className="text-slate-700">{selected.size}</b> 个密钥的记录。此操作不可恢复。</>
+                : batchConfirm === 'disable'
+                  ? <>将禁用 <b className="text-slate-700">{selected.size}</b> 个密钥，禁用后相关请求会被立即拒绝。</>
+                  : <>将启用 <b className="text-slate-700">{selected.size}</b> 个密钥，启用后可立即用于请求。</>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={batchMutation.isPending}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant={batchConfirm === 'delete' ? 'destructive' : 'default'}
+              disabled={batchMutation.isPending}
+              onClick={e => { e.preventDefault(); runBatch() }}
+            >
+              {batchMutation.isPending ? '处理中…'
+                : batchConfirm === 'delete' ? '删除'
+                : batchConfirm === 'disable' ? '禁用' : '启用'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

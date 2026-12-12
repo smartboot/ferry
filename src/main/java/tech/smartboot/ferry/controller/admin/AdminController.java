@@ -12,6 +12,7 @@ import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
+import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
@@ -67,7 +68,7 @@ public class AdminController implements AdminSecured {
      * {@code GET /admin/usage}：用量与延迟的 JSON 视图。
      */
     @RequestMapping(value = "/usage", method = RequestMethod.GET)
-    public JSONObject usage(Context ctx) {
+    public JSONObject usage() {
         return usageMetrics.usageData();
     }
 
@@ -76,24 +77,16 @@ public class AdminController implements AdminSecured {
      * limit 缺省 50、上限 200（缓冲容量）。
      */
     @RequestMapping(value = "/logs", method = RequestMethod.GET)
-    public JSONObject logs(Context ctx) {
-        int limit = 50;
-        try {
-            String param = ctx.Request.getParameter("limit");
-            if (param != null && !param.trim().isEmpty()) {
-                limit = Integer.parseInt(param.trim());
-            }
-        } catch (NumberFormatException ignored) {
-            // 非法 limit 用缺省值
-        }
-        return usageMetrics.recentRequests(Math.max(1, Math.min(200, limit)));
+    public JSONObject logs(@Param("limit") Integer limit) {
+        int effective = limit == null ? 50 : Math.max(1, Math.min(200, limit));
+        return usageMetrics.recentRequests(effective);
     }
 
     /**
      * {@code GET /admin/metrics}：Prometheus 文本视图（String 返回 → text/plain）。
      */
     @RequestMapping(value = "/metrics", method = RequestMethod.GET)
-    public String metrics(Context ctx) {
+    public String metrics() {
         return usageMetrics.prometheus();
     }
 
@@ -101,7 +94,7 @@ public class AdminController implements AdminSecured {
      * {@code GET /admin/status}：运行状态快照。
      */
     @RequestMapping(value = "/status", method = RequestMethod.GET)
-    public JSONObject status(Context ctx) {
+    public JSONObject status() {
         FerryConfig config = config();
         JSONObject json = new JSONObject();
         json.put("ready", providerRegistry.isReady());
@@ -117,7 +110,7 @@ public class AdminController implements AdminSecured {
      * {@code GET /admin/config}：当前生效配置（密钥一律掩码）。
      */
     @RequestMapping(value = "/config", method = RequestMethod.GET)
-    public JSONObject configView(Context ctx) {
+    public JSONObject configView() {
         return configJson(config());
     }
 
@@ -127,7 +120,7 @@ public class AdminController implements AdminSecured {
      * 运行时保持原状。路径解析与启动一致（sysprop / env / feat.yaml 兜底）。
      */
     @RequestMapping(value = "/reload", method = RequestMethod.POST)
-    public JSONObject reload(Context ctx) {
+    public JSONObject reload() {
         final FerryConfig fresh;
         try {
             fresh = ConfigLoader.loadFile(java.nio.file.Paths.get(config().resolvedConfigPath()));
