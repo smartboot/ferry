@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>试调用 · Ferry 原型</title>
+<style>
+  /* ---- 设计令牌（与 /admin/console 现网一致） ---- */
+  :root {
+    --bg: #f6f8fc;
+    --card: #ffffff;
+    --accent: #3478F6;
+    --accent-soft: #EFF6FF;
+    --accent-hover: #2b64d8;
+    --ok: #24B47E;
+    --ok-soft: #ECFDF5;
+    --warn: #F5A623;
+    --warn-soft: #FDF6E7;
+    --bad: #EF5350;
+    --bad-soft: #FDECEC;
+    --purple: #9875F5;
+    --teal: #35C9C1;
+    --ink: #18243B;
+    --sub: #71809A;
+    --muted: #9AA8BD;
+    --line: #E8EDF5;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+  input, select, textarea { font: inherit; color: inherit; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .app { display: flex; height: 100vh; position: relative; overflow: hidden; }
+  .wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  /* ---- 侧栏 ---- */
+  .sidebar {
+    width: 230px; flex-shrink: 0; position: relative; z-index: 10;
+    background: #fff; border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+  }
+  .brand { height: 60px; padding: 0 20px; display: flex; align-items: center; gap: 10px; }
+  .brand .name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .brand .tag { font-size: 10px; color: var(--muted); margin-top: -2px; }
+  .nav { padding: 8px 12px 0; flex: 1; overflow-y: auto; }
+  .nav-section { margin-bottom: 8px; }
+  .nav-label { font-size: 10px; color: var(--muted); padding: 0 12px; margin-bottom: 4px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px;
+    font-size: 14px; margin-bottom: 2px; transition: all .15s;
+    color: #71809A; text-decoration: none;
+  }
+  .nav-item:hover { background: var(--bg); color: var(--ink); }
+  .nav-item.active { background: var(--accent); color: #fff; font-weight: 500; }
+  .nav-item .proto-chip {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px; margin-left: auto;
+    background: var(--warn-soft); color: #B26B00; font-weight: 500;
+  }
+  .nav-item.active .proto-chip { background: rgba(255,255,255,.25); color: #fff; }
+  .nav-item .disabled { opacity: .45; cursor: default; }
+  .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .sidebar-foot { padding: 12px; border-top: 1px solid var(--line); }
+  .key-state { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
+  .key-state:hover { background: var(--bg); }
+  .key-state .t1 { font-size: 12px; font-weight: 500; }
+  .key-state .t2 { font-size: 10px; color: var(--muted); }
+
+  /* ---- 主区 ---- */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 10; }
+  .topbar {
+    height: 56px; flex-shrink: 0; background: rgba(255,255,255,.6); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 24px; gap: 12px;
+  }
+  .proto-badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
+    padding: 3px 10px; border-radius: 999px;
+    background: var(--warn-soft); color: #8A5A00; border: 1px solid #F0DDB4;
+  }
+  .content { flex: 1; overflow-y: auto; padding: 24px 32px; }
+
+  h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -0.02em; }
+  .page-sub { font-size: 14px; color: var(--sub); margin-top: 6px; }
+
+  .card {
+    background: #fff; border-radius: 13px; border: 1px solid var(--line);
+    box-shadow: 0 1px 3px rgba(0,0,0,.03);
+  }
+  .card-pad { padding: 18px 20px; }
+
+  .grid { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; margin-top: 20px; }
+  @media (max-width: 1080px) { .grid { grid-template-columns: 1fr; } }
+
+  .section-title { font-size: 16px; font-weight: 600; margin: 0; }
+  .section-sub { font-size: 12px; color: var(--sub); margin: 2px 0 0; }
+
+  /* ---- 表单 ---- */
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 500; color: var(--sub); margin-bottom: 5px; }
+  .field select, .field textarea, .field input {
+    width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    background: #fff; font-size: 13px; outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .field select:focus, .field textarea:focus, .field input:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px rgba(52,120,246,.12);
+  }
+  .field textarea { resize: vertical; min-height: 88px; line-height: 1.5; }
+  .field-row { display: flex; gap: 12px; }
+  .field-row .field { flex: 1; }
+  .field-hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  .switch { position: relative; width: 34px; height: 20px; flex-shrink: 0; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .track {
+    position: absolute; inset: 0; border-radius: 999px; background: #D5DCE8; transition: background .18s;
+  }
+  .switch .knob {
+    position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .18s;
+  }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track .knob { transform: translateX(14px); }
+  .switch-label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+
+  .btn-primary {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    background: var(--accent); color: #fff; border-radius: 8px; padding: 9px 18px;
+    font-size: 13px; font-weight: 500; transition: background .15s;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary:disabled { background: #A8BEE8; cursor: not-allowed; }
+  .btn-ghost {
+    display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 8px 14px;
+    font-size: 13px; color: var(--sub); border: 1px solid var(--line); background: #fff; transition: all .15s;
+  }
+  .btn-ghost:hover { color: var(--ink); border-color: #C9D6E8; }
+  .btn-mini {
+    font-size: 11px; color: var(--sub); border: 1px solid var(--line); border-radius: 6px;
+    padding: 3px 8px; transition: all .15s; display: inline-flex; align-items: center; gap: 4px;
+  }
+  .btn-mini:hover { color: var(--accent); border-color: var(--accent); }
+
+  /* ---- 路由预览 ---- */
+  .route-flow { display: flex; flex-direction: column; gap: 10px; }
+  .route-node {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+    background: var(--bg); border: 1px solid var(--line);
+  }
+  .route-node .rank {
+    width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 600; color: #fff; background: var(--accent);
+  }
+  .route-node .svc { font-weight: 600; font-size: 13px; }
+  .route-node .up { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .route-node .weight { margin-left: auto; font-size: 11px; color: var(--sub); white-space: nowrap; }
+  .route-arrow { text-align: center; color: var(--muted); line-height: 1; font-size: 11px; }
+
+  /* ---- 接入示例 tabs ---- */
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+  .tab {
+    padding: 7px 14px; font-size: 12px; color: var(--sub); border-bottom: 2px solid transparent;
+    margin-bottom: -1px; transition: all .15s;
+  }
+  .tab:hover { color: var(--ink); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 500; }
+  .code-block {
+    background: #0F1626; color: #DCE4F2; border-radius: 0 0 10px 10px;
+    padding: 14px 16px; overflow-x: auto; line-height: 1.6; position: relative;
+  }
+  .code-block .cm { color: #64748B; }
+  .code-block .str { color: #9ECBFF; }
+  .code-block .kw { color: #C792EA; }
+  .copy-toast {
+    position: absolute; top: 8px; right: 10px; font-size: 11px; color: var(--ok);
+    opacity: 0; transition: opacity .2s;
+  }
+
+  /* ---- 发送进度 ---- */
+  .stage-list { display: flex; flex-direction: column; gap: 8px; }
+  .stage { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+  .stage .dot {
+    width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0;
+    border: 2px solid var(--line); display: flex; align-items: center; justify-content: center;
+    transition: all .25s;
+  }
+  .stage.doing .dot { border-color: var(--accent); }
+  .stage.doing .dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite; }
+  .stage.done { color: var(--sub); }
+  .stage.done .dot { border-color: var(--ok); background: var(--ok); }
+  .stage.done .dot::after { content: '✓'; color: #fff; font-size: 10px; font-weight: 700; }
+  .stage.fail { color: var(--bad); }
+  .stage.fail .dot { border-color: var(--bad); background: var(--bad); }
+  .stage.fail .dot::after { content: '✕'; color: #fff; font-size: 10px; font-weight: 700; }
+  .stage .ms { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  /* ---- 瀑布图 ---- */
+  .waterfall { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+  .wf-row { display: flex; align-items: center; gap: 10px; }
+  .wf-label { width: 170px; flex-shrink: 0; font-size: 12px; }
+  .wf-label .l1 { font-weight: 500; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+  .wf-label .l2 { font-size: 10px; color: var(--muted); margin-top: 1px; }
+  .wf-track { flex: 1; height: 22px; background: var(--bg); border-radius: 5px; position: relative; overflow: hidden; }
+  .wf-bar {
+    position: absolute; top: 3px; bottom: 3px; border-radius: 4px; min-width: 3px;
+    transform-origin: left; animation: grow .5s ease-out both;
+  }
+  @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  .wf-ms { width: 88px; flex-shrink: 0; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--sub); }
+  .wf-status-chip { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; }
+
+  /* ---- KPI mini ---- */
+  .kpi-mini { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; margin-top: 14px; }
+  .kmi { padding: 10px 12px; border-radius: 10px; background: var(--bg); }
+  .kmi + .kmi { margin-left: 8px; }
+  .kmi .k { font-size: 11px; color: var(--sub); }
+  .kmi .v { font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .kmi .v small { font-size: 11px; font-weight: 400; color: var(--muted); }
+
+  /* ---- 响应区 ---- */
+  .resp-tabs { display: flex; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .resp-body { padding: 16px; max-height: 420px; overflow: auto; }
+  .sse-stream { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.7; }
+  .sse-line { white-space: pre-wrap; word-break: break-all; padding: 1px 4px; border-radius: 4px; }
+  .sse-line.event { color: #71809A; }
+  .sse-line.data { color: var(--ink); }
+  .sse-line.new { background: #F0F6FF; animation: sseflash 1.2s; }
+  @keyframes sseflash { from { background: #DCE9FF; } to { background: transparent; } }
+  .caret { display: inline-block; width: 7px; height: 14px; background: var(--accent); vertical-align: -2px; animation: pulse 1s infinite; }
+
+  .json-view { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-all; }
+  .json-view .k { color: #71809A; }
+  .json-view .s { color: #1B5E20; }
+  .json-view .n { color: #0B47A1; }
+
+  .empty { text-align: center; padding: 60px 20px; color: var(--muted); }
+  .empty .icon { width: 40px; height: 40px; margin: 0 auto 12px; opacity: .45; }
+  .empty .t { font-size: 14px; font-weight: 500; color: var(--sub); }
+  .empty .h { font-size: 12px; margin-top: 4px; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500;
+    padding: 2px 9px; border-radius: 999px;
+  }
+  .chip-ok { background: var(--ok-soft); color: #146B4F; }
+  .chip-bad { background: var(--bad-soft); color: #B3261E; }
+  .chip-warn { background: var(--warn-soft); color: #8A5A00; }
+  .chip-info { background: var(--accent-soft); color: #1A5FD0; }
+
+  .err-note {
+    margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft);
+    font-size: 12px; color: #8C1D18; display: flex; gap: 8px; align-items: flex-start;
+  }
+  .err-note svg { flex-shrink: 0; margin-top: 1px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 背景绸带（与现网控制台一致） -->
+  <svg class="wave" viewBox="0 0 1440 900" preserveAspectRatio="none" fill="none">
+    <defs>
+      <linearGradient id="wave-a" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#e0e7ff" stopOpacity="0.6"/>
+        <stop offset="0.5" stop-color="#ddd6fe" stopOpacity="0.3"/>
+        <stop offset="1" stopColor="#e0e7ff" stopOpacity="0"/>
+      </linearGradient>
+      <linearGradient id="wave-b" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#c7d2fe" stopOpacity="0.4"/>
+        <stop offset="1" stop-color="#ddd6fe" stopOpacity="0"/>
+      </linearGradient>
+    </defs>
+    <path d="M 1440 60 C 1200 40, 1000 80, 850 200 C 700 320, 500 350, 300 280" stroke="url(#wave-a)" stroke-width="80" stroke-linecap="round" fill="none"/>
+    <path d="M 1440 120 C 1150 90, 950 140, 800 260 C 650 380, 450 400, 250 330" stroke="url(#wave-b)" stroke-width="50" stroke-linecap="round" fill="none"/>
+  </svg>
+
+  <!-- ---- 侧栏 ---- -->
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+        <path d="M16 3L7 13h9V3z" fill="#3478F6"/>
+        <path d="M16 3l9 10h-9V3z" fill="#3478F6" opacity="0.7"/>
+        <path d="M4 18c3 0 5 1 8 1s5-1 8-1 5 1 8 1v7c-3 0-5-1-8-1s-5 1-8 1-5-1-8-1v-7z" fill="#3478F6" opacity="0.85"/>
+      </svg>
+      <div>
+        <div class="name">Ferry</div>
+        <div class="tag">AI 网关管理台</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-section">
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>首页</span>
+        </a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-label">业务</div>
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>
+          <span>供应商</span>
+        </a>
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 1 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <span>API Keys</span>
+        </a>
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><path d="m12 8-4.5 4.5M5 12l7-7 2 2"/><path d="m5 19 3-3"/><circle cx="11" cy="13" r="1"/></svg>
+          <span>Model API</span>
+        </a>
+        <a class="nav-item active" href="#" onclick="return false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M14 9.3a2 2 0 1 1-4 0"/><path d="m21 17-5 3-6-2-4 1"/><path d="M3.3 12.4 8 10l4 2 4.7-2.4a2 2 0 0 1 2.6 1.1c.3.9-.1 1.8-.9 2.2L16 15.6c-1.2.7-2.6.7-3.8 0l-4-2"/></svg>
+          <span>试调用</span>
+          <span class="proto-chip">原型</span>
+        </a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-label">系统</div>
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg>
+          <span>模型单价</span>
+        </a>
+        <a class="nav-item" href="troubleshoot.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+          <span>值班排障</span>
+          <span class="proto-chip">原型</span>
+        </a>
+        <a class="nav-item disabled" href="#" onclick="return false" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>系统设置</span>
+        </a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="key-state" title="原型态——密钥已配置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#24B47E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span style="flex:1;min-width:0;text-align:left">
+          <span class="t1" style="display:block">管理密钥已配置</span>
+          <span class="t2" style="display:block">点击设置 · admin.api-keys</span>
+        </span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ---- 主区 ---- -->
+  <div class="main">
+    <header class="topbar">
+      <div style="flex:1"></div>
+      <span class="proto-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+        静态原型 · 假数据 · 交互形态验证用
+      </span>
+      <button class="btn-mini" style="padding:6px 10px">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        系统设置
+      </button>
+    </header>
+
+    <main class="content">
+      <h1>试调用</h1>
+      <p class="page-sub">通过 Ferry 发送一条真实测试请求,验证路由、上游与响应。业务接入方也可凭消费 Key 在此自助联调。</p>
+
+      <div class="grid">
+        <!-- ============ 左列:请求 ============ -->
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="card card-pad">
+            <h3 class="section-title" style="margin:0 0 14px">请求</h3>
+
+            <div class="field">
+              <label>入口 · Model API</label>
+              <select id="apiSelect">
+                <option value="openai">openai-completions · OpenAI 协议</option>
+                <option value="anthropic">anthropic-messages · Anthropic 协议</option>
+              </select>
+              <div class="field-hint mono" id="pathHint">POST /v1/chat/completions</div>
+            </div>
+
+            <div class="field">
+              <label>模型(公开名)</label>
+              <select id="modelSelect"></select>
+              <div class="field-hint" id="modelHint"></div>
+            </div>
+
+            <div class="field">
+              <label>消费 Key</label>
+              <select id="keySelect">
+                <option value="crm-prod">crm-prod · a3f…c21</option>
+                <option value="risk-engine">risk-engine · 7b9…4de</option>
+                <option value="none">(不带 Key · 预期 401)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>消息</label>
+              <textarea id="msgInput">用一句话介绍 Ferry 是什么。</textarea>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label>max_tokens</label>
+                <input id="maxTokens" type="number" value="512">
+              </div>
+              <div class="field">
+                <label>temperature</label>
+                <input id="temperature" type="number" value="0.7" step="0.1">
+              </div>
+            </div>
+
+            <div class="field" style="display:flex;align-items:center;justify-content:space-between">
+              <span class="switch-label">
+                <span class="switch">
+                  <input type="checkbox" id="streamToggle">
+                  <span class="track"><span class="knob"></span></span>
+                </span>
+                流式返回(stream)
+              </span>
+              <span class="field-hint" style="margin:0" id="streamHint">JSON 模式</span>
+            </div>
+
+            <div style="display:flex;gap:10px;margin-top:6px">
+              <button class="btn-primary" id="sendBtn" style="flex:1">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                发送请求
+              </button>
+              <button class="btn-ghost" id="resetBtn">重置</button>
+            </div>
+          </div>
+
+          <!-- 路由预览 -->
+          <div class="card card-pad">
+            <h3 class="section-title">路由预览</h3>
+            <p class="section-sub" style="margin-bottom:12px">RoutePlanner 将把该请求解析为有序候选链(与真实转发一致)</p>
+            <div class="route-flow" id="routePreview"></div>
+          </div>
+
+          <!-- 接入示例 -->
+          <div class="card">
+            <div style="padding:14px 20px 0;display:flex;align-items:center;justify-content:space-between">
+              <div>
+                <h3 class="section-title" style="margin:0">接入示例</h3>
+                <p class="section-sub">业务方只需把 base_url 指向 Ferry</p>
+              </div>
+              <button class="btn-mini" id="copySnippet">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                复制
+              </button>
+            </div>
+            <div style="padding:12px 20px 0">
+              <div class="tabs">
+                <button class="tab active" data-snippet="curl">curl</button>
+                <button class="tab" data-snippet="java">Java</button>
+                <button class="tab" data-snippet="python">Python</button>
+              </div>
+            </div>
+            <div class="code-block mono">
+              <pre id="snippetView" style="margin:0"></pre>
+              <span class="copy-toast" id="copyToast">已复制</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============ 右列:响应 ============ -->
+        <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+          <div class="card" id="respCard" style="display:flex;flex-direction:column;min-height:560px">
+            <div class="card-pad" style="padding-bottom:0;flex-shrink:0">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <div>
+                  <h3 class="section-title" style="margin:0">响应与链路</h3>
+                  <p class="section-sub" id="respSub">发送后这里展示候选链瀑布、指标与原始响应</p>
+                </div>
+                <span id="respChip"></span>
+              </div>
+            </div>
+
+            <!-- 空态 -->
+            <div class="empty" id="respEmpty">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" rx="2" x="4" y="8"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>
+              <div class="t">尚未发送请求</div>
+              <div class="h">左侧填好请求后点「发送请求」,观察路由决策与每一跳</div>
+            </div>
+
+            <!-- 进行中 -->
+            <div class="card-pad" id="respProgress" style="display:none">
+              <div class="stage-list" id="stageList"></div>
+            </div>
+
+            <!-- 完成 -->
+            <div id="respDone" style="display:none;flex:1;flex-direction:column;min-height:0">
+              <div class="card-pad" style="padding-bottom:14px">
+                <div class="waterfall" id="waterfall"></div>
+                <div class="kpi-mini" id="kpiMini"></div>
+                <div id="errNote"></div>
+              </div>
+              <div class="resp-tabs" id="respTabs" style="display:none">
+                <button class="tab active" data-view="content">内容</button>
+                <button class="tab" data-view="raw">原始报文</button>
+                <button class="tab" data-view="sse" id="sseTab" style="display:none">SSE 事件</button>
+                <button class="tab" data-view="headers">响应头</button>
+              </div>
+              <div class="resp-body" id="respBody" style="flex:1;min-height:0"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   静态原型数据与交互 —— 与后端无关,全部本地模拟
+   ===================================================================== */
+
+// ---- 模型与候选链(结构对齐 ferry.yaml 的 model-apis[].models[].providers) ----
+const MODELS = {
+  'gpt-4o': {
+    api: 'openai', candidates: [
+      { service: 'openai-main',       upstream: 'gpt-4o-2024-08-06', weight: 70 },
+      { service: 'azure-openai-east', upstream: 'gpt4o',             weight: 30 },
+    ],
+  },
+  'deepseek-v3': {
+    api: 'openai', candidates: [
+      { service: 'deepseek-main',  upstream: 'deepseek-chat',  weight: 80 },
+      { service: 'vllm-internal',  upstream: 'deepseek-v3-32b', weight: 20 },
+    ],
+  },
+  'claude-sonnet': {
+    api: 'anthropic', candidates: [
+      { service: 'anthropic-main', upstream: 'claude-sonnet-4-5', weight: 100 },
+    ],
+  },
+  'qwen-max': {
+    api: 'openai', candidates: [
+      { service: 'qwen-main',     upstream: 'qwen-max-latest', weight: 60 },
+      { service: 'qwen-backup',   upstream: 'qwen2.5-72b',     weight: 40 },
+    ],
+  },
+};
+
+// ---- 发送场景:每个模型一个确定性的演示剧本 ----
+const SCENARIOS = {
+  'gpt-4o': {
+    steps: [
+      { label: '解析请求 · 校验消费 Key', ms: 2 },
+      { label: 'RoutePlanner 解析候选链(2 个候选)', ms: 1 },
+      { label: '尝试 #1 · openai-main', ms: 385, status: 401, fail: '上游 401:API Key 已失效' },
+      { label: '尝试 #2 · azure-openai-east(fallback)', ms: 1240, status: 200, firstByte: 243 },
+      { label: '回写响应 · 归集 usage', ms: 3 },
+    ],
+    total: { durationMs: 1631, firstByteMs: 636, prompt: 18, completion: 42, cacheRead: 0, cost: 0.00069, currency: 'USD' },
+    note: null,
+  },
+  'deepseek-v3': {
+    steps: [
+      { label: '解析请求 · 校验消费 Key', ms: 2 },
+      { label: 'RoutePlanner 解析候选链(2 个候选)', ms: 1 },
+      { label: '尝试 #1 · deepseek-main', ms: 1580, status: 200, firstByte: 298 },
+      { label: '回写响应 · 归集 usage', ms: 2 },
+    ],
+    total: { durationMs: 1585, firstByteMs: 301, prompt: 18, completion: 88, cacheRead: 0, cost: 0.00013, currency: 'CNY' },
+    note: null,
+  },
+  'claude-sonnet': {
+    steps: [
+      { label: '解析请求 · 校验消费 Key', ms: 2 },
+      { label: 'RoutePlanner 解析候选链(1 个候选)', ms: 1 },
+      { label: '尝试 #1 · anthropic-main', ms: 990, status: 200, firstByte: 187 },
+      { label: '回写响应 · 归集 usage', ms: 2 },
+    ],
+    total: { durationMs: 995, firstByteMs: 190, prompt: 0, completion: 40, cacheRead: 1024, cacheWrite: 0, cost: 0.00071, currency: 'USD' },
+    note: { type: 'info', text: '命中上游缓存:1,024 tokens 按缓存读取价计费(约为基础价的 10%)。' },
+  },
+  'qwen-max': {
+    steps: [
+      { label: '解析请求 · 校验消费 Key', ms: 2 },
+      { label: 'RoutePlanner 解析候选链(2 个候选)', ms: 1 },
+      { label: '尝试 #1 · qwen-main', ms: 508, status: 503, fail: '上游 503:服务过载' },
+      { label: '尝试 #2 · qwen-backup(fallback)', ms: 462, status: 500, fail: '上游 500:内部错误' },
+      { label: '候选耗尽 · 生成错误体', ms: 1 },
+    ],
+    total: { durationMs: 974, firstByteMs: null, prompt: 18, completion: 0, cacheRead: 0, cost: null, currency: null },
+    note: { type: 'bad', text: '全部候选失败。错误体为 OpenAI 规范形状,SDK 可直接解析;30 秒内重复发送可观察自动恢复。' },
+  },
+};
+
+const RESPONSES = {
+  'gpt-4o': {
+    content: 'Ferry(智渡)是面向 Java 中台的 AI 网关:统一收口各业务系统的模型调用,负责模型路由、上游切换与失败降级。',
+    model: 'gpt-4o-2024-08-06', service: 'azure-openai-east', prompt: 18, completion: 42, streamText: 'Ferry(智渡)是面向 Java 中台的 AI 网关:统一收口各业务系统的模型调用,负责模型路由、上游切换与失败降级。',
+  },
+  'deepseek-v3': {
+    content: 'Ferry 是一个用 Java 写的 AI 网关,专注模型调用收口这一层:业务把 base_url 指向它,路由、fallback、用量统计都交给中台。',
+    model: 'deepseek-chat', service: 'deepseek-main', prompt: 18, completion: 88, streamText: 'Ferry 是一个用 Java 写的 AI 网关,专注模型调用收口这一层:业务把 base_url 指向它,路由、fallback、用量统计都交给中台。',
+  },
+  'claude-sonnet': {
+    content: 'Ferry · 智渡——把请求,渡到对的模型。它是企业中台的模型调用收口层,以单 JAR 形态交付。',
+    model: 'claude-sonnet-4-5', service: 'anthropic-main', prompt: 0, completion: 40, cacheRead: 1024, streamText: 'Ferry · 智渡——把请求,渡到对的模型。它是企业中台的模型调用收口层,以单 JAR 形态交付。',
+  },
+  'qwen-max': null,
+};
+
+const HEADERS = {
+  'gpt-4o': 'x-ferry-api: openai-completions\nx-ferry-model: gpt-4o\nx-ferry-service: azure-openai-east\nx-ferry-upstream-model: gpt4o\nx-ferry-attempts: 2\nx-request-id: req_8f2ab41c\ncontent-type: application/json',
+  'deepseek-v3': 'x-ferry-api: openai-completions\nx-ferry-model: deepseek-v3\nx-ferry-service: deepseek-main\nx-ferry-attempts: 1\nx-request-id: req_3c19d07e\ncontent-type: application/json',
+  'claude-sonnet': 'x-ferry-api: anthropic-messages\nx-ferry-model: claude-sonnet\nx-ferry-service: anthropic-main\nx-ferry-attempts: 1\nx-request-id: req_71bb93f4\nanthropic-version: 2023-06-01\ncontent-type: application/json',
+  'qwen-max': 'x-ferry-api: openai-completions\nx-ferry-model: qwen-max\nx-ferry-attempts: 2\nx-request-id: req_a4472b0d\ncontent-type: application/json',
+};
+
+const $ = (id) => document.getElementById(id);
+const state = { model: 'gpt-4o', stream: false, sending: false, sseTimer: null, snippet: 'curl' };
+
+// ---- 初始化 ----
+function init() {
+  const modelSelect = $('modelSelect');
+  Object.keys(MODELS).forEach(m => {
+    const opt = document.createElement('option');
+    opt.value = m; opt.textContent = m;
+    modelSelect.appendChild(opt);
+  });
+  modelSelect.value = state.model;
+
+  modelSelect.addEventListener('change', () => {
+    state.model = modelSelect.value;
+    $('apiSelect').value = MODELS[state.model].api;
+    refreshMeta();
+    renderRoutePreview();
+    renderSnippet();
+  });
+  $('apiSelect').addEventListener('change', () => {
+    // 入口与模型联动:切换入口时切到该协议下的第一个模型
+    const want = $('apiSelect').value;
+    const target = Object.keys(MODELS).find(m => MODELS[m].api === want);
+    if (target && MODELS[state.model].api !== want) {
+      state.model = target;
+      $('modelSelect').value = target;
+      refreshMeta(); renderRoutePreview(); renderSnippet();
+    }
+  });
+  $('streamToggle').addEventListener('change', () => {
+    state.stream = $('streamToggle').checked;
+    $('streamHint').textContent = state.stream ? 'SSE 模式' : 'JSON 模式';
+  });
+  $('sendBtn').addEventListener('click', send);
+  $('resetBtn').addEventListener('click', () => {
+    $('msgInput').value = '用一句话介绍 Ferry 是什么。';
+    $('maxTokens').value = 512;
+    $('temperature').value = 0.7;
+  });
+  document.querySelectorAll('.tab[data-snippet]').forEach(t => {
+    t.addEventListener('click', () => {
+      document.querySelectorAll('.tab[data-snippet]').forEach(x => x.classList.remove('active'));
+      t.classList.add('active');
+      state.snippet = t.dataset.snippet;
+      renderSnippet();
+    });
+  });
+  document.querySelectorAll('#respTabs .tab').forEach(t => {
+    t.addEventListener('click', () => renderRespView(t.dataset.view));
+  });
+  $('copySnippet').addEventListener('click', () => {
+    copyText(snippetText(state.snippet));
+    const toast = $('copyToast');
+    toast.style.opacity = 1;
+    setTimeout(() => { toast.style.opacity = 0; }, 1200);
+  });
+
+  refreshMeta();
+  renderRoutePreview();
+  renderSnippet();
+}
+
+function refreshMeta() {
+  $('pathHint').textContent = MODELS[state.model].api === 'openai'
+    ? 'POST /v1/chat/completions'
+    : 'POST /v1/messages';
+  const cands = MODELS[state.model].candidates;
+  $('modelHint').textContent = `${cands.length} 个候选:${cands.map(c => c.service).join(' → ')}`;
+}
+
+// ---- 路由预览 ----
+function renderRoutePreview() {
+  const cands = MODELS[state.model].candidates;
+  const total = cands.reduce((s, c) => s + c.weight, 0);
+  $('routePreview').innerHTML = cands.map((c, i) => {
+    const pct = Math.round(c.weight / total * 100);
+    return `
+      ${i > 0 ? '<div class="route-arrow">↓ 失败降级</div>' : ''}
+      <div class="route-node">
+        <span class="rank">${i + 1}</span>
+        <span>
+          <span class="svc mono">${c.service}</span>
+          <div class="up mono">上游模型 ${c.upstream}</div>
+        </span>
+        <span class="weight">权重 ${pct}%</span>
+      </div>`;
+  }).join('') + `
+    <div class="route-arrow" style="padding-top:2px">✓ 任一候选成功即回写</div>`;
+}
+
+// ---- 接入示例 ----
+function snippetText(kind) {
+  const key = $('keySelect').value;
+  const keyVar = key === 'none' ? '<YOUR_KEY>' : 'sk-ferry-xxxx';
+  const base = 'http://ferry.example.com';
+  const model = state.model;
+  if (kind === 'curl') {
+    return `# base_url 指向 Ferry,其余与 OpenAI SDK 完全一致
+curl ${base}/v1/chat/completions \\
+  -H "Authorization: Bearer ${keyVar}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${model}",
+    "messages": [{"role": "user", "content": "用一句话介绍 Ferry 是什么。"}]
+  }'`;
+  }
+  if (kind === 'java') {
+    return `// OpenAI 官方 Java SDK,只改 baseUrl
+OpenAIClient client = OpenAIOkHttpClient.builder()
+    .baseUrl("${base}/v1")          // ← 指向 Ferry
+    .apiKey("${keyVar}")
+    .build();
+
+ChatCompletion req = ChatCompletion.builder()
+    .model("${model}")
+    .addUserMessage("用一句话介绍 Ferry 是什么。")
+    .build();
+ChatCompletion rsp = client.chat().completions().create(req);`;
+  }
+  return `# OpenAI 官方 Python SDK,只改 base_url
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="${base}/v1",   # ← 指向 Ferry
+    api_key="${keyVar}",
+)
+
+resp = client.chat.completions.create(
+    model="${model}",
+    messages=[{"role": "user", "content": "用一句话介绍 Ferry 是什么。"}],
+)`;
+}
+
+function renderSnippet() {
+  const text = snippetText(state.snippet);
+  // 轻量高亮:注释行、字符串
+  const html = text.split('\n').map(line => {
+    let l = line
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/("(?:[^"\\]|\\.)*")/g, '<span class="str">$1</span>');
+    if (/^\s*(#|\/\/)/.test(line)) l = '<span class="cm">' + l + '</span>';
+    return l;
+  }).join('\n');
+  $('snippetView').innerHTML = html;
+}
+
+// ---- 发送 ----
+function send() {
+  if (state.sending) return;
+  if ($('keySelect').value === 'none') {
+    // 不带 Key 的剧本:直接 401,走完进度并展示错误体
+    runNoAuth();
+    return;
+  }
+  runScenario(state.model);
+}
+
+function runNoAuth() {
+  state.sending = true;
+  $('sendBtn').disabled = true;
+  $('respEmpty').style.display = 'none';
+  $('respDone').style.display = 'none';
+  $('respProgress').style.display = 'block';
+  $('respChip').innerHTML = '<span class="chip chip-warn">401</span>';
+  $('respSub').textContent = '请求被网关拒绝';
+
+  const steps = [
+    { label: '解析请求', ms: 1 },
+    { label: '消费 Key 缺失 · 拒绝', ms: 1 },
+  ];
+  renderStages(steps.map(s => ({ ...s })));
+  const stageEls = $('stageList').children;
+  stageEls[0].className = 'stage doing';
+  setTimeout(() => {
+    stageEls[0].className = 'stage done'; stageEls[0].querySelector('.ms').textContent = '1 ms';
+    stageEls[1].className = 'stage doing';
+    setTimeout(() => {
+      stageEls[1].className = 'stage fail'; stageEls[1].querySelector('.ms').textContent = '1 ms';
+      showDone({
+        steps: [
+          { label: '网关鉴权', detail: 'Authorization 缺失', ms: 2, status: 401 },
+        ],
+        total: { durationMs: 2, firstByteMs: null, prompt: null, completion: null, cacheRead: 0, cost: null },
+        note: { type: 'bad', text: '未携带消费 Key。数据面 401 错误体同样遵循 OpenAI 规范形状:{"error":{"message":"Missing Authorization","type":"invalid_request_error"}}' },
+        errorBody: `{
+  "error": {
+    "message": "Missing Authorization header",
+    "type": "invalid_request_error",
+    "code": "missing_api_key"
+  }
+}`,
+      });
+    }, 500);
+  }, 400);
+}
+
+function runScenario(model) {
+  state.sending = true;
+  $('sendBtn').disabled = true;
+  $('respEmpty').style.display = 'none';
+  $('respDone').style.display = 'none';
+  $('respProgress').style.display = 'block';
+  $('respChip').innerHTML = '<span class="chip chip-info">进行中</span>';
+  $('respSub').textContent = `POST ${MODELS[model].api === 'openai' ? '/v1/chat/completions' : '/v1/messages'} · model=${model}${state.stream ? ' · stream' : ''}`;
+
+  const sc = SCENARIOS[model];
+  const steps = sc.steps.map(s => ({ ...s }));
+  renderStages(steps);
+  const els = $('stageList').children;
+
+  let elapsed = 0;
+  let i = 0;
+  function step() {
+    if (i > 0) {
+      const prev = steps[i - 1];
+      els[i - 1].className = 'stage ' + (prev.fail ? 'fail' : 'done');
+      els[i - 1].querySelector('.ms').textContent = prev.ms + ' ms';
+    }
+    if (i >= steps.length) {
+      finishScenario(model, sc);
+      return;
+    }
+    els[i].className = 'stage doing';
+    const wait = Math.min(steps[i].ms, 900); // 原型加速:慢步骤封顶 0.9s
+    elapsed += wait;
+    setTimeout(step, wait + 120);
+    i++;
+  }
+  step();
+}
+
+function renderStages(steps) {
+  $('stageList').innerHTML = steps.map(s => `
+    <div class="stage">
+      <span class="dot"></span>
+      <span>${s.label}</span>
+      <span class="ms"></span>
+    </div>`).join('');
+}
+
+function finishScenario(model, sc) {
+  showDone({
+    steps: sc.steps.filter(s => !s.label.startsWith('解析请求') && !s.label.startsWith('RoutePlanner') && !s.label.startsWith('回写'))
+      .map(s => ({
+        label: s.label.replace(/ \(fallback\)$/, ''),
+        detail: s.fail || (s.firstByte != null ? `首字节 ${s.firstByte} ms` : null),
+        ms: s.ms, status: s.status,
+      })),
+    planMs: 3,
+    total: sc.total,
+    note: sc.note,
+    model,
+    stream: state.stream,
+  });
+}
+
+// ---- 完成态渲染 ----
+function showDone(result) {
+  state.sending = false;
+  $('sendBtn').disabled = false;
+  $('respProgress').style.display = 'none';
+  $('respDone').style.display = 'flex';
+  state.result = result;
+
+  const failHops = result.steps.filter(s => s.status != null && s.status >= 400).length;
+  const finalStatus = (() => {
+    const withStatus = result.steps.filter(s => s.status != null);
+    return withStatus.length ? withStatus[withStatus.length - 1].status : 401;
+  })();
+  $('respChip').innerHTML = finalStatus === 401
+    ? '<span class="chip chip-bad">401 · 网关拒绝</span>'
+    : (finalStatus === 200
+      ? (failHops ? `<span class="chip chip-ok">200 · ${failHops} 次降级后成功</span>` : '<span class="chip chip-ok">200</span>')
+      : '<span class="chip chip-bad">502 · 候选耗尽</span>');
+  $('respSub').textContent = finalStatus === 401
+    ? '鉴权失败,未进入转发链路'
+    : (finalStatus === 200
+      ? (failHops ? `第 1 候选失败后自动降级成功(共 ${failHops} 跳失败)` : '一次命中,无降级')
+      : '全部候选失败,已回写规范错误体');
+
+  renderWaterfall(result);
+  renderKpi(result);
+  const noteEl = $('errNote');
+  if (result.note) {
+    const color = result.note.type === 'bad' ? 'var(--bad-soft)' : 'var(--accent-soft)';
+    const textColor = result.note.type === 'bad' ? '#8C1D18' : '#1A5FD0';
+    noteEl.innerHTML = `<div class="err-note" style="background:${color};color:${textColor}">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span>${result.note.text}</span></div>`;
+  } else {
+    noteEl.innerHTML = '';
+  }
+
+  // 响应视图
+  $('respTabs').style.display = 'flex';
+  $('sseTab').style.display = (result.stream && result.model) ? '' : 'none';
+  state.result = result;
+  renderRespView(result.stream && result.model ? 'sse' : 'content');
+}
+
+function renderWaterfall(result) {
+  const rows = [];
+  if (result.planMs) rows.push({ label: '路由规划', detail: 'RoutePlanner 候选链', ms: result.planMs, kind: 'plan' });
+  result.steps.forEach((s, i) => {
+    rows.push({
+      label: s.label,
+      detail: s.detail,
+      ms: s.ms,
+      kind: s.status != null && s.status < 400 ? 'ok' : 'bad',
+      status: s.status,
+    });
+  });
+  const max = Math.max(...rows.map(r => r.ms));
+  $('waterfall').innerHTML = rows.map(r => {
+    const pct = Math.max(1.5, r.ms / max * 100);
+    const color = r.kind === 'plan' ? '#C9D6E8' : (r.kind === 'ok' ? 'var(--ok)' : 'var(--bad)');
+    const statusChip = r.status != null
+      ? `<span class="wf-status-chip" style="background:${r.status < 400 ? 'var(--ok-soft);color:#146B4F' : 'var(--bad-soft);color:#B3261E'}">${r.status}</span>`
+      : '';
+    const bar = `<div class="wf-track"><div class="wf-bar" style="left:0;width:${pct}%;background:${color}"></div></div>`;
+    return `<div class="wf-row">
+      <div class="wf-label">
+        <span class="l1">${r.label} ${statusChip}</span>
+        <span class="l2">${r.detail || ''}</span>
+      </div>
+      ${bar}
+      <div class="wf-ms">${r.ms} ms</div>
+    </div>`;
+  }).join('');
+}
+
+function renderKpi(result) {
+  const t = result.total;
+  const items = [
+    { k: '总耗时', v: t.durationMs != null ? `${t.durationMs}<small> ms</small>` : '—' },
+    { k: '首字延迟', v: t.firstByteMs != null ? `${t.firstByteMs}<small> ms</small>` : '—' },
+    { k: 'Prompt', v: t.prompt != null ? t.prompt : '—' },
+    { k: 'Completion', v: t.completion != null ? t.completion : '—' },
+    { k: '估算成本', v: t.cost != null ? `${t.currency} ${t.cost.toFixed(5)}` : '—' },
+  ];
+  $('kpiMini').innerHTML = items.map(i => `<div class="kmi"><div class="k">${i.k}</div><div class="v">${i.v}</div></div>`).join('');
+}
+
+// ---- 响应视图切换 ----
+function renderRespView(view) {
+  document.querySelectorAll('#respTabs .tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.view === view);
+  });
+  const body = $('respBody');
+  clearInterval(state.sseTimer);
+
+  const r = state.result;
+  if (!r) return;
+
+  if (view === 'headers') {
+    const h = HEADERS[r.model] || HEADERS['qwen-max'];
+    body.innerHTML = `<pre class="mono" style="margin:0;white-space:pre-wrap;color:var(--sub);line-height:1.8">${h}</pre>`;
+    return;
+  }
+  if (view === 'raw') {
+    body.innerHTML = `<pre class="mono" style="margin:0;white-space:pre-wrap;color:var(--sub);line-height:1.8">${rawBody(r)}</pre>`;
+    return;
+  }
+  if (view === 'sse') {
+    body.innerHTML = `<div class="sse-stream" id="sseBox"></div>`;
+    runSseDemo(r.model);
+    return;
+  }
+  // content
+  if (r.model && RESPONSES[r.model]) {
+    body.innerHTML = jsonView(prettyJsonContent(r.model));
+  } else if (r.errorBody) {
+    body.innerHTML = `<pre class="json-view" style="margin:0">${highlightJson(r.errorBody)}</pre>`;
+  } else if (r.total.durationMs <= 5) {
+    body.innerHTML = `<pre class="json-view" style="margin:0">${highlightJson(`{
+  "error": {
+    "message": "Missing Authorization header",
+    "type": "invalid_request_error",
+    "code": "missing_api_key"
+  }
+}`)}</pre>`;
+  } else {
+    body.innerHTML = `<pre class="json-view" style="margin:0">${highlightJson(`{
+  "error": {
+    "message": "All 2 candidates failed for model 'qwen-max'",
+    "type": "upstream_error",
+    "code": "candidates_exhausted"
+  }
+}`)}</pre>`;
+  }
+}
+
+function rawBody(r) {
+  if (r.total.durationMs <= 5) {
+    return `HTTP/1.1 401 Unauthorized
+content-type: application/json
+
+{"error":{"message":"Missing Authorization header","type":"invalid_request_error","code":"missing_api_key"}}`;
+  }
+  const resp = r.model && RESPONSES[r.model];
+  if (!resp) {
+    return `HTTP/1.1 502 Bad Gateway
+content-type: application/json
+
+{"error":{"message":"All 2 candidates failed for model 'qwen-max'","type":"upstream_error","code":"candidates_exhausted"}}`;
+  }
+  return `HTTP/1.1 200 OK
+content-type: application/json
+x-ferry-service: ${resp.service}
+x-ferry-attempts: 2
+
+${JSON.stringify(JSON.parse(prettyJsonContent(r.model)), null, 2)}`;
+}
+
+function prettyJsonContent(model) {
+  const resp = RESPONSES[model];
+  if (!resp) return `{"error":{"message":"All 2 candidates failed for model 'qwen-max'","type":"upstream_error","code":"candidates_exhausted"}}`;
+  if (MODELS[model].api === 'anthropic') {
+    const usage = { input_tokens: resp.prompt, output_tokens: resp.completion };
+    if (resp.cacheRead) usage.cache_read_input_tokens = resp.cacheRead;
+    return JSON.stringify({
+      id: 'msg_01XyZ9pQrStUvWx',
+      type: 'message',
+      role: 'assistant',
+      model: resp.model,
+      content: [{ type: 'text', text: resp.content }],
+      stop_reason: 'end_turn',
+      usage,
+    }, null, 2);
+  }
+  const usage = { prompt_tokens: resp.prompt, completion_tokens: resp.completion, total_tokens: resp.prompt + resp.completion };
+  if (resp.cacheRead) usage.prompt_tokens_details = { cached_tokens: resp.cacheRead };
+  return JSON.stringify({
+    id: 'chatcmpl-' + model,
+    object: 'chat.completion',
+    created: 1734000000,
+    model: resp.model,
+    choices: [{ index: 0, message: { role: 'assistant', content: resp.content }, finish_reason: 'stop' }],
+    usage,
+  }, null, 2);
+}
+
+function highlightJson(text) {
+  return text
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/("(?:[^"\\]|\\.)*")(\s*:)/g, '<span class="k">$1</span>$2')
+    .replace(/: ("(?:[^"\\]|\\.)*")/g, ': <span class="s">$1</span>')
+    .replace(/: (-?\d+(?:\.\d+)?)/g, ': <span class="n">$1</span>');
+}
+
+function jsonView(text) {
+  return `<pre class="json-view" style="margin:0">${highlightJson(text)}</pre>`;
+}
+
+// ---- SSE 演示:分片追加事件 ----
+function runSseDemo(model) {
+  const box = $('sseBox');
+  if (!box) return;
+  const resp = RESPONSES[model];
+  if (!resp) {
+    box.innerHTML = `<div class="sse-line event">event: error</div>
+<div class="sse-line data">data: {"error":{"message":"All 2 candidates failed","code":"candidates_exhausted"}}</div>`;
+    return;
+  }
+  const isAnthropic = MODELS[model].api === 'anthropic';
+  const text = resp.streamText;
+  const chunks = splitChunks(text, 6);
+  let idx = 0;
+  const lines = [];
+
+  function addLine(cls, text) {
+    const div = document.createElement('div');
+    div.className = 'sse-line ' + cls + ' new';
+    div.textContent = text;
+    lines.push(div);
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  if (isAnthropic) {
+    addLine('event', 'event: message_start');
+    addLine('data', `data: {"type":"message_start","message":{"model":"${resp.model}"}}`);
+    addLine('event', 'event: content_block_start');
+    addLine('data', 'data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}');
+  } else {
+    addLine('data', `data: {"id":"chatcmpl-x","object":"chat.completion.chunk","model":"${resp.model}"}`);
+  }
+
+  state.sseTimer = setInterval(() => {
+    if (idx >= chunks.length) {
+      clearInterval(state.sseTimer);
+      if (isAnthropic) {
+        addLine('event', 'event: content_block_stop');
+        addLine('event', 'event: message_delta');
+        addLine('data', `data: {"type":"message_delta","usage":{"output_tokens":${resp.completion}}}`);
+        addLine('event', 'event: message_stop');
+        addLine('data', 'data: {"type":"message_stop"}');
+      } else {
+        addLine('data', `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`);
+        addLine('data', `data: {"usage":{"prompt_tokens":${resp.prompt},"completion_tokens":${resp.completion}}}`);
+      }
+      addLine('data', 'data: [DONE]');
+      const caret = box.querySelector('.caret');
+      if (caret) caret.remove();
+      return;
+    }
+    const piece = chunks[idx++];
+    if (isAnthropic) {
+      addLine('event', 'event: content_block_delta');
+      addLine('data', `data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"${piece}"}}`);
+    } else {
+      addLine('data', `data: {"choices":[{"delta":{"content":"${piece}"}}]}`);
+    }
+  }, 260);
+}
+
+function splitChunks(text, size) {
+  const arr = [];
+  for (let i = 0; i < text.length; i += size) arr.push(text.slice(i, i + size));
+  return arr;
+}
+
+// ---- 工具 ----
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+  } else fallbackCopy(text);
+}
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+init();
+</script>
+</body>
+</html>

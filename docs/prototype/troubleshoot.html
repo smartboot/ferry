@@ -1,0 +1,1018 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>值班排障 · Ferry 原型</title>
+<style>
+  /* ---- 设计令牌(与 /admin/console 现网一致) ---- */
+  :root {
+    --bg: #f6f8fc;
+    --card: #ffffff;
+    --accent: #3478F6;
+    --accent-soft: #EFF6FF;
+    --ok: #24B47E;
+    --ok-soft: #ECFDF5;
+    --warn: #F5A623;
+    --warn-soft: #FDF6E7;
+    --bad: #EF5350;
+    --bad-soft: #FDECEC;
+    --ink: #18243B;
+    --sub: #71809A;
+    --muted: #9AA8BD;
+    --line: #E8EDF5;
+    /* 错误分类色:状态专用,不进入系列取色 */
+    --cls-client: #F5A623;   /* 客户端 / 鉴权 */
+    --cls-key: #E86FA8;      /* 上游 key 失效 */
+    --cls-upstream: #EF5350; /* 上游 5xx */
+    --cls-network: #7C8CA6;  /* 网络故障 / 超时 */
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+  input, select { font: inherit; color: inherit; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .app { display: flex; height: 100vh; position: relative; overflow: hidden; }
+  .wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  /* ---- 侧栏 ---- */
+  .sidebar {
+    width: 230px; flex-shrink: 0; position: relative; z-index: 10;
+    background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column;
+  }
+  .brand { height: 60px; padding: 0 20px; display: flex; align-items: center; gap: 10px; }
+  .brand .name { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+  .brand .tag { font-size: 10px; color: var(--muted); margin-top: -2px; }
+  .nav { padding: 8px 12px 0; flex: 1; overflow-y: auto; }
+  .nav-section { margin-bottom: 8px; }
+  .nav-label { font-size: 10px; color: var(--muted); padding: 0 12px; margin-bottom: 4px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px;
+    font-size: 14px; margin-bottom: 2px; transition: all .15s; color: #71809A; text-decoration: none;
+  }
+  .nav-item:hover { background: var(--bg); color: var(--ink); }
+  .nav-item.active { background: var(--accent); color: #fff; font-weight: 500; }
+  .nav-item .proto-chip {
+    font-size: 10px; padding: 1px 6px; border-radius: 999px; margin-left: auto;
+    background: var(--warn-soft); color: #B26B00; font-weight: 500;
+  }
+  .nav-item.active .proto-chip { background: rgba(255,255,255,.25); color: #fff; }
+  .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .sidebar-foot { padding: 12px; border-top: 1px solid var(--line); }
+  .key-state { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
+  .key-state:hover { background: var(--bg); }
+
+  /* ---- 主区 ---- */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 10; }
+  .topbar {
+    height: 56px; flex-shrink: 0; background: rgba(255,255,255,.6); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 24px; gap: 12px;
+  }
+  .proto-badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
+    padding: 3px 10px; border-radius: 999px;
+    background: var(--warn-soft); color: #8A5A00; border: 1px solid #F0DDB4;
+  }
+  .content { flex: 1; overflow-y: auto; padding: 24px 32px; }
+
+  h1 { font-size: 28px; font-weight: 700; margin: 0; letter-spacing: -0.02em; }
+  .page-sub { font-size: 14px; color: var(--sub); margin-top: 6px; }
+
+  .card { background: #fff; border-radius: 13px; border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(0,0,0,.03); }
+  .card-pad { padding: 18px 20px; }
+  .section-title { font-size: 16px; font-weight: 600; margin: 0; }
+  .section-sub { font-size: 12px; color: var(--sub); margin: 2px 0 0; }
+
+  /* ---- 控制行 ---- */
+  .controls {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    background: #fff; border: 1px solid var(--line); border-radius: 13px;
+    padding: 10px 16px; margin-top: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.03);
+  }
+  .seg { display: inline-flex; background: var(--bg); border-radius: 8px; padding: 3px; gap: 2px; }
+  .seg button { font-size: 12px; padding: 5px 12px; border-radius: 6px; color: var(--sub); transition: all .15s; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.active { background: #fff; color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .ctrl-label { font-size: 12px; color: var(--muted); }
+  .controls select {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; background: #fff; outline: none;
+  }
+  .controls input[type="text"] {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; width: 180px; outline: none;
+  }
+  .switch { position: relative; width: 34px; height: 20px; flex-shrink: 0; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch .track { position: absolute; inset: 0; border-radius: 999px; background: #D5DCE8; transition: background .18s; }
+  .switch .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .18s; }
+  .switch input:checked + .track { background: var(--ok); }
+  .switch input:checked + .track .knob { transform: translateX(14px); }
+  .auto-refresh { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .auto-refresh .tick { font-size: 11px; color: var(--muted); min-width: 46px; }
+
+  /* ---- KPI ---- */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; }
+  .kpi { padding: 16px 18px; }
+  .kpi .icon-wrap { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; }
+  .kpi .k { font-size: 12px; color: var(--sub); }
+  .kpi .v { font-size: 24px; font-weight: 600; margin-top: 2px; letter-spacing: -0.01em; }
+  .kpi .s { font-size: 11px; color: var(--sub); margin-top: 4px; height: 16px; }
+  .delta-up { color: var(--ok); font-weight: 500; }
+  .delta-down { color: var(--bad); font-weight: 500; }
+
+  /* ---- 图表行 ---- */
+  .chart-grid { display: grid; grid-template-columns: 5fr 7fr; gap: 16px; margin-top: 16px; }
+  @media (max-width: 1180px) { .chart-grid { grid-template-columns: 1fr; } }
+
+  /* 错误分类 */
+  .cls-bar { display: flex; height: 26px; border-radius: 7px; overflow: hidden; margin-top: 16px; background: var(--bg); }
+  .cls-seg { position: relative; transition: filter .15s; cursor: pointer; }
+  .cls-seg + .cls-seg { margin-left: 2px; } /* 堆叠段间 2px 留缝 */
+  .cls-seg:hover { filter: brightness(.92); }
+  .cls-legend { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .cls-row { display: flex; align-items: center; gap: 9px; font-size: 12px; padding: 4px 8px; border-radius: 7px; transition: background .15s; cursor: pointer; }
+  .cls-row:hover { background: var(--bg); }
+  .cls-row.active { background: var(--accent-soft); }
+  .cls-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+  .cls-name { color: var(--ink); flex: 1; display: flex; align-items: center; gap: 6px; }
+  .cls-count { font-weight: 600; }
+  .cls-pct { color: var(--muted); min-width: 48px; text-align: right; }
+  .cls-err-rate { font-size: 11px; color: var(--muted); margin-top: 12px; }
+
+  /* 趋势图 */
+  .trend-wrap { position: relative; margin-top: 14px; }
+  .trend-tip {
+    position: absolute; pointer-events: none; background: #fff; border: 1px solid var(--line);
+    border-radius: 8px; box-shadow: 0 4px 14px rgba(24,36,59,.1); padding: 8px 12px; font-size: 11px;
+    display: none; z-index: 5; white-space: nowrap;
+  }
+  .trend-tip .tt { font-weight: 600; margin-bottom: 3px; }
+  .trend-legend { display: flex; gap: 16px; margin-top: 8px; font-size: 11px; color: var(--sub); }
+  .trend-legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  /* ---- 事件横幅 ---- */
+  .event-banner {
+    display: none; align-items: center; gap: 10px; margin-top: 16px;
+    background: var(--warn-soft); border: 1px solid #F0DDB4; border-radius: 12px; padding: 11px 16px;
+    font-size: 12.5px; color: #7A5200;
+  }
+  .event-banner.show { display: flex; }
+  .event-banner .btn-link { color: #B26B00; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+  /* ---- 请求尾迹 ---- */
+  .tail-card { margin-top: 16px; }
+  .tail-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tail-table th {
+    text-align: left; font-weight: 500; color: var(--muted); padding: 8px 10px;
+    border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: #fff;
+  }
+  .tail-table td { padding: 7px 10px; border-bottom: 1px solid #F1F5F9; white-space: nowrap; }
+  .tail-table tbody tr { cursor: pointer; transition: background .12s; }
+  .tail-table tbody tr:hover { background: #F7FAFF; }
+  .tail-table td.right, .tail-table th.right { text-align: right; }
+  .st-pill { font-weight: 600; padding: 1px 8px; border-radius: 5px; font-size: 11px; }
+  .st-2xx { color: #146B4F; background: var(--ok-soft); }
+  .st-4xx { color: #8A5A00; background: var(--warn-soft); }
+  .st-5xx { color: #B3261E; background: var(--bad-soft); }
+  .st-net { color: #4F5D73; background: #EEF1F6; }
+  .cls-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 500; padding: 1px 7px; border-radius: 999px; }
+  tr.row-new td { animation: rowflash 2.2s; }
+  @keyframes rowflash { from { background: #E3EEFF; } to { background: transparent; } }
+
+  /* 行展开详情 */
+  .detail-row > td { padding: 0 !important; border-bottom: 1px solid var(--line); }
+  .detail-box { padding: 16px 20px; background: #FAFCFF; }
+  .detail-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; }
+  .att-list { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
+  .att-row { display: flex; align-items: center; gap: 10px; }
+  .att-label { width: 200px; flex-shrink: 0; font-size: 12px; }
+  .att-label .a1 { font-weight: 500; }
+  .att-label .a2 { font-size: 10px; color: var(--muted); }
+  .att-track { flex: 1; height: 18px; background: #EDF1F8; border-radius: 4px; position: relative; }
+  .att-bar { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; min-width: 3px; }
+  .att-ms { width: 70px; text-align: right; font-size: 12px; color: var(--sub); flex-shrink: 0; }
+  .kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 12px; font-size: 12px; margin-top: 10px; }
+  .kv .k { color: var(--muted); }
+  .kv .v { color: var(--ink); word-break: break-all; }
+  .err-body {
+    margin-top: 10px; background: #0F1626; color: #DCE4F2; border-radius: 8px;
+    padding: 10px 12px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 11px; line-height: 1.6; white-space: pre-wrap; word-break: break-all;
+  }
+  .btn-mini {
+    font-size: 11px; color: var(--sub); border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 10px; display: inline-flex; align-items: center; gap: 5px; transition: all .15s;
+  }
+  .btn-mini:hover { color: var(--accent); border-color: var(--accent); }
+
+  .empty { text-align: center; padding: 48px 20px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <svg class="wave" viewBox="0 0 1440 900" preserveAspectRatio="none" fill="none">
+    <defs>
+      <linearGradient id="wave-a" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#e0e7ff" stopOpacity="0.6"/>
+        <stop offset="0.5" stop-color="#ddd6fe" stopOpacity="0.3"/>
+        <stop offset="1" stopColor="#e0e7ff" stopOpacity="0"/>
+      </linearGradient>
+      <linearGradient id="wave-b" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#c7d2fe" stopOpacity="0.4"/>
+        <stop offset="1" stop-color="#ddd6fe" stopOpacity="0"/>
+      </linearGradient>
+    </defs>
+    <path d="M 1440 60 C 1200 40, 1000 80, 850 200 C 700 320, 500 350, 300 280" stroke="url(#wave-a)" stroke-width="80" stroke-linecap="round" fill="none"/>
+    <path d="M 1440 120 C 1150 90, 950 140, 800 260 C 650 380, 450 400, 250 330" stroke="url(#wave-b)" stroke-width="50" stroke-linecap="round" fill="none"/>
+  </svg>
+
+  <aside class="sidebar">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+        <path d="M16 3L7 13h9V3z" fill="#3478F6"/>
+        <path d="M16 3l9 10h-9V3z" fill="#3478F6" opacity="0.7"/>
+        <path d="M4 18c3 0 5 1 8 1s5-1 8-1 5 1 8 1v7c-3 0-5-1-8-1s-5 1-8 1-5-1-8-1v-7z" fill="#3478F6" opacity="0.85"/>
+      </svg>
+      <div>
+        <div class="name">Ferry</div>
+        <div class="tag">AI 网关管理台</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-section">
+        <a class="nav-item" href="playground.html">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M14 9.3a2 2 0 1 1-4 0"/><path d="m21 17-5 3-6-2-4 1"/><path d="M3.3 12.4 8 10l4 2 4.7-2.4a2 2 0 0 1 2.6 1.1c.3.9-.1 1.8-.9 2.2L16 15.6c-1.2.7-2.6.7-3.8 0l-4-2"/></svg>
+          <span>试调用</span>
+          <span class="proto-chip">原型</span>
+        </a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-label">系统</div>
+        <a class="nav-item active" href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+          <span>值班排障</span>
+          <span class="proto-chip">原型</span>
+        </a>
+        <a class="nav-item" href="#" onclick="return false" style="opacity:.45" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg>
+          <span>模型单价</span>
+        </a>
+        <a class="nav-item" href="#" onclick="return false" style="opacity:.45" title="静态原型——未接线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span>系统设置</span>
+        </a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="key-state" title="原型态——密钥已配置">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#24B47E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span style="flex:1;text-align:left">
+          <span style="display:block;font-size:12px;font-weight:500">管理密钥已配置</span>
+          <span style="display:block;font-size:10px;color:var(--muted)">内存环形缓冲 · 重启归零</span>
+        </span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div style="flex:1"></div>
+      <span class="proto-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+        静态原型 · 假数据 · 交互形态验证用
+      </span>
+    </header>
+
+    <main class="content">
+      <h1>值班排障</h1>
+      <p class="page-sub">回答"最近几分钟怎么样、坏请求坏在哪一跳"。数据来自进程内环形缓冲,重启归零。</p>
+
+      <!-- 控制行:时间窗 + 自动刷新 + 过滤 -->
+      <div class="controls">
+        <span class="ctrl-label">时间窗</span>
+        <div class="seg" id="winSeg">
+          <button data-win="5m" class="active">5 分钟</button>
+          <button data-win="1h">1 小时</button>
+          <button data-win="24h">24 小时</button>
+          <button data-win="all">自启动</button>
+        </div>
+        <select id="fModel">
+          <option value="">全部模型</option>
+          <option>gpt-4o</option><option>claude-sonnet</option>
+          <option>deepseek-v3</option><option>qwen-max</option>
+        </select>
+        <select id="fKey">
+          <option value="">全部 Key</option>
+          <option value="crm-prod">crm-prod</option>
+          <option value="risk-engine">risk-engine</option>
+          <option value="search-rag">search-rag</option>
+          <option value="内部联调">内部联调</option>
+        </select>
+        <select id="fStatus">
+          <option value="">全部状态</option>
+          <option value="ok">成功</option>
+          <option value="fail">失败</option>
+        </select>
+        <input type="text" id="fSearch" placeholder="搜索模型 / 上游 / Key…">
+        <div class="auto-refresh">
+          <span class="ctrl-label">自动刷新</span>
+          <span class="switch">
+            <input type="checkbox" id="autoToggle" checked>
+            <span class="track"><span class="knob"></span></span>
+          </span>
+          <span class="tick" id="tickText">3s</span>
+        </div>
+      </div>
+
+      <!-- 事件横幅 -->
+      <div class="event-banner" id="eventBanner">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B26B00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>
+        <span id="eventText"></span>
+        <button class="btn-link" id="eventLink">查看受影响请求 →</button>
+        <button id="eventClose" style="margin-left:auto;color:#B26B00;opacity:.6;font-size:14px" title="关闭">×</button>
+      </div>
+
+      <!-- KPI -->
+      <div class="kpi-grid">
+        <div class="card kpi">
+          <div class="icon-wrap" style="background:#EFF6FF">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3478F6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </div>
+          <div class="k">窗口内请求</div>
+          <div class="v num" id="kReq">—</div>
+          <div class="s" id="kReqSub"></div>
+        </div>
+        <div class="card kpi">
+          <div class="icon-wrap" style="background:#ECFDF5">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#24B47E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+          </div>
+          <div class="k">成功率</div>
+          <div class="v num" id="kOk">—</div>
+          <div class="s" id="kOkSub"></div>
+        </div>
+        <div class="card kpi">
+          <div class="icon-wrap" style="background:#F5F3FF">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9875F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/></svg>
+          </div>
+          <div class="k">平均耗时 / 首字</div>
+          <div class="v num" id="kLat">—</div>
+          <div class="s" id="kLatSub"></div>
+        </div>
+        <div class="card kpi">
+          <div class="icon-wrap" style="background:#FDF6E7">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F5A623" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          </div>
+          <div class="k">错误(按分类)</div>
+          <div class="v num" id="kErr">—</div>
+          <div class="s" id="kErrSub"></div>
+        </div>
+      </div>
+
+      <!-- 错误分类 + 流量趋势 -->
+      <div class="chart-grid">
+        <div class="card card-pad">
+          <h3 class="section-title">失败分类</h3>
+          <p class="section-sub">窗口内全部失败请求按根因分类 · 点击图例可过滤尾迹表</p>
+          <div class="cls-bar" id="clsBar"></div>
+          <div class="cls-legend" id="clsLegend"></div>
+          <div class="cls-err-rate" id="clsErrRate"></div>
+        </div>
+        <div class="card card-pad">
+          <h3 class="section-title">流量趋势</h3>
+          <p class="section-sub" id="trendSub">窗口内请求量与失败量(按桶)</p>
+          <div class="trend-wrap">
+            <svg id="trendSvg" width="100%" height="180" viewBox="0 0 640 180" preserveAspectRatio="none"></svg>
+            <div class="trend-tip" id="trendTip"></div>
+          </div>
+          <div class="trend-legend">
+            <span><span style="width:10px;height:10px;border-radius:3px;background:#B9CFF6;display:inline-block"></span>成功</span>
+            <span><span style="width:10px;height:10px;border-radius:3px;background:var(--bad);display:inline-block"></span>失败</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 请求尾迹 -->
+      <div class="card tail-card">
+        <div class="card-pad" style="padding-bottom:12px;display:flex;align-items:center;gap:12px">
+          <div>
+            <h3 class="section-title" style="margin:0">请求尾迹</h3>
+            <p class="section-sub" style="margin:0" id="tailSub"></p>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+            <span class="ctrl-label" id="tailCount"></span>
+            <button class="btn-mini" id="snapshotBtn">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              复制窗口排障快照
+            </button>
+          </div>
+        </div>
+        <div style="max-height:460px;overflow:auto;margin:0 8px 8px">
+          <table class="tail-table">
+            <thead>
+              <tr>
+                <th>时间</th><th>模型</th><th>上游</th><th>Key</th>
+                <th class="right">状态</th><th>失败分类</th>
+                <th class="right">耗时</th><th class="right">首字</th>
+                <th class="right">Tokens</th><th class="right">成本</th>
+              </tr>
+            </thead>
+            <tbody id="tailBody"></tbody>
+          </table>
+          <div class="empty" id="tailEmpty" style="display:none">
+            <div style="font-size:14px;font-weight:500;color:var(--sub)">当前过滤条件下没有请求</div>
+            <div style="font-size:12px;margin-top:4px">试试放宽时间窗或清除过滤</div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   静态原型数据与交互 —— 全部本地模拟,与后端无关
+   ===================================================================== */
+const $ = (id) => document.getElementById(id);
+const NOW = Date.now();
+
+// ---- 静态模型目录(对齐 ferry.yaml 路由结构) ----
+const MODEL_CANDS = {
+  'gpt-4o':       [['openai-main', 70], ['azure-openai-east', 30]],
+  'claude-sonnet': [['anthropic-main', 100]],
+  'deepseek-v3':  [['deepseek-main', 80], ['vllm-internal', 20]],
+  'qwen-max':     [['qwen-main', 60], ['qwen-backup', 40]],
+};
+const KEYS = ['crm-prod', 'risk-engine', 'search-rag', '内部联调'];
+const PRICES = { // 每模型每千 token 估算价(演示用)
+  'gpt-4o': 0.011, 'claude-sonnet': 0.012, 'deepseek-v3': 0.002, 'qwen-max': 0.006,
+};
+
+// ---- 失败分类(固定顺序,颜色为状态专用) ----
+const CLASSES = [
+  { id: 'client',   name: '客户端 / 鉴权',  color: 'var(--cls-client)',   icon: '·', desc: '400 / 404 / 网关 401' },
+  { id: 'key',      name: '上游 key 失效',  color: 'var(--cls-key)',      icon: '·', desc: '上游 401 / 403' },
+  { id: 'upstream', name: '上游 5xx',       color: 'var(--cls-upstream)', icon: '·', desc: '500 / 502 / 503' },
+  { id: 'network',  name: '网络 / 超时',    color: 'var(--cls-network)',  icon: '·', desc: '连接失败 / 408 / 504' },
+];
+
+const state = {
+  win: '5m', auto: true, tick: 3,
+  fModel: '', fKey: '', fStatus: '', fSearch: '', fClass: '',
+  expanded: null,           // 展开的请求 id
+  buffer: [],               // 全量请求(环形缓冲模拟)
+};
+
+/* ---- 生成种子数据:24h 内约 320 条,失败按权重;最后 2 分钟制造一次上游 5xx 突发 ---- */
+function seed() {
+  const rows = [];
+  let id = 0;
+  for (let i = 0; i < 320; i++) {
+    // 时间分布:近 5 分钟密,24h 内稀
+    const r = Math.random();
+    const age = r < 0.15 ? Math.random() * 5 * 60e3
+              : r < 0.5  ? Math.random() * 60 * 60e3
+              :            Math.random() * 24 * 3600e3;
+    rows.push(makeRow(id++, NOW - age, false));
+  }
+  // 突发:qwen-main 连续首跳 5xx;前 4 个由 fallback 兜住,后 2 个候选耗尽(终态 502)
+  for (let i = 0; i < 6; i++) {
+    const row = makeRow(id++, NOW - 90e3 + i * 12e3, false);
+    row.model = 'qwen-max';
+    row.key = pick(KEYS);
+    if (i < 4) {
+      row.attempts = [
+        { service: 'qwen-main', model: 'qwen-max-latest', status: 503, ms: 480 + Math.floor(Math.random() * 200), reason: '上游 503:服务过载' },
+        { service: 'qwen-backup', model: 'qwen2.5-72b', status: 200, ms: 900 + Math.floor(Math.random() * 400), reason: null, firstByte: 300 },
+      ];
+    } else {
+      row.attempts = [
+        { service: 'qwen-main', model: 'qwen-max-latest', status: 503, ms: 480 + Math.floor(Math.random() * 200), reason: '上游 503:服务过载' },
+        { service: 'qwen-backup', model: 'qwen2.5-72b', status: 500, ms: 300 + Math.floor(Math.random() * 150), reason: '上游 500:内部错误' },
+      ];
+    }
+    finishRow(row);
+    rows.push(row);
+  }
+  rows.sort((a, b) => a.ts - b.ts);
+  state.buffer = rows;
+}
+
+/* ---- 构造一条请求(随机成败) ---- */
+function makeRow(id, ts, live) {
+  const model = pick(Object.keys(MODEL_CANDS));
+  const key = pick(KEYS);
+  const cands = MODEL_CANDS[model];
+  const roll = Math.random();
+  const attempts = [];
+
+  // 92% 一次成功;5% 第一跳失败后降级成功;3% 全败
+  if (roll < 0.92) {
+    attempts.push(okAttempt(cands, 0));
+  } else if (roll < 0.97) {
+    attempts.push(failAttempt(cands[0][0]));
+    attempts.push(okAttempt(cands, attempts.length === 1 && cands.length > 1 ? 1 : 0));
+  } else {
+    attempts.push(failAttempt(cands[0][0]));
+    if (cands.length > 1) attempts.push(failAttempt(cands[1][0], true));
+  }
+
+  const row = { id, ts, model, key, attempts, live };
+  finishRow(row);
+  return row;
+}
+
+function okAttempt(cands, idx) {
+  const c = cands[Math.min(idx, cands.length - 1)];
+  const ms = 300 + Math.floor(Math.random() * 1400);
+  return {
+    service: c[0], model: upstreamModelName(c[0]), status: 200, ms,
+    reason: null, firstByte: 150 + Math.floor(Math.random() * 250),
+  };
+}
+function failAttempt(service, degraded) {
+  const roll = Math.random();
+  let status, reason;
+  if (roll < 0.3)      { status = 401; reason = '上游 401:API Key 失效'; }
+  else if (roll < 0.55) { status = 500; reason = '上游 500:内部错误'; }
+  else if (roll < 0.8)  { status = 503; reason = '上游 503:服务过载'; }
+  else                  { status = 0;   reason = '连接超时(2,000 ms)'; }
+  return { service, model: upstreamModelName(service), status, ms: 200 + Math.floor(Math.random() * 800), reason, firstByte: null };
+}
+
+function upstreamModelName(service) {
+  const map = {
+    'openai-main': 'gpt-4o-2024-08-06', 'azure-openai-east': 'gpt4o',
+    'anthropic-main': 'claude-sonnet-4-5', 'deepseek-main': 'deepseek-chat',
+    'vllm-internal': 'deepseek-v3-32b', 'qwen-main': 'qwen-max-latest', 'qwen-backup': 'qwen2.5-72b',
+  };
+  return map[service] || service;
+}
+
+/* ---- 由 attempts 推导终态字段 ---- */
+function finishRow(row) {
+  const last = row.attempts[row.attempts.length - 1];
+  row.status = last.status;
+  row.ok = last.status === 200;
+  row.durationMs = row.attempts.reduce((s, a) => s + a.ms, 0);
+  row.firstByteMs = row.ok ? (last.firstByte ?? null) : null;
+  row.retries = row.attempts.length - 1;
+  if (row.ok) {
+    row.prompt = 100 + Math.floor(Math.random() * 1400);
+    row.completion = 40 + Math.floor(Math.random() * 500);
+    row.cacheRead = Math.random() < 0.25 ? 1024 : 0;
+    row.cost = ((row.prompt + row.completion) / 1000 * PRICES[row.model]).toFixed(5);
+  } else {
+    row.prompt = null; row.completion = null; row.cacheRead = 0; row.cost = null;
+    // 失败分类:取第一个失败尝试的根因
+    const first = row.attempts.find(a => a.status !== 200);
+    if (first.status === 401 || first.status === 403) row.cls = 'key';
+    else if (first.status >= 500 && first.status < 600) row.cls = 'upstream';
+    else if (first.status === 0 || first.status === 408 || first.status === 504) row.cls = 'network';
+    else row.cls = 'client';
+  }
+}
+
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+/* ---- 窗口与过滤 ---- */
+const WIN_MS = { '5m': 5 * 60e3, '1h': 3600e3, '24h': 24 * 3600e3, 'all': Infinity };
+
+function windowRows() {
+  const since = state.win === 'all' ? 0 : NOW - WIN_MS[state.win];
+  return state.buffer.filter(r => r.ts >= since);
+}
+function filteredRows(rows) {
+  return rows.filter(r => {
+    if (state.fModel && r.model !== state.fModel) return false;
+    if (state.fKey && r.key !== state.fKey) return false;
+    if (state.fStatus === 'ok' && !r.ok) return false;
+    if (state.fStatus === 'fail' && r.ok) return false;
+    if (state.fClass && r.cls !== state.fClass) return false;
+    if (state.fSearch) {
+      const q = state.fSearch.toLowerCase();
+      const hay = (r.model + ' ' + r.attempts.map(a => a.service).join(' ') + ' ' + r.key).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+/* ---- 渲染总入口 ---- */
+function renderAll() {
+  const rows = windowRows();
+  renderKpi(rows);
+  renderClasses(rows);
+  renderTrend(rows);
+  renderTail(rows);
+  checkEvent(rows);
+}
+
+/* ---- KPI ---- */
+function renderKpi(rows) {
+  const total = rows.length;
+  const ok = rows.filter(r => r.ok).length;
+  const fail = total - ok;
+  const avg = total ? Math.round(rows.reduce((s, r) => s + r.durationMs, 0) / total) : null;
+  const fbRows = rows.filter(r => r.firstByteMs != null);
+  const fb = fbRows.length ? Math.round(fbRows.reduce((s, r) => s + r.firstByteMs, 0) / fbRows.length) : null;
+
+  $('kReq').textContent = fmtNum(total);
+  $('kOk').textContent = total ? (ok / total * 100).toFixed(1) + '%' : '—';
+  $('kLat').innerHTML = avg != null ? `${fmtNum(avg)}<span style="font-size:12px;color:var(--muted)"> ms</span>` : '—';
+  $('kErr').textContent = fmtNum(fail);
+
+  // 与上一窗口对比(演示:用整体 92% 成功率推导)
+  const prevTotal = Math.max(1, Math.round(total * 0.95));
+  const prevOkRate = 97.2;
+  $('kReqSub').innerHTML = total
+    ? `<span class="delta-down">▼ 5%</span> 较上一窗口` : '窗口内暂无请求';
+  $('kOkSub').innerHTML = total
+    ? (ok / total * 100 < prevOkRate
+        ? `<span class="delta-down">▼ ${(prevOkRate - ok / total * 100).toFixed(1)}pp</span> 较上一窗口`
+        : `<span class="delta-up">▲ ${Math.max(0, (ok / total * 100 - prevOkRate)).toFixed(1)}pp</span> 较上一窗口`) : '';
+  $('kLatSub').textContent = fb != null ? `首字平均 ${fmtNum(fb)} ms` : '';
+  const worst = classCounts(rows).sort((a, b) => b[1] - a[1])[0];
+  $('kErrSub').textContent = fail ? `最常见:${CLASSES.find(c => c.id === worst[0]).name}` : '窗口内无失败';
+}
+
+function classCounts(rows) {
+  const m = {};
+  rows.filter(r => !r.ok).forEach(r => { m[r.cls] = (m[r.cls] || 0) + 1; });
+  return Object.entries(m);
+}
+
+/* ---- 失败分类 ---- */
+function renderClasses(rows) {
+  const counts = classCounts(rows);
+  const failTotal = counts.reduce((s, [, v]) => s + v, 0);
+  const allTotal = rows.length;
+
+  if (!failTotal) {
+    $('clsBar').innerHTML = '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;background:var(--ok-soft);color:#146B4F">窗口内无失败请求</div>';
+    $('clsLegend').innerHTML = '';
+    $('clsErrRate').textContent = '';
+    return;
+  }
+
+  $('clsBar').innerHTML = counts.map(([id, v]) => {
+    const c = CLASSES.find(x => x.id === id);
+    const pct = v / failTotal * 100;
+    return `<div class="cls-seg" data-cls="${id}" style="width:${Math.max(pct, 2)}%;background:${c.color}" title="${c.name} ${v}"></div>`;
+  }).join('');
+
+  $('clsLegend').innerHTML = CLASSES.map(c => {
+    const v = counts.find(([id]) => id === c.id);
+    const n = v ? v[1] : 0;
+    const active = state.fClass === c.id ? ' active' : '';
+    return `<div class="cls-row${active}" data-cls="${c.id}">
+      <span class="cls-dot" style="background:${c.color}"></span>
+      <span class="cls-name">${c.name}<span style="color:var(--muted);font-size:10.5px">${c.desc}</span></span>
+      <span class="cls-count num">${n}</span>
+      <span class="cls-pct num">${n ? (n / failTotal * 100).toFixed(0) + '% 失败' : '—'}</span>
+    </div>`;
+  }).join('');
+
+  document.querySelectorAll('.cls-row, .cls-seg').forEach(el => {
+    el.addEventListener('click', () => {
+      const id = el.dataset.cls;
+      state.fClass = state.fClass === id ? '' : id;
+      renderAll();
+    });
+  });
+
+  $('clsErrRate').textContent = `整体错误率 ${(failTotal / Math.max(allTotal, 1) * 100).toFixed(2)}%(${failTotal}/${allTotal}) · 再次点击分类取消过滤`;
+}
+
+/* ---- 流量趋势:堆叠柱(成功 + 失败,段间 2px 留缝) ---- */
+function renderTrend(rows) {
+  const W = 640, H = 180, PL = 4, PR = 4, PT = 8, PB = 22;
+  const BUCKETS = 24;
+  const winMs = WIN_MS[state.win] === Infinity ? 24 * 3600e3 : WIN_MS[state.win];
+  const now = state.win === 'all' ? NOW + 60e3 : NOW;
+  const bucketMs = winMs / BUCKETS;
+
+  const buckets = Array.from({ length: BUCKETS }, () => ({ ok: 0, fail: 0 }));
+  rows.forEach(r => {
+    const idx = Math.min(BUCKETS - 1, Math.floor((now - r.ts) / bucketMs));
+    if (idx >= 0) r.ok ? buckets[idx].ok++ : buckets[idx].fail++;
+  });
+  const maxV = Math.max(1, ...buckets.map(b => b.ok + b.fail));
+
+  let svg = '';
+  const innerW = W - PL - PR, innerH = H - PT - PB;
+  const bw = innerW / BUCKETS;
+
+  // 网格(克制:仅 3 条水平参考线)
+  [0.25, 0.5, 0.75, 1].forEach(f => {
+    const y = PT + innerH * (1 - f);
+    svg += `<line x1="${PL}" y1="${y}" x2="${W - PR}" y2="${y}" stroke="#EDF1F8" stroke-width="1"/>`;
+  });
+  svg += `<text x="${PL}" y="${H - 6}" font-size="10" fill="#9AA8BD">- ${fmtDur(winMs)}</text>`;
+  svg += `<text x="${W - PR}" y="${H - 6}" font-size="10" fill="#9AA8BD" text-anchor="end">现在</text>`;
+  svg += `<text x="${PL + 2}" y="${PT + 10}" font-size="10" fill="#9AA8BD">${maxV}</text>`;
+
+  buckets.forEach((b, i) => {
+    const x = PL + i * bw + bw * 0.14;
+    const w = bw * 0.72;
+    const okH = b.ok / maxV * innerH;
+    const failH = b.fail / maxV * innerH;
+    if (b.ok) svg += `<rect class="bucket-ok" data-i="${i}" x="${x}" y="${PT + innerH - okH}" width="${w}" height="${okH}" rx="3" fill="#B9CFF6"/>`;
+    if (b.fail) {
+      const y = PT + innerH - okH - failH - (b.ok ? 2 : 0); // 段间 2px 留缝
+      svg += `<rect class="bucket-fail" data-i="${i}" x="${x}" y="${Math.max(y, PT)}" width="${w}" height="${failH}" rx="3" fill="#EF5350"/>`;
+    }
+    svg += `<rect class="bucket-hit" data-i="${i}" x="${PL + i * bw}" y="${PT}" width="${bw}" height="${innerH}" fill="transparent"/>`;
+  });
+
+  const svgEl = $('trendSvg');
+  svgEl.innerHTML = svg;
+  $('trendSub').textContent = `${fmtDur(winMs)} 窗口 · 每桶 ${fmtDur(bucketMs)} · 悬停查看明细`;
+
+  // 悬停 tooltip
+  const tip = $('trendTip');
+  svgEl.onmousemove = (e) => {
+    const hit = e.target.closest('.bucket-hit');
+    if (!hit) { tip.style.display = 'none'; return; }
+    const i = +hit.dataset.i;
+    const b = buckets[i];
+    const t0 = new Date(now - (BUCKETS - i) * bucketMs);
+    tip.innerHTML = `<div class="tt">${fmtClock(t0)} ~ ${fmtDur(bucketMs)}</div>
+      <div>请求 <b>${b.ok + b.fail}</b> · 成功 <b style="color:var(--ok)">${b.ok}</b> · 失败 <b style="color:var(--bad)">${b.fail}</b></div>`;
+    const wrap = svgEl.parentElement.getBoundingClientRect();
+    const rel = svgEl.getBoundingClientRect();
+    const x = (e.clientX - rel.left) / rel.width * wrap.width;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(x + 14, wrap.width - 170) + 'px';
+    tip.style.top = (e.clientY - rel.top) + 'px';
+  };
+  svgEl.onmouseleave = () => { tip.style.display = 'none'; };
+}
+
+/* ---- 请求尾迹表 ---- */
+function renderTail(rows) {
+  const filtered = filteredRows(rows).slice().sort((a, b) => b.ts - a.ts).slice(0, 60);
+  const body = $('tailBody');
+  $('tailEmpty').style.display = filtered.length ? 'none' : 'block';
+  $('tailCount').textContent = `显示最近 ${filtered.length} 条 / 窗口内 ${filteredRows(rows).length} 条`;
+  $('tailSub').textContent = '点击任意行展开该请求的候选链与失败根因';
+
+  body.innerHTML = filtered.map(r => {
+    const last = r.attempts[r.attempts.length - 1];
+    const stCls = r.status === 200 ? 'st-2xx' : (r.status === 0 ? 'st-net' : (r.status < 500 ? 'st-4xx' : 'st-5xx'));
+    const stTxt = r.status === 0 ? '网络' : r.status;
+    const clsChip = r.cls
+      ? `<span class="cls-chip" style="background:${softOf(r.cls)};color:${inkOf(r.cls)}">${CLASSES.find(c => c.id === r.cls).name}</span>`
+      : '<span style="color:var(--muted)">—</span>';
+    const tokens = r.prompt != null ? `${r.prompt}/${r.completion}${r.cacheRead ? ' <span style="color:#35C9C1">⚡</span>' : ''}` : '—';
+    return `<tr data-id="${r.id}" class="${r.live ? 'row-new' : ''}${state.expanded === r.id ? ' sel' : ''}">
+      <td class="num" style="color:var(--sub)">${fmtClock(new Date(r.ts))}</td>
+      <td>${r.model}</td>
+      <td style="color:var(--sub)">${last.service}${r.retries ? ` <span style="color:var(--warn)">+${r.retries}</span>` : ''}</td>
+      <td style="color:var(--sub)">${r.key}</td>
+      <td class="right"><span class="st-pill ${stCls}">${stTxt}</span></td>
+      <td>${clsChip}</td>
+      <td class="right num" style="color:var(--sub)">${fmtNum(r.durationMs)} ms</td>
+      <td class="right num" style="color:var(--sub)">${r.firstByteMs != null ? fmtNum(r.firstByteMs) + ' ms' : '—'}</td>
+      <td class="right num" style="color:var(--sub)">${tokens}</td>
+      <td class="right num" style="color:var(--sub)">${r.cost != null ? '$' + (+r.cost).toFixed(4) : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  // 展开态
+  if (state.expanded != null) {
+    const row = filtered.find(r => r.id === state.expanded)
+      || filteredRows(rows).find(r => r.id === state.expanded);
+    if (row) {
+      const tr = document.createElement('tr');
+      tr.className = 'detail-row';
+      tr.innerHTML = `<td colspan="10">${detailHtml(row)}</td>`;
+      const anchor = body.querySelector(`tr[data-id="${row.id}"]`);
+      if (anchor) anchor.after(tr);
+    }
+  }
+
+  body.querySelectorAll('tr[data-id]').forEach(tr => {
+    tr.addEventListener('click', () => {
+      state.expanded = state.expanded === +tr.dataset.id ? null : +tr.dataset.id;
+      renderTail(rows);
+    });
+  });
+
+  // 快照按钮绑定当前窗口
+  $('snapshotBtn').onclick = () => { copyText(snapshotText(rows)); };
+}
+
+function softOf(cls) {
+  return { client: 'var(--warn-soft)', key: '#FCE7F1', upstream: 'var(--bad-soft)', network: '#EEF1F6' }[cls];
+}
+function inkOf(cls) {
+  return { client: '#8A5A00', key: '#A3317A', upstream: '#B3261E', network: '#4F5D73' }[cls];
+}
+
+/* ---- 单请求展开详情 ---- */
+function detailHtml(r) {
+  const maxMs = Math.max(...r.attempts.map(a => a.ms));
+  const atts = r.attempts.map((a, i) => {
+    const barColor = a.status === 200 ? 'var(--ok)' : 'var(--bad)';
+    const pct = Math.max(2, a.ms / maxMs * 100);
+    const stCls = a.status === 200 ? 'st-2xx' : (a.status === 0 ? 'st-net' : (a.status < 500 ? 'st-4xx' : 'st-5xx'));
+    return `<div class="att-row">
+      <div class="att-label">
+        <span class="a1">尝试 #${i + 1} · <span class="mono">${a.service}</span></span>
+        <div class="a2">${a.model}${a.firstByte ? ` · 首字 ${a.firstByte} ms` : ''}</div>
+      </div>
+      <div class="att-track"><div class="att-bar" style="left:0;width:${pct}%;background:${barColor}"></div></div>
+      <div class="att-ms num">${a.ms} ms</div>
+      <div><span class="st-pill ${stCls}">${a.status === 0 ? '网络' : a.status}</span></div>
+    </div>
+    ${a.reason ? `<div style="font-size:11.5px;color:var(--bad);margin:-3px 0 4px 210px">${a.reason}</div>` : ''}`;
+  }).join('');
+
+  const kv = [
+    ['请求 ID', `req_${r.id.toString(16).padStart(8, '0')}`],
+    ['Key', r.key],
+    ['重试次数', String(r.retries)],
+    ['耗时 / 首字', `${r.durationMs} ms / ${r.firstByteMs != null ? r.firstByteMs + ' ms' : '—'}`],
+    ['Tokens', r.prompt != null ? `${r.prompt} / ${r.completion}${r.cacheRead ? `(缓存读 ${r.cacheRead})` : ''}` : '—'],
+    ['估算成本', r.cost != null ? '$' + (+r.cost).toFixed(5) : '—'],
+  ];
+
+  const errBody = !r.ok ? `<div class="err-body">${JSON.stringify({
+    error: {
+      message: `All ${r.attempts.length} candidates failed for model '${r.model}'`,
+      type: 'upstream_error', code: 'candidates_exhausted',
+    },
+  }, null, 2)}</div>` : '';
+
+  return `<div class="detail-box">
+    <div class="detail-grid">
+      <div>
+        <div style="font-size:13px;font-weight:600">候选链(${r.attempts.length} 次尝试)</div>
+        <div class="att-list">${atts}</div>
+        ${errBody}
+      </div>
+      <div>
+        <div style="font-size:13px;font-weight:600">归因</div>
+        <div class="kv">${kv.map(([k, v]) => `<span class="k">${k}</span><span class="v mono">${v}</span>`).join('')}</div>
+        <button class="btn-mini" style="margin-top:14px" onclick="copyText(window.__snapshotRow(${r.id}))">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+          复制单请求排障快照
+        </button>
+      </div>
+    </div>
+  </div>`;
+}
+
+window.__snapshotRow = function (id) {
+  const r = state.buffer.find(x => x.id === id);
+  if (r) copyText(rowSnapshot(r));
+  return r ? rowSnapshot(r) : '';
+};
+
+function rowSnapshot(r) {
+  const lines = [
+    `# Ferry 排障快照 · 单请求`,
+    `时间: ${new Date(r.ts).toISOString()}`,
+    `模型: ${r.model} · Key: ${r.key}`,
+    `终态: ${r.status === 0 ? '网络故障' : r.status} · 总耗时 ${r.durationMs} ms`,
+    ...r.attempts.map((a, i) =>
+      `尝试#${i + 1}: ${a.service}(${a.model}) → ${a.status === 0 ? '网络' : a.status} · ${a.ms} ms${a.reason ? ' · ' + a.reason : ''}`),
+  ];
+  if (r.prompt != null) lines.push(`Tokens: ${r.prompt}/${r.completion} · 成本 $${(+r.cost).toFixed(5)}`);
+  return lines.join('\n');
+}
+
+function snapshotText(rows) {
+  const fails = rows.filter(r => !r.ok);
+  const lines = [
+    `# Ferry 排障快照 · 窗口 ${state.win}`,
+    `生成时间: ${new Date().toISOString()}`,
+    `请求 ${rows.length} · 失败 ${fails.length}(${(fails.length / Math.max(rows.length, 1) * 100).toFixed(2)}%)`,
+  ];
+  classCounts(rows).forEach(([id, n]) => {
+    lines.push(`- ${CLASSES.find(c => c.id === id).name}: ${n}`);
+  });
+  if (fails.length) {
+    lines.push('', '## 最近 10 条失败请求');
+    fails.slice(-10).reverse().forEach(r => lines.push(rowSnapshot(r).split('\n').slice(2).join(' | ')));
+  }
+  return lines.join('\n');
+}
+
+/* ---- 事件横幅:最近 2 分钟首跳上游 5xx 突发(降级兜住也提示) ---- */
+function checkEvent(rows) {
+  // 统计首个尝试为 5xx 的请求:即使 fallback 兜住,值班也要知道上游在抖
+  const recent = rows.filter(r => NOW - r.ts < 2 * 60e3
+    && r.attempts[0] && r.attempts[0].status >= 500 && r.attempts[0].status < 600);
+  const banner = $('eventBanner');
+  if (recent.length >= 4 && !state.bannerDismissed) {
+    const svc = recent[recent.length - 1].attempts[0].service;
+    const recovered = recent.filter(r => r.ok).length;
+    $('eventText').innerHTML = `<b>${svc}</b> 最近 2 分钟有 <b>${recent.length}</b> 个请求首跳上游 5xx,其中 ${recovered} 个已由降级兜住 — 展开对应请求查看候选链`;
+    banner.classList.add('show');
+    $('eventLink').onclick = () => {
+      // 用搜索框锚定该服务,过滤尾迹表
+      state.fSearch = svc;
+      $('fSearch').value = svc;
+      renderAll();
+    };
+  } else {
+    banner.classList.remove('show');
+  }
+}
+$('eventClose').addEventListener('click', () => {
+  state.bannerDismissed = true;
+  $('eventBanner').classList.remove('show');
+});
+
+/* ---- 自动刷新:每 3 秒注入 1~2 条新请求 ---- */
+function tick() {
+  if (!state.auto) return;
+  const n = 1 + (Math.random() < 0.4 ? 1 : 0);
+  let maxId = Math.max(...state.buffer.map(r => r.id), 0);
+  for (let i = 0; i < n; i++) {
+    const row = makeRow(++maxId, Date.now(), true);
+    state.buffer.push(row);
+  }
+  if (state.buffer.length > 500) state.buffer = state.buffer.slice(-500);
+  state.liveMarked = state.buffer.slice(-n).map(r => r.id);
+  // live 高亮在 renderTail 中通过 r.live 判断,渲染后清掉标记
+  renderAll();
+  setTimeout(() => {
+    state.buffer.forEach(r => { r.live = false; });
+    const body = $('tailBody');
+    body.querySelectorAll('tr.row-new').forEach(tr => tr.classList.remove('row-new'));
+  }, 2300);
+}
+
+/* ---- 控件绑定 ---- */
+document.querySelectorAll('#winSeg button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('#winSeg button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    state.win = b.dataset.win;
+    renderAll();
+  });
+});
+$('fModel').addEventListener('change', e => { state.fModel = e.target.value; renderAll(); });
+$('fKey').addEventListener('change', e => { state.fKey = e.target.value; renderAll(); });
+$('fStatus').addEventListener('change', e => { state.fStatus = e.target.value; renderAll(); });
+let searchTimer = null;
+$('fSearch').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { state.fSearch = e.target.value.trim(); renderAll(); }, 200);
+});
+$('autoToggle').addEventListener('change', e => {
+  state.auto = e.target.checked;
+  $('tickText').textContent = state.auto ? '3s' : '已暂停';
+});
+
+/* ---- 工具 ---- */
+function fmtNum(n) {
+  if (n == null) return '—';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  return String(n);
+}
+function fmtDur(ms) {
+  if (ms >= 3600e3) return (ms / 3600e3).toFixed(ms % 3600e3 ? 1 : 0) + 'h';
+  if (ms >= 60e3) return Math.round(ms / 60e3) + 'm';
+  if (ms >= 1e3) return (ms / 1e3).toFixed(ms % 1e3 ? 1 : 0) + 's';
+  return Math.round(ms) + 'ms';
+}
+function fmtClock(d) {
+  const p = (x) => String(x).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+}
+
+/* ---- 启动 ---- */
+seed();
+renderAll();
+setInterval(() => {
+  if (!state.auto) return;
+  state.tick = state.tick - 1 || 3;
+  $('tickText').textContent = state.tick + 's';
+}, 1000);
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

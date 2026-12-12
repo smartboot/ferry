@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen } from 'lucide-react'
+import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity } from 'lucide-react'
 import { hasAdminKey } from './api'
 import { AdminKeyDialog } from './components/AdminKeyDialog'
 
-interface NavItem { to: string; name: string; icon: typeof Home }
+interface NavItem { to: string; name: string; icon: typeof Home; demo?: boolean }
 
 const NAV: { section: string; items: NavItem[] }[] = [
   { section: '', items: [
@@ -14,9 +14,11 @@ const NAV: { section: string; items: NavItem[] }[] = [
     { to: '/services',    name: '供应商',  icon: Cpu },
     { to: '/keys',        name: 'API Keys',  icon: KeyRound },
     { to: '/routing',     name: 'Model API',  icon: Network },
+    { to: '/playground',  name: '试调用',     icon: FlaskConical, demo: true },
   ]},
   { section: '系统', items: [
     { to: '/pricing',     name: '模型单价',  icon: Coins },
+    { to: '/troubleshoot', name: '值班排障',  icon: Activity, demo: true },
     { to: '/settings',    name: '系统设置',  icon: Settings },
   ]},
 ]
@@ -83,8 +85,17 @@ export function Shell() {
                     }`
                   }
                 >
-                  <i.icon className="w-[18px] h-[18px]" />
-                  <span>{i.name}</span>
+                  {({ isActive }) => (
+                    <>
+                      <i.icon className="w-[18px] h-[18px]" />
+                      <span>{i.name}</span>
+                      {i.demo && (
+                        <span className={`ml-auto text-[9px] px-1.5 py-0.5 rounded ${
+                          isActive ? 'bg-white/25 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}>演示</span>
+                      )}
+                    </>
+                  )}
                 </NavLink>
               ))}
             </div>
