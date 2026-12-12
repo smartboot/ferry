@@ -58,6 +58,10 @@ public final class FerryConfig {
     @Autowired
     private SqlSessionFactory sessionFactory;
 
+    /** 单价快照（成本估算旁路）：DB 模式启动时从 models 目录装载 */
+    @Autowired
+    private tech.smartboot.ferry.metrics.ModelPrices modelPrices;
+
     private Map<String, ServiceConfig> services;
     private List<ModelApiConfig> modelApis;
     private AdminConfig admin;
@@ -123,6 +127,10 @@ public final class FerryConfig {
             this.services = loaded.services;
             this.modelApis = loaded.modelApis;
             this.admin = loaded.admin;
+            // 单价快照（成本估算旁路）：未定价/空目录 = 空表，估算自然跳过
+            if (modelPrices != null) {
+                modelPrices.replace(bridge.loadModelPrices());
+            }
             printSummary("DB 模式");
             return;
         }
@@ -152,6 +160,10 @@ public final class FerryConfig {
 
     public void setSessionFactory(SqlSessionFactory sessionFactory) {
         this.sessionFactory = sessionFactory;
+    }
+
+    public void setModelPrices(tech.smartboot.ferry.metrics.ModelPrices modelPrices) {
+        this.modelPrices = modelPrices;
     }
 
     public boolean isDbMode() { return dbMode; }

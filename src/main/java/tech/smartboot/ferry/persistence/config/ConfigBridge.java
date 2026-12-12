@@ -35,6 +35,9 @@ import java.util.Map;
 public final class ConfigBridge {
     private final SqlSessionFactory sqlSessionFactory;
 
+    /** 与 ModelPrices.SEP 同一不可见分隔符（维度拼接约定） */
+    private static final String PRICE_SEP = "\u0001";
+
     public ConfigBridge(SqlSessionFactory sqlSessionFactory) {
         this.sqlSessionFactory = sqlSessionFactory;
     }
@@ -282,5 +285,40 @@ public final class ConfigBridge {
             ProviderMapper providerMapper = session.getMapper(ProviderMapper.class);
             return providerMapper.count() == 0;
         }
+    }
+
+    /**
+     * 从 models 目录表构建单价快照（供应商名 × 上游模型名 → 每百万 token 单价）。
+     * 未定价（价格为 null）的条目不入表；非 active 状态同样跳过。
+     * 供 {@code ModelPrices.replace} 整体换代——成本估算旁路使用。
+     */
+    public java.util.Map<String, tech.smartboot.ferry.metrics.ModelPrices.Price> loadModelPrices() {
+        Map<String, tech.smartboot.ferry.metrics.ModelPrices.Price> prices =
+                new LinkedHashMap<String, tech.smartboot.ferry.metrics.ModelPrices.Price>();
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            ProviderMapper providerMapper = session.getMapper(ProviderMapper.class);
+            ModelMapper modelMapper = session.getMapper(ModelMapper.class);
+            Map<Long, String> providerNameById = new HashMap<Long, String>();
+            for (Model m : modelMapper.selectAll()) {
+                if (!"active".equals(m.getStatus()) || m.getInputPrice() == null || m.getOutputPrice() == null) {
+                    continue;
+                }
+                String providerName = providerNameById.get(m.getProviderId());
+                if (providerName == null) {
+                    Provider provider = providerMapper.selectById(m.getProviderId());
+                    if (provider == null) {
+                        continue;
+                    }
+                    providerName = provider.getName();
+                    providerNameById.put(m.getProviderId(), providerName);
+                }
+                String currency = m.getCurrency() == null || m.getCurrency().trim().isEmpty()
+                        ? "CNY" : m.getCurrency().trim();
+                prices.put(providerName + PRICE_SEP + m.getName(),
+                        new tech.smartboot.ferry.metrics.ModelPrices.Price(
+                                m.getInputPrice().doubleValue(), m.getOutputPrice().doubleValue(), currency));
+            }
+        }
+        return prices;
     }
 }

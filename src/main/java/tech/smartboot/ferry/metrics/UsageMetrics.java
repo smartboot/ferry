@@ -9,6 +9,7 @@ package tech.smartboot.ferry.metrics;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.ferry.config.ServiceConfig;
 
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -48,6 +50,10 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  */
 @Bean(value = "usageMetrics")
 public final class UsageMetrics {
+
+    /** 单价快照（成本估算旁路）。测试直 new 时可空——估算跳过 */
+    @Autowired
+    private ModelPrices modelPrices;
     /** 网关级行的 service 名（"一个候选都没连上"的归处）。ConfigLoader 禁止服务用它命名。 */
     public static final String GATEWAY_ROW = ServiceConfig.RESERVED_NAME;
     /** 不可见分隔符：api/model/service 名都不含它，拼接 key 不会歧义。 */
@@ -61,6 +67,8 @@ public final class UsageMetrics {
     private final ConcurrentHashMap<String, KeyStat> byKey = new ConcurrentHashMap<String, KeyStat>();
     /** 最近请求明细（ring buffer，重启即失——"最近发生了什么"的旁路视图，不承诺持久化）。 */
     private final RequestLog requestLog = new RequestLog(200);
+    /** service × 上游模型 -> 成本估算统计（token 消耗与估算金额，按币种分组汇总在视图层）。 */
+    private final ConcurrentHashMap<String, UpstreamStat> byUpstream = new ConcurrentHashMap<String, UpstreamStat>();
 
     // ------------------------------------------------------------------ 记录
 
@@ -92,8 +100,8 @@ public final class UsageMetrics {
      * tokens 仅在解析到 usage 时非 null。
      */
     public void requestCompleted(String api, String model, String keyHash, String finalService,
-                                 int status, long durationMs, Long firstByteMs, long bytesOut,
-                                 Long promptTokens, Long completionTokens) {
+                                 String upstreamModel, int status, long durationMs, Long firstByteMs,
+                                 long bytesOut, Long promptTokens, Long completionTokens) {
         inFlight.decrementAndGet();
         UsageStat stat = routeStat(api, model, finalService == null ? GATEWAY_ROW : finalService);
         stat.requests.incrementAndGet();
@@ -118,9 +126,25 @@ public final class UsageMetrics {
             stat.promptTokens.addAndGet(Math.max(0, promptTokens));
             stat.completionTokens.addAndGet(Math.max(0, completionTokens));
         }
+        // 成本估算（旁路）：终态 service × 上游模型 × tokens × 单价快照。
+        // 未定价 / 无 usage / 一个候选都没连上 = 不估算；估算失败绝不影响计数。
+        Double cost = null;
+        if (promptTokens != null && completionTokens != null
+                && finalService != null && modelPrices != null) {
+            try {
+                cost = modelPrices.estimate(finalService, upstreamModel, promptTokens, completionTokens);
+            } catch (RuntimeException ignored) {
+                // 估算是旁路，任何异常都按未定价处理
+            }
+        }
         requestLog.record(api, model, keyHash,
                 finalService == null ? GATEWAY_ROW : finalService,
-                status, duration, promptTokens, completionTokens);
+                upstreamModel == null ? "" : upstreamModel,
+                status, duration, promptTokens, completionTokens, cost);
+        if (cost != null) {
+            upstreamStat(finalService, upstreamModel)
+                    .record(promptTokens, completionTokens, cost, modelPrices.currencyOf(finalService, upstreamModel));
+        }
     }
 
     // ------------------------------------------------------------------ 视图
@@ -157,6 +181,30 @@ public final class UsageMetrics {
             keyArray.add(stat.toJson());
         }
         root.put("keys", keyArray);
+
+        List<UpstreamStat> upstreams = new ArrayList<UpstreamStat>(byUpstream.values());
+        upstreams.sort(Comparator.comparing((UpstreamStat s) -> s.service).thenComparing(s -> s.model));
+        JSONArray upstreamArray = new JSONArray();
+        // 按币种分组的总估算金额（估算口径：已定价且带 usage 的请求；两者任缺 = 不计入）
+        Map<String, Double> costByCurrency = new LinkedHashMap<String, Double>();
+        for (UpstreamStat stat : upstreams) {
+            upstreamArray.add(stat.toJson());
+            if (stat.currency != null) {
+                Double sum = costByCurrency.get(stat.currency);
+                costByCurrency.put(stat.currency, (sum == null ? 0 : sum) + stat.costSum());
+            }
+        }
+        root.put("upstreams", upstreamArray);
+        if (!costByCurrency.isEmpty()) {
+            JSONArray costs = new JSONArray();
+            for (Map.Entry<String, Double> entry : costByCurrency.entrySet()) {
+                JSONObject cost = new JSONObject(new LinkedHashMap<String, Object>());
+                cost.put("currency", entry.getKey());
+                cost.put("amount", Math.round(entry.getValue() * 1e6) / 1e6d);
+                costs.add(cost);
+            }
+            root.put("estimatedCosts", costs);
+        }
         return root;
     }
 
@@ -199,6 +247,10 @@ public final class UsageMetrics {
         return sb.toString();
     }
 
+    public void setModelPrices(ModelPrices modelPrices) {
+        this.modelPrices = modelPrices;
+    }
+
     public long startedAtMillis() {
         return startedAtMillis;
     }
@@ -231,6 +283,61 @@ public final class UsageMetrics {
 
     private static String escape(String value) {
         return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+    }
+
+    private UpstreamStat upstreamStat(String service, String upstreamModel) {
+        String key = (service == null ? GATEWAY_ROW : service) + SEP
+                + (upstreamModel == null ? "" : upstreamModel);
+        UpstreamStat stat = byUpstream.get(key);
+        if (stat == null) {
+            stat = new UpstreamStat(service == null ? GATEWAY_ROW : service,
+                    upstreamModel == null ? "" : upstreamModel);
+            UpstreamStat existing = byUpstream.putIfAbsent(key, stat);
+            return existing == null ? stat : existing;
+        }
+        return stat;
+    }
+
+    /** 上游模型维度的成本估算统计（service × upstreamModel）。 */
+    static final class UpstreamStat {
+        final String service;
+        final String model;
+        final AtomicLong promptTokens = new AtomicLong();
+        final AtomicLong completionTokens = new AtomicLong();
+        /** 估算金额累计（以 1e-6 为单位的整数，避免浮点累加漂移） */
+        final AtomicLong microCostSum = new AtomicLong();
+        /** 币种（首次计费时登记；同一模型的单价币种在快照内必然一致） */
+        private volatile String currency;
+
+        UpstreamStat(String service, String model) {
+            this.service = service;
+            this.model = model;
+        }
+
+        /** 记一次已定价请求的成本（prompt/completion tokens + 估算金额 + 币种）。 */
+        void record(Long promptTokens, Long completionTokens, double cost, String currency) {
+            if (promptTokens != null) this.promptTokens.addAndGet(Math.max(0, promptTokens));
+            if (completionTokens != null) this.completionTokens.addAndGet(Math.max(0, completionTokens));
+            microCostSum.addAndGet(Math.round(cost * 1e6));
+            if (currency != null && this.currency == null) {
+                this.currency = currency;
+            }
+        }
+
+        double costSum() {
+            return microCostSum.get() / 1e6d;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject(new LinkedHashMap<String, Object>());
+            json.put("service", service);
+            json.put("model", model);
+            json.put("promptTokens", promptTokens.get());
+            json.put("completionTokens", completionTokens.get());
+            json.put("estimatedCost", Math.round(costSum() * 1e6) / 1e6d);
+            json.put("currency", currency);
+            return json;
+        }
     }
 
     /** 路由维度的一组计数器。 */
@@ -324,10 +431,10 @@ public final class UsageMetrics {
             this.slots = new AtomicReferenceArray<Entry>(capacity);
         }
 
-        void record(String api, String model, String keyHash, String service, int status,
-                    long durationMs, Long promptTokens, Long completionTokens) {
+        void record(String api, String model, String keyHash, String service, String upstreamModel,
+                    int status, long durationMs, Long promptTokens, Long completionTokens, Double cost) {
             Entry entry = new Entry(System.currentTimeMillis(), api, model, keyHash, service,
-                    status, durationMs, promptTokens, completionTokens);
+                    upstreamModel, status, durationMs, promptTokens, completionTokens, cost);
             long seq = sequence.incrementAndGet();
             slots.set((int) (seq % slots.length()), entry);
         }
@@ -357,22 +464,29 @@ public final class UsageMetrics {
         final String model;
         final String keyHash;
         final String service;
+        /** 终态候选发往上游的模型名（计费归因维度；空 = 没到候选） */
+        final String upstreamModel;
         final int status;
         final long durationMs;
         final Long promptTokens;
         final Long completionTokens;
+        /** 按单价快照估算的成本（未定价/无 usage = null） */
+        final Double estimatedCost;
 
         Entry(long timestamp, String api, String model, String keyHash, String service,
-              int status, long durationMs, Long promptTokens, Long completionTokens) {
+              String upstreamModel, int status, long durationMs, Long promptTokens,
+              Long completionTokens, Double estimatedCost) {
             this.timestamp = timestamp;
             this.api = api;
             this.model = model;
             this.keyHash = keyHash;
             this.service = service;
+            this.upstreamModel = upstreamModel;
             this.status = status;
             this.durationMs = durationMs;
             this.promptTokens = promptTokens;
             this.completionTokens = completionTokens;
+            this.estimatedCost = estimatedCost;
         }
 
         JSONObject toJson() {
@@ -382,11 +496,15 @@ public final class UsageMetrics {
             json.put("model", model);
             json.put("keyHash", keyHash == null ? "" : keyHash);
             json.put("service", service);
+            json.put("upstreamModel", upstreamModel);
             json.put("status", status);
             json.put("durationMs", durationMs);
             if (promptTokens != null && completionTokens != null) {
                 json.put("promptTokens", promptTokens);
                 json.put("completionTokens", completionTokens);
+            }
+            if (estimatedCost != null) {
+                json.put("estimatedCost", Math.round(estimatedCost * 1e6) / 1e6d);
             }
             return json;
         }

@@ -147,6 +147,7 @@ public class ModelController implements AdminSecured {
         if (body.getString("modelType") != null) existing.setModelType(body.getString("modelType"));
         if (body.getInteger("contextLength") != null) existing.setContextLength(body.getInteger("contextLength"));
         if (body.getString("status") != null) existing.setStatus(body.getString("status"));
+        applyPricing(existing, body);
 
         modelMapper.update(existing);
         triggerReload();
@@ -181,6 +182,32 @@ public class ModelController implements AdminSecured {
         return response;
     }
 
+    /**
+     * 单价字段落库（body 含任一价格键即进入定价分支）：
+     * null = 清除定价（该模型退出成本估算）；负数拒绝；币种缺省 CNY。
+     * 字段存在性用 containsKey 判断——显式传 null 才是"清除"，不传是"不动"。
+     */
+    private static void applyPricing(Model existing, JSONObject body) {
+        boolean hasPricing = body.containsKey("inputPrice") || body.containsKey("outputPrice")
+                || body.containsKey("currency");
+        if (!hasPricing) {
+            return;
+        }
+        java.math.BigDecimal input = body.getBigDecimal("inputPrice");
+        java.math.BigDecimal output = body.getBigDecimal("outputPrice");
+        if ((input != null && input.signum() < 0) || (output != null && output.signum() < 0)) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "单价不能为负数（每百万 tokens 口径）");
+        }
+        existing.setInputPrice(input);
+        existing.setOutputPrice(output);
+        String currency = body.getString("currency");
+        if (currency != null && !currency.trim().isEmpty()) {
+            existing.setCurrency(currency.trim().toUpperCase(java.util.Locale.ROOT));
+        } else if (existing.getCurrency() == null || existing.getCurrency().trim().isEmpty()) {
+            existing.setCurrency("CNY");
+        }
+    }
+
     private JSONObject toJson(Model m) {
         JSONObject json = new JSONObject();
         json.put("id", m.getId());
@@ -194,6 +221,9 @@ public class ModelController implements AdminSecured {
         json.put("displayName", m.getDisplayName() != null ? m.getDisplayName() : m.getName());
         json.put("modelType", m.getModelType());
         json.put("contextLength", m.getContextLength());
+        json.put("inputPrice", m.getInputPrice());
+        json.put("outputPrice", m.getOutputPrice());
+        json.put("currency", m.getCurrency());
         json.put("status", m.getStatus());
         return json;
     }

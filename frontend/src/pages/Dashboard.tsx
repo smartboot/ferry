@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
 import {
-  Zap, Boxes, KeyRound, Timer, Activity, LockOpen, Inbox,
+  Zap, Boxes, KeyRound, Timer, Activity, LockOpen, Inbox, DollarSign,
 } from 'lucide-react'
 import {
   adminApi, isAuthError, errorMessage, hasAdminKey, type AdminStatus, type AdminUsage, type AdminConfigView, type AdminRequestLog,
@@ -85,6 +85,14 @@ function PageHeader() {
       <p className="text-[14px] mt-1.5" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
     </div>
   )
+}
+
+/** 多币种估算金额展示：单币种直接展示；多币种并列；空 = 未定价/无数据 */
+function fmtCost(costs?: { currency: string; amount: number }[]): string {
+  if (!costs?.length) return '—'
+  const one = (c: { currency: string; amount: number }) =>
+    `${c.currency} ${c.amount >= 1 ? c.amount.toFixed(2) : c.amount.toPrecision(3)}`
+  return costs.length === 1 ? one(costs[0]) : costs.slice(0, 3).map(one).join(' · ')
 }
 
 function fmtNum(n?: number) {
@@ -171,19 +179,21 @@ export function Dashboard({ status, usage, config, logs, loading }: {
       {/* ---- KPI ---- */}
       <div className="grid grid-cols-4 gap-4">
         <KpiCard
-          icon={<Zap className="w-5 h-5" style={{ color: C.primary }} />}
-          bg="#EFF6FF" label="调用总次数" value={fmtNum(totalReq)}
-          sub={`成功 ${fmtNum(totalOk)} · 失败 ${fmtNum(totalFail)}`}
+          icon={<DollarSign className="w-5 h-5" style={{ color: C.primary }} />}
+          bg="#EFF6FF" label="总消费金额（估算）" value={fmtCost(usage?.estimatedCosts)}
+          sub={usage?.estimatedCosts?.length
+            ? `基于已定价模型的 token 用量 · ${usage.routes.reduce((s, r) => s + (r.withUsage ?? 0), 0)} 条带 usage`
+            : '在「模型单价」页维护单价后估算'}
         />
         <KpiCard
           icon={<Timer className="w-5 h-5" style={{ color: C.purple }} />}
           bg="#F5F3FF" label="平均耗时" value={avgDuration != null ? `${fmtNum(avgDuration)} ms` : '—'}
-          sub={`在途 ${status?.inFlight ?? 0} 请求`}
+          sub={`在途 ${status?.inFlight ?? 0} · 运行 ${formatUptime(status?.uptimeSeconds)}${status?.ready ? '' : ' · 未就绪'}`}
         />
         <KpiCard
-          icon={<Boxes className="w-5 h-5" style={{ color: C.teal }} />}
-          bg="#F0FDFA" label="入口 / 服务" value={`${config?.modelApis.length ?? 0} / ${config?.services.length ?? 0}`}
-          sub={`运行 ${formatUptime(status?.uptimeSeconds)} · ${status?.ready ? '就绪' : '未就绪'}`}
+          icon={<Zap className="w-5 h-5" style={{ color: C.teal }} />}
+          bg="#F0FDFA" label="调用总次数" value={fmtNum(totalReq)}
+          sub={`成功 ${fmtNum(totalOk)} · 失败 ${fmtNum(totalFail)} · 入口 ${config?.modelApis.length ?? 0}`}
         />
         <KpiCard
           icon={<KeyRound className="w-5 h-5" style={{ color: C.success }} />}
@@ -250,6 +260,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                     <th className="font-medium py-1.5 px-1 text-right">状态</th>
                     <th className="font-medium py-1.5 px-1 text-right">耗时</th>
                     <th className="font-medium py-1.5 px-1 text-right">Tokens</th>
+                    <th className="font-medium py-1.5 px-1 text-right">成本</th>
                   </tr>
                 </thead>
                 <tbody className="tabular-nums">
@@ -266,6 +277,11 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                       <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>{e.durationMs} ms</td>
                       <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>
                         {e.promptTokens != null ? `${e.promptTokens}/${e.completionTokens}` : '—'}
+                      </td>
+                      <td className="py-1.5 px-1 text-right" style={{ color: C.sub }}>
+                        {e.estimatedCost != null
+                          ? (e.estimatedCost >= 0.01 ? e.estimatedCost.toFixed(4) : e.estimatedCost.toPrecision(3))
+                          : '—'}
                       </td>
                     </tr>
                   ))}

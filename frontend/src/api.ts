@@ -134,6 +134,19 @@ export interface AdminUsage {
   inFlight: number
   routes: AdminUsageRoute[]
   keys: { api: string; keyHash: string; requests: number; failed: number }[]
+  /** 按上游模型的成本估算（已定价且带 usage 的请求） */
+  upstreams?: AdminUpstreamUsage[]
+  /** 按币种分组的总估算金额 */
+  estimatedCosts?: { currency: string; amount: number }[]
+}
+
+export interface AdminUpstreamUsage {
+  service: string
+  model: string
+  promptTokens: number
+  completionTokens: number
+  estimatedCost: number
+  currency: string | null
 }
 
 export interface AdminUsageRoute {
@@ -166,10 +179,12 @@ export interface AdminRequestEntry {
   model: string
   keyHash: string
   service: string
+  upstreamModel?: string
   status: number
   durationMs: number
   promptTokens?: number
   completionTokens?: number
+  estimatedCost?: number
 }
 
 export interface AdminConfigView {
@@ -230,6 +245,12 @@ export interface Model {
   displayName?: string
   modelType?: string
   contextLength?: number
+  /** 每百万 prompt tokens 单价；null = 未定价（成本估算跳过） */
+  inputPrice?: number | null
+  /** 每百万 completion tokens 单价；null = 未定价 */
+  outputPrice?: number | null
+  /** 币种口径（CNY/USD…，展示分组用） */
+  currency?: string | null
   status: string
 }
 
@@ -350,6 +371,10 @@ export interface ModelBody {
   modelType?: string | null
   contextLength?: number | null
   status?: string
+  /** 定价分支：传任一价格键即进入（null = 清除定价，不传 = 不动） */
+  inputPrice?: number | null
+  outputPrice?: number | null
+  currency?: string | null
 }
 
 export const modelsApi = {

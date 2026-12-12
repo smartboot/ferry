@@ -1,5 +1,6 @@
 package tech.smartboot.ferry.persistence.entity;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /** models 表实体 */
@@ -10,6 +11,12 @@ public final class Model {
     private String displayName;
     private String modelType;
     private Integer contextLength;
+    /** 每百万 prompt tokens 单价；null = 未定价（成本估算跳过） */
+    private BigDecimal inputPrice;
+    /** 每百万 completion tokens 单价；null = 未定价 */
+    private BigDecimal outputPrice;
+    /** 币种口径（CNY/USD 等展示分组用，不参与换算） */
+    private String currency;
     private String status;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
@@ -39,6 +46,15 @@ public final class Model {
 
     public String getModelType() { return modelType; }
     public void setModelType(String modelType) { this.modelType = modelType; }
+
+    public BigDecimal getInputPrice() { return inputPrice; }
+    public void setInputPrice(BigDecimal inputPrice) { this.inputPrice = inputPrice; }
+
+    public BigDecimal getOutputPrice() { return outputPrice; }
+    public void setOutputPrice(BigDecimal outputPrice) { this.outputPrice = outputPrice; }
+
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
 
     public Integer getContextLength() { return contextLength; }
     public void setContextLength(Integer contextLength) { this.contextLength = contextLength; }

@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS models (
     UNIQUE(provider_id, name),
     FOREIGN KEY (provider_id) REFERENCES providers(id)
 );
+-- 单价（成本估算用）：每百万 tokens 的单价，NULL = 未定价（该模型不计入估算）。
+-- currency 为展示与分组口径（如 CNY/USD），不参与换算。存量库幂等迁移。
+ALTER TABLE models ADD COLUMN IF NOT EXISTS input_price NUMERIC(12,6);
+ALTER TABLE models ADD COLUMN IF NOT EXISTS output_price NUMERIC(12,6);
+ALTER TABLE models ADD COLUMN IF NOT EXISTS currency VARCHAR(8) DEFAULT 'CNY';
 
 -- 模型 API 入口（替代 ferry.yaml model-apis[]）
 CREATE TABLE IF NOT EXISTS model_apis (

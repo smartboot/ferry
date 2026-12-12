@@ -49,6 +49,10 @@ public final class DbConfigReloader {
     @Autowired
     private FerryConfig config;
 
+    /** 单价快照：单价变更（ModelController PUT）触发 reload 时一并刷新 */
+    @Autowired
+    private tech.smartboot.ferry.metrics.ModelPrices modelPrices;
+
     /**
      * 从 DB 重载配置并原子替换运行时快照。
      * <p>
@@ -61,9 +65,16 @@ public final class DbConfigReloader {
             return;
         }
         AdminConfig admin = loadAdmin();
-        FerryConfig fresh = new ConfigBridge(sessionFactory).loadFromDb(admin);
+        ConfigBridge bridge = new ConfigBridge(sessionFactory);
+        FerryConfig fresh = bridge.loadFromDb(admin);
         providerRegistry.reload(fresh);
         routerTable.applyConfig(fresh);
+        // 单价快照换代（成本估算旁路：失败不影响数据面换代结果）
+        try {
+            modelPrices.replace(bridge.loadModelPrices());
+        } catch (RuntimeException e) {
+            // 价格表刷新失败只影响估算，保持旧快照继续估算
+        }
     }
 
     /**
@@ -99,5 +110,9 @@ public final class DbConfigReloader {
 
     public void setConfig(FerryConfig config) {
         this.config = config;
+    }
+
+    public void setModelPrices(tech.smartboot.ferry.metrics.ModelPrices modelPrices) {
+        this.modelPrices = modelPrices;
     }
 }

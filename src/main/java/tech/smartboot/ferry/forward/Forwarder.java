@@ -135,7 +135,9 @@ public final class Forwarder {
             attempt(ctx, candidates, index + 1);
             return;
         }
-        ctx.attemptService(route.provider());
+        // 终态归因维度：改写候选 = 指定的上游模型名；透传候选 = 公开模型名。
+        // 在协议接线之前登记——上游请求发出前就要可供记账（早夭路径也归因正确）
+        ctx.attemptService(route.provider(), effectiveUpstreamModel(route, ctx));
         if (!ctx.bindAttempt(connection)) {
             // 请求已终态（如客户端断连抢先收口）；这次调用没有 acquire，无需清理
             return;
@@ -280,6 +282,18 @@ public final class Forwarder {
     }
 
     // ------------------------------------------------------------------ 协议接线
+
+    /**
+     * 该候选发往上游的模型名（计费/归因维度）：改写 = 指定名；透传 = 请求体 model
+     * （与 {@link #outgoingPayload} 的取值口径一致）。
+     */
+    private static String effectiveUpstreamModel(RouteStrategy route, ForwardContext ctx) {
+        String upstreamModel = route.upstreamModel();
+        if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
+            upstreamModel = ctx.payload.getString("model");
+        }
+        return upstreamModel == null ? "" : upstreamModel;
+    }
 
     /**
      * 本次候选要发给上游的请求体：同协议 → 原载荷改写 model 字段（未知字段透传）；
@@ -495,8 +509,8 @@ public final class Forwarder {
         int status = ctx.finalStatus();
         if (usageMetrics != null) {
             usageMetrics.requestCompleted(ctx.info.api(), ctx.info.model(), ctx.info.keyHash(),
-                    ctx.currentService(), status, ctx.durationMs(), ctx.firstByteMs(),
-                    ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens());
+                    ctx.currentService(), ctx.upstreamModel(), status, ctx.durationMs(),
+                    ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens());
         }
         LOGGER.info("access: api=" + ctx.info.api() + " model=" + ctx.info.model()
                 + " key=" + (ctx.info.keyHash() == null ? "-" : ctx.info.keyHash())

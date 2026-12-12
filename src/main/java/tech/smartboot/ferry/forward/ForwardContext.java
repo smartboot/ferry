@@ -143,11 +143,16 @@ public final class ForwardContext {
     }
 
     /**
-     * 候选尝试登记：归因当前 service（终态归属）。
+     * 候选尝试登记：归因当前 service 与该候选的上游模型名（终态归属与
+     * 成本估算维度——单价按供应商 × 上游模型计）。
      */
-    void attemptService(String service) {
+    void attemptService(String service, String upstreamModel) {
         this.currentService = service;
+        this.upstreamModel = upstreamModel;
     }
+
+    /** 当前候选发往上游的模型名（透传候选 = 公开模型名）。 */
+    private volatile String upstreamModel;
 
     /**
      * 上游响应头提交给客户端前登记终态状态码与首字时间（只记一次）。
@@ -197,6 +202,10 @@ public final class ForwardContext {
 
     String currentService() {
         return currentService;
+    }
+
+    String upstreamModel() {
+        return upstreamModel;
     }
 
     Long promptTokens() {

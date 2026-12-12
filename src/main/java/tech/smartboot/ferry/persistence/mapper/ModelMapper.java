@@ -8,7 +8,8 @@ import java.util.List;
 @Mapper
 public interface ModelMapper {
 
-    String COLS = "id, provider_id, name, display_name, model_type, context_length, status, created_at, updated_at";
+    String COLS = "id, provider_id, name, display_name, model_type, context_length, "
+            + "input_price, output_price, currency, status, created_at, updated_at";
 
     @Insert("INSERT INTO models (provider_id, name, display_name, model_type, context_length, status) " +
             "VALUES (#{providerId}, #{name}, #{displayName}, #{modelType}, #{contextLength}, #{status})")
@@ -28,7 +29,8 @@ public interface ModelMapper {
     List<Model> selectActive();
 
     @Update("UPDATE models SET provider_id = #{providerId}, name = #{name}, display_name = #{displayName}, " +
-            "model_type = #{modelType}, context_length = #{contextLength}, status = #{status}, " +
+            "model_type = #{modelType}, context_length = #{contextLength}, input_price = #{inputPrice}, " +
+            "output_price = #{outputPrice}, currency = #{currency}, status = #{status}, " +
             "updated_at = now() WHERE id = #{id}")
     int update(Model model);
 

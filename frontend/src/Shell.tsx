@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Home, Cpu, Network, KeyRound, Settings, Lock, LockOpen } from 'lucide-react'
+import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen } from 'lucide-react'
 import { hasAdminKey } from './api'
 import { AdminKeyDialog } from './components/AdminKeyDialog'
 
@@ -16,6 +16,7 @@ const NAV: { section: string; items: NavItem[] }[] = [
     { to: '/routing',     name: 'Model API',  icon: Network },
   ]},
   { section: '系统', items: [
+    { to: '/pricing',     name: '模型单价',  icon: Coins },
     { to: '/settings',    name: '系统设置',  icon: Settings },
   ]},
 ]

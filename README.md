@@ -107,6 +107,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
 | 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
+| 模型单价与成本估算 | 管理台维护上游模型每百万 token 单价（输入/输出/币种）；终态请求按 供应商 × 上游模型 × usage tokens 估算金额（首页总消费、最近请求成本列、`/admin/usage` 的 upstreams/estimatedCosts）；估算为旁路，未定价即跳过，改价即时生效 |
 
 ## 快速开始
 
