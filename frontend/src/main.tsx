@@ -6,7 +6,6 @@ import { queryClient } from './api'
 import { Shell } from './Shell'
 import { DashboardRoute } from './pages/Dashboard'
 import { ProviderPage } from './pages/ProviderPage'
-import { ModelPage } from './pages/ModelPage'
 import { ApiKeyPage } from './pages/ApiKeyPage'
 import { ModelApiPage } from './pages/ModelApiPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -22,7 +21,6 @@ createRoot(document.getElementById('root')!).render(
             <Route element={<Shell />}>
               <Route index element={<DashboardRoute />} />
               <Route path="services" element={<ProviderPage />} />
-              <Route path="models" element={<ModelPage />} />
               <Route path="keys" element={<ApiKeyPage />} />
               <Route path="routing" element={<ModelApiPage />} />
               <Route path="settings" element={<SettingsPage />} />

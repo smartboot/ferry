@@ -257,8 +257,10 @@ public final class ConfigBridge {
     /**
      * upstreamModel → models 表 id（select-or-create）。null/空 = 透传语义，返回 null。
      * 等于公开模型名的 upstreamModel 同样落库引用——统一"上游模型都有目录条目"的口径。
+     * public：管理 API（ModelApiController 整体提交）与种子导入共用同一口径，
+     * 目录条目在首次被引用时创建，不要求预先维护。
      */
-    private static Long upstreamModelId(ModelMapper modelMapper, Long providerId, String upstreamModel) {
+    public static Long upstreamModelId(ModelMapper modelMapper, Long providerId, String upstreamModel) {
         if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
             return null;
         }

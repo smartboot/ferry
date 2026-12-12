@@ -16,6 +16,7 @@ import { useToast } from '../components/ui/Toast'
 import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice, InfoNotice } from '../components/list'
 import { StatusBadge, ProtocolBadge } from '../components/badges'
 import { CopyButton } from '../components/CopyButton'
+import { UpstreamModelInput } from '../components/UpstreamModelInput'
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
@@ -287,7 +288,8 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
 
 interface EditableRoute {
   providerId: string
-  modelId: string  // '' = 透传（沿用请求模型名）
+  /** 上游模型名（'' = 透传）；保存时后端在该供应商名下 select-or-create 目录条目 */
+  model: string
   weight: string
 }
 
@@ -299,7 +301,7 @@ interface EditableModel {
 
 interface EditableFallback {
   providerId: string
-  modelId: string
+  model: string
 }
 
 function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose: () => void }) {
@@ -321,15 +323,15 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
       description: m.description ?? '',
       routes: m.routes.map(r => ({
         providerId: String(r.providerId),
-        modelId: r.modelId != null ? String(r.modelId) : '',
+        model: r.modelName ?? '',
         weight: String(r.weight),
       })),
     }))
-    : [{ publicName: '', description: '', routes: [{ providerId: '', modelId: '', weight: '100' }] }]
+    : [{ publicName: '', description: '', routes: [{ providerId: '', model: '', weight: '100' }] }]
   const initialFallbacks: EditableFallback[] = source
     ? source.fallbacks.map(f => ({
       providerId: String(f.providerId),
-      modelId: f.modelId != null ? String(f.modelId) : '',
+      model: f.modelName ?? '',
     }))
     : []
   const initialSnapshot = JSON.stringify({ initialBase, initialModels, initialFallbacks })
@@ -375,13 +377,9 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
     label: p.status === 'active' ? p.name : `${p.name}（已停用）`,
   }))
 
-  const modelOptionsFor = (providerId: string) => {
-    const providerModels = allModels.filter(m => String(m.providerId) === providerId)
-    return providerModels.map(m => ({
-      value: String(m.id),
-      label: m.status === 'active' ? m.name : `${m.name}（已停用）`,
-    }))
-  }
+  /** 该供应商名下的上游模型名（目录联想用——保存时按名字 select-or-create） */
+  const modelNamesFor = (providerId: string) =>
+    allModels.filter(m => String(m.providerId) === providerId).map(m => m.name)
 
   // 对外端点预览：与 RouterTable 同口径（basePath + 端点字面拼接）
   const normalizedBasePath = normalizeBasePath(base.basePath)
@@ -408,7 +406,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
   }
   const addRoute = (mi: number) => {
     setModels(list => list.map((m, i) =>
-      i === mi ? { ...m, routes: [...m.routes, { providerId: '', modelId: '', weight: '100' }] } : m
+      i === mi ? { ...m, routes: [...m.routes, { providerId: '', model: '', weight: '100' }] } : m
     ))
   }
   const removeRoute = (mi: number, ri: number) => {
@@ -498,13 +496,13 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
         description: m.description.trim() || null,
         routes: m.routes.map(r => ({
           providerId: Number(r.providerId),
-          modelId: r.modelId ? Number(r.modelId) : null,
+          model: r.model.trim() || null,
           weight: Number(r.weight) || 100,
         })),
       })),
       fallbacks: fallbacks.map(f => ({
         providerId: Number(f.providerId),
-        modelId: f.modelId ? Number(f.modelId) : null,
+        model: f.model.trim() || null,
       })),
     })
   }
@@ -602,7 +600,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
             </p>
           </div>
           <Button size="sm" variant="outline"
-            onClick={() => setModels(list => [...list, { publicName: '', description: '', routes: [{ providerId: '', modelId: '', weight: '100' }] }])}>
+            onClick={() => setModels(list => [...list, { publicName: '', description: '', routes: [{ providerId: '', model: '', weight: '100' }] }])}>
             <Plus className="w-3 h-3" /> 添加公开模型
           </Button>
         </div>
@@ -647,17 +645,15 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
                   <div key={ri} className="flex items-start gap-2">
                     <div className="w-[190px]">
                       <Select placeholder="供应商" value={r.providerId}
-                        onChange={v => setRoute(mi, ri, { providerId: v, modelId: '' })}
+                        onChange={v => setRoute(mi, ri, { providerId: v, model: '' })}
                         options={providerOptions} />
                     </div>
                     <div className="flex-1">
-                      <Select placeholder="上游模型" value={r.modelId}
-                        onChange={v => setRoute(mi, ri, { modelId: v })}
+                      <UpstreamModelInput
+                        value={r.model}
+                        onChange={v => setRoute(mi, ri, { model: v })}
                         disabled={!r.providerId}
-                        options={[
-                          { value: '', label: '（透传：沿用请求模型名）' },
-                          ...modelOptionsFor(r.providerId),
-                        ]} />
+                        suggestions={modelNamesFor(r.providerId)} />
                     </div>
                     <div className="w-[100px]">
                       <Input type="number" placeholder="权重" value={r.weight}
@@ -692,7 +688,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
             </p>
           </div>
           <Button size="sm" variant="outline"
-            onClick={() => setFallbacks(list => [...list, { providerId: '', modelId: '' }])}>
+            onClick={() => setFallbacks(list => [...list, { providerId: '', model: '' }])}>
             <Plus className="w-3 h-3" /> 添加 Fallback
           </Button>
         </div>
@@ -707,17 +703,15 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
           <div key={fi} className="flex items-start gap-2">
             <div className="w-[190px]">
               <Select placeholder="供应商" value={f.providerId}
-                onChange={v => setFallback(fi, { providerId: v, modelId: '' })}
+                onChange={v => setFallback(fi, { providerId: v, model: '' })}
                 options={providerOptions} />
             </div>
             <div className="flex-1">
-              <Select placeholder="上游模型" value={f.modelId}
-                onChange={v => setFallback(fi, { modelId: v })}
+              <UpstreamModelInput
+                value={f.model}
+                onChange={v => setFallback(fi, { model: v })}
                 disabled={!f.providerId}
-                options={[
-                  { value: '', label: '（透传：沿用请求模型名）' },
-                  ...modelOptionsFor(f.providerId),
-                ]} />
+                suggestions={modelNamesFor(f.providerId)} />
             </div>
             <div className="flex gap-0.5 pt-0.5">
               <Button size="icon" variant="ghost" className="h-7 w-7" disabled={fi === 0}

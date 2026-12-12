@@ -145,6 +145,7 @@ public class ModelApiController implements AdminSecured {
                 ApiModelMapper amMapper = session.getMapper(ApiModelMapper.class);
                 RouteStrategyMapper rsMapper = session.getMapper(RouteStrategyMapper.class);
                 FallbackRouteMapper fbMapper = session.getMapper(FallbackRouteMapper.class);
+                ModelMapper modelDirMapper = session.getMapper(ModelMapper.class);
 
                 ModelApi api = new ModelApi(
                         body.getString("name"),
@@ -171,7 +172,7 @@ public class ModelApiController implements AdminSecured {
                                 RouteStrategyEntity rs = new RouteStrategyEntity(
                                         am.getId(),
                                         rj.getLong("providerId"),
-                                        rj.getLong("modelId"),
+                                        routeModelId(modelDirMapper, rj),
                                         rj.getInteger("weight") != null ? rj.getInteger("weight") : 100,
                                         j);
                                 rsMapper.insert(rs);
@@ -246,6 +247,7 @@ public class ModelApiController implements AdminSecured {
                 ApiModelMapper amMapper = session.getMapper(ApiModelMapper.class);
                 RouteStrategyMapper rsMapper = session.getMapper(RouteStrategyMapper.class);
                 FallbackRouteMapper fbMapper = session.getMapper(FallbackRouteMapper.class);
+                ModelMapper modelDirMapper = session.getMapper(ModelMapper.class);
 
                 amMapper.deleteByApi(id);
                 // cascade 会自动删除关联的 route_strategies
@@ -265,7 +267,7 @@ public class ModelApiController implements AdminSecured {
                                 RouteStrategyEntity rs = new RouteStrategyEntity(
                                         am.getId(),
                                         rj.getLong("providerId"),
-                                        rj.getLong("modelId"),
+                                        routeModelId(modelDirMapper, rj),
                                         rj.getInteger("weight") != null ? rj.getInteger("weight") : 100,
                                         j);
                                 rsMapper.insert(rs);
@@ -407,6 +409,25 @@ public class ModelApiController implements AdminSecured {
         if (!errors.isEmpty()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, String.join("; ", errors));
         }
+    }
+
+    /**
+     * 路由/兜底条目的上游模型解析。两种写法：
+     * <ul>
+     *   <li>{@code "model": "glm-5.2"}——模型名（管理台主用口径）：在该供应商名下
+     *       select-or-create 目录条目后取 id，目录不需要预先维护；</li>
+     *   <li>{@code "modelId": 3}——直接引用目录 id（脚本/API 兼容口径）。</li>
+     * </ul>
+     * 都缺省 = 透传（null，沿用请求模型名）。与 YAML 种子导入同一解析规则
+     * （{@link tech.smartboot.ferry.persistence.config.ConfigBridge#upstreamModelId}）。
+     */
+    private static Long routeModelId(ModelMapper modelMapper, JSONObject entry) {
+        String modelName = entry.getString("model");
+        if (modelName != null && !modelName.trim().isEmpty()) {
+            return tech.smartboot.ferry.persistence.config.ConfigBridge.upstreamModelId(
+                    modelMapper, entry.getLong("providerId"), modelName.trim());
+        }
+        return entry.getLong("modelId");
     }
 
     private JSONObject toJson(ModelApi api, boolean includeChildren) {

@@ -390,8 +390,11 @@ export const apiKeysApi = {
 /** 入口路由条目（route_strategies）提交体 */
 export interface RouteStrategyInput {
   providerId: number
-  /** null = 沿用请求中的模型名原样转发 */
-  modelId: number | null
+  /**
+   * 上游模型名（改写 model 字段）；null = 沿用请求中的模型名原样转发（透传）。
+   * 保存时后端在该供应商名下 select-or-create 目录条目，不需要预先建模型。
+   */
+  model: string | null
   weight: number
 }
 
@@ -405,7 +408,8 @@ export interface ApiModelInput {
 /** fallback 链条目（fallback_routes）提交体 */
 export interface FallbackRouteInput {
   providerId: number
-  modelId: number | null
+  /** 上游模型名；null = 透传 */
+  model: string | null
 }
 
 /** 入口（model_apis）提交体：整体提交，PUT 为整体替换 */
