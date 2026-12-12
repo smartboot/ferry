@@ -163,7 +163,7 @@ export function PlaygroundPage() {
             <h3 className="text-[15px] font-semibold m-0">请求</h3>
 
             <Select
-              label="入口 · Model API"
+              label="入口 · 模型 API"
               options={[
                 { value: 'openai',    label: 'openai-completions · OpenAI 协议' },
                 { value: 'anthropic', label: 'anthropic-messages · Anthropic 协议' },

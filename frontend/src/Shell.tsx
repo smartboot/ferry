@@ -11,9 +11,9 @@ const NAV: { section: string; items: NavItem[] }[] = [
     { to: '/',            name: '首页',      icon: Home },
   ]},
   { section: '业务', items: [
+    { to: '/routing',     name: '模型 API',  icon: Network },
     { to: '/services',    name: '供应商',  icon: Cpu },
-    { to: '/keys',        name: 'API Keys',  icon: KeyRound },
-    { to: '/routing',     name: 'Model API',  icon: Network },
+    { to: '/keys',        name: '消费者',  icon: KeyRound },
     { to: '/playground',  name: '试调用',     icon: FlaskConical, demo: true },
   ]},
   { section: '系统', items: [

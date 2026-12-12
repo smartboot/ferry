@@ -206,7 +206,8 @@ public class ApiKeyController implements AdminSecured {
 
     /**
      * {@code PUT /api/v1/api-keys/{id}/grants}：整体替换授权关系（对标阿里云"授权面板"的
-     * 已选集合语义）。请求体：{"apiIds": [1, 2]}。鉴权逐请求查库，替换即时生效。
+     * 已选集合语义）。请求体：{"apiIds": [1, 2]}；空数组 = 清空全部授权（api_id 主授权
+     * 同步置 NULL，数据面鉴权对空集合 fail-closed）。鉴权逐请求查库，替换即时生效。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
     public JSONObject replaceGrants(@PathParam("id") Long id, Context ctx, JSONObject body) {
@@ -218,8 +219,8 @@ public class ApiKeyController implements AdminSecured {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
         List<Long> apiIds = resolveApiIds(body);
-        if (apiIds.isEmpty()) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 至少授权一个 Model API（要拒绝访问请直接禁用或吊销密钥）");
+        if (!body.containsKey("apiIds") && !body.containsKey("apiId")) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "apiIds: 请求体缺少授权集合（空数组 = 清空全部授权）");
         }
         for (Long apiId : apiIds) {
             if (modelApiMapper.selectById(apiId) == null) {
@@ -237,7 +238,7 @@ public class ApiKeyController implements AdminSecured {
                     grantMapper.insert(new ApiKeyGrant(id, apiId));
                 }
                 ApiKeyMapper keyMapper = session.getMapper(ApiKeyMapper.class);
-                keyMapper.updateApiId(id, apiIds.get(0));
+                keyMapper.updateApiId(id, apiIds.isEmpty() ? null : apiIds.get(0));
                 session.commit();
             } catch (Exception e) {
                 session.rollback();
@@ -259,6 +260,7 @@ public class ApiKeyController implements AdminSecured {
 
     /**
      * {@code DELETE /api/v1/api-keys/{id}/grants/{apiId}}：解除单条授权（对标阿里云"解除授权"）。
+     * 允许解除最后一条（api_id 主授权同步置 NULL，空授权 = 数据面全部拒绝）。
      */
     @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
     public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId, Context ctx) {
@@ -269,10 +271,10 @@ public class ApiKeyController implements AdminSecured {
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
-        // 授权表删空会让 key 回退到 api_id 主授权（语义复活），守卫最后一条
-        if (apiKeyGrantMapper.selectByApiKey(id).size() <= 1) {
-            throw new HttpException(HttpStatus.BAD_REQUEST,
-                    "至少保留一个授权（要拒绝全部访问请直接禁用或吊销密钥）");
+        // 先同步主授权列（api_id 与授权表是 UNION 关系，被解除的恰好是主授权时必须一起清，
+        // 否则授权表删了、主授权还在，解除不生效）
+        if (apiId.equals(existing.getApiId())) {
+            apiKeyMapper.updateApiId(id, null);
         }
         int removed = apiKeyGrantMapper.deleteOne(id, apiId);
         JSONObject response = new JSONObject();

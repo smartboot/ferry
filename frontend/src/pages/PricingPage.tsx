@@ -169,7 +169,7 @@ export function PricingPage() {
             <EmptyState
               icon={Coins}
               title="目录暂无模型"
-              hint="在「Model API」的路由里填写上游模型名后，目录条目会自动创建，即可在此定价"
+              hint="在「模型 API」的路由里填写上游模型名后，目录条目会自动创建，即可在此定价"
             />
           ) : (
             <Table>

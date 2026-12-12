@@ -106,11 +106,11 @@ export function ApiKeyPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="API Keys"
+        title="消费者"
         desc="业务系统调用 Ferry 的鉴权密钥（SHA-256 存储，无法找回）"
         actions={!yamlMode && (
           <Button onClick={() => setShowCreate(true)} disabled={!modelApis.length}
-            title={!modelApis.length ? '需要先在“Model API”页创建 API' : undefined}>
+            title={!modelApis.length ? '需要先在“模型 API”页创建 API' : undefined}>
             <Plus className="w-3.5 h-3.5" /> 创建密钥
           </Button>
         )}
@@ -130,7 +130,7 @@ export function ApiKeyPage() {
             </div>
             <div className="w-[180px]">
               <Select
-                placeholder="全部 Model API"
+                placeholder="全部模型 API"
                 value={apiFilter}
                 onChange={setFilter(setApiFilter)}
                 options={modelApis.map(a => ({ value: String(a.id), label: a.name }))}
@@ -156,15 +156,15 @@ export function ApiKeyPage() {
         ) : error && !yamlMode ? (
           <ErrorState message={errorMessage(error)} />
         ) : yamlMode ? (
-          <div className="text-center py-10 text-[12px] text-slate-400">API Key 管理需要数据库模式</div>
+          <div className="text-center py-10 text-[12px] text-slate-400">消费者管理需要数据库模式</div>
         ) : !pageItems.length ? (
           items.length ? (
             <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有密钥</div>
           ) : (
             <EmptyState
               icon={KeyRound}
-              title="暂无 API Key"
-              hint="业务系统需要密钥才能调用 Model API"
+              title="暂无消费者"
+              hint="业务系统需要密钥才能调用模型 API"
               action={!yamlMode && modelApis.length > 0 && (
                 <EmptyAction icon={Plus} label="创建密钥" onClick={() => setShowCreate(true)} />
               )}
@@ -177,7 +177,7 @@ export function ApiKeyPage() {
                 <TR className="hover:bg-transparent">
                   <TH>名称</TH>
                   <TH>密钥前缀</TH>
-                  <TH>授权 Model API</TH>
+                  <TH>授权模型 API</TH>
                   <TH>状态</TH>
                   <TH>有效期</TH>
                   <TH>最近使用</TH>
@@ -320,7 +320,7 @@ export function ApiKeyPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Model API 复选列表（创建密钥 / 管理授权共用，对标阿里云授权面板的"可选/已选"）
+// 模型 API 复选列表（创建密钥 / 管理授权共用，对标阿里云授权面板的"可选/已选"）
 // ---------------------------------------------------------------------------
 
 function ApiCheckList({ modelApis, selected, onToggle, error }: {
@@ -331,7 +331,7 @@ function ApiCheckList({ modelApis, selected, onToggle, error }: {
 }) {
   return (
     <div>
-      <label className="block text-[12px] font-medium text-slate-700 mb-1.5">授权 Model API</label>
+      <label className="block text-[12px] font-medium text-slate-700 mb-1.5">授权模型 API</label>
       <div className={cn(
         "rounded-lg border max-h-[220px] overflow-y-auto divide-y divide-slate-50",
         error ? "border-red-400" : "border-[#E8EDF5]"
@@ -400,7 +400,7 @@ function CreateKeyDialog({ modelApis, onCreated, onClose }: {
   const submit = () => {
     const errs: Partial<Record<string, string>> = {}
     if (!name.trim()) errs.name = '密钥名称不能为空'
-    if (selectedApis.length === 0) errs.apis = '至少授权一个 Model API'
+    if (selectedApis.length === 0) errs.apis = '至少授权一个模型 API'
     if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
       errs.expiresAt = '过期时间必须晚于当前时间'
     }
@@ -485,10 +485,7 @@ function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
   }
 
   const submit = () => {
-    if (selected.length === 0) {
-      setError('至少授权一个 Model API（要拒绝访问请直接禁用或吊销密钥）')
-      return
-    }
+    // 允许空集合 = 清空全部授权（数据面 fail-closed，密钥会被全部拒绝）
     mutation.mutate(selected)
   }
 

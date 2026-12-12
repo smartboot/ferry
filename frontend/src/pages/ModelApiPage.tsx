@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Plus, Network, ArrowLeft, ChevronUp, ChevronDown, Trash2,
+  Plus, Network, ArrowLeft, ChevronUp, ChevronDown, Trash2, KeyRound,
 } from 'lucide-react'
-import { RequestError, errorMessage, isYamlModeError, modelApisApi, providersApi, modelsApi } from '../api'
-import type { ModelApi, ModelApiInput } from '../api'
+import { RequestError, errorMessage, isYamlModeError, modelApisApi, providersApi, modelsApi, apiKeysApi } from '../api'
+import type { ModelApi, ModelApiInput, ApiKey } from '../api'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
@@ -14,13 +14,17 @@ import { TableSkeleton } from '../components/ui/Skeleton'
 import { Pagination } from '../components/ui/Pagination'
 import { useToast } from '../components/ui/Toast'
 import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice, InfoNotice } from '../components/list'
-import { StatusBadge, ProtocolBadge } from '../components/badges'
+import { StatusBadge, ProtocolBadge, ExpiryBadge } from '../components/badges'
 import { CopyButton } from '../components/CopyButton'
 import { UpstreamModelInput } from '../components/UpstreamModelInput'
+import { formatDateTime } from '../lib/format'
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '../components/ui/AlertDialog'
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle,
+} from '../components/ui/Dialog'
 
 const PAGE_SIZE = 20
 
@@ -38,8 +42,8 @@ function normalizeBasePath(value: string): string {
 }
 
 /**
- * Model API 管理（对标阿里云 AI 网关"管理 Model API"）：
- * 一个 Model API = 协议 + BasePath + 公开模型映射（api_models），
+ * 模型 API 管理（对标阿里云 AI 网关"管理 Model API"）：
+ * 一个模型 API = 协议 + BasePath + 公开模型映射（api_models），
  * 每个公开模型映射多条加权路由（route_strategies，支持透传/改写模型名），
  * 入口级 Fallback 兜底链（fallback_routes）。
  */
@@ -53,13 +57,14 @@ export function ModelApiPage() {
 }
 
 // ---------------------------------------------------------------------------
-// Model API 列表
+// 模型 API 列表
 // ---------------------------------------------------------------------------
 
 function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [deleting, setDeleting] = useState<ModelApi | null>(null)
+  const [viewing, setViewing] = useState<ModelApi | null>(null)
   const [confirmName, setConfirmName] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [search, setSearch] = useState('')
@@ -77,7 +82,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   const statusMutation = useMutation({
     mutationFn: (a: ModelApi) => a.status === 'active' ? modelApisApi.disable(a.id) : modelApisApi.enable(a.id),
     onSuccess: (_r, a) => {
-      toast.success(a.status === 'active' ? `Model API 已停用：${a.name}` : `Model API 已启用：${a.name}`)
+      toast.success(a.status === 'active' ? `模型 API 已停用：${a.name}` : `模型 API 已启用：${a.name}`)
       invalidate()
     },
     onError: e => toast.error(errorMessage(e)),
@@ -86,7 +91,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   const deleteMutation = useMutation({
     mutationFn: (a: ModelApi) => modelApisApi.remove(a.id),
     onSuccess: (_r, a) => {
-      toast.success(`Model API 已删除：${a.name}`)
+      toast.success(`模型 API 已删除：${a.name}`)
       setDeleting(null)
       setConfirmName('')
       invalidate()
@@ -118,11 +123,11 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Model API"
+        title="模型 API"
         desc="对外模型 API 入口：协议 + BasePath + 公开模型映射，支持多供应商加权路由与 Fallback 兜底"
         actions={!yamlMode && (
           <Button onClick={() => onEdit('new')}>
-            <Plus className="w-3.5 h-3.5" /> 创建 Model API
+            <Plus className="w-3.5 h-3.5" /> 创建模型 API
           </Button>
         )}
       />
@@ -130,8 +135,8 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
       {yamlMode && <YamlNotice />}
       {!yamlMode && (
         <InfoNotice>
-          选型建议：同一业务的多个模型互备，在<b>单个 Model API</b> 内配置多个模型即可（客户端按模型名调用，免改造）；
-          仅当需要独立的路径或鉴权时才拆分多个 Model API。
+          选型建议：同一业务的多个模型互备，在<b>单个模型 API</b> 内配置多个模型即可（客户端按模型名调用，免改造）；
+          仅当需要独立的路径或鉴权时才拆分多个模型 API。
           保存后<b>立即对数据面生效</b>（运行时热更新）；消费者鉴权逐请求实时校验（含禁用/吊销/过期）。
         </InfoNotice>
       )}
@@ -164,16 +169,16 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
         ) : error && !yamlMode ? (
           <ErrorState message={errorMessage(error)} />
         ) : yamlMode ? (
-          <div className="text-center py-10 text-[12px] text-slate-400">Model API 管理需要数据库模式</div>
+          <div className="text-center py-10 text-[12px] text-slate-400">模型 API 管理需要数据库模式</div>
         ) : !pageItems.length ? (
           items.length ? (
-            <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有 Model API</div>
+            <div className="text-center py-10 text-[12px] text-slate-400">当前筛选条件下没有模型 API</div>
           ) : (
             <EmptyState
               icon={Network}
-              title="暂无 Model API"
-              hint="创建 Model API 后，业务系统即可按入口地址调用模型"
-              action={<EmptyAction icon={Plus} label="创建 Model API" onClick={() => onEdit('new')} />}
+              title="暂无模型 API"
+              hint="创建模型 API 后，业务系统即可按入口地址调用模型"
+              action={<EmptyAction icon={Plus} label="创建模型 API" onClick={() => onEdit('new')} />}
             />
           )
         ) : (
@@ -230,6 +235,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
                       <TD><StatusBadge status={a.status} /></TD>
                       <TD>
                         <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => setViewing(a)}>消费者</Button>
                           <Button size="sm" variant="ghost" disabled={statusMutation.isPending}
                             onClick={() => statusMutation.mutate(a)}>
                             {a.status === 'active' ? '停用' : '启用'}
@@ -253,7 +259,7 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
       <AlertDialog open={deleting != null} onOpenChange={(open) => !open && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>确认删除 Model API</AlertDialogTitle>
+            <AlertDialogTitle>确认删除模型 API</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div>
                 删除 <b className="text-slate-700">{deleting?.name}</b> 将<b className="text-red-500">级联删除</b>
@@ -278,12 +284,182 @@ function ModelApiList({ onEdit }: { onEdit: (api: ModelApi | 'new') => void }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 查看已授权消费者（api_id 主授权 ∪ grants 多选，与鉴权口径一致） */}
+      {viewing && (
+        <ConsumersDialog modelApi={viewing} modelApis={data?.items ?? []} onClose={() => setViewing(null)} />
+      )}
     </div>
   )
 }
 
 // ---------------------------------------------------------------------------
-// Model API 编辑器（整页）
+// 消费者查看弹窗：列出对该模型 API 具备授权的密钥（只读）
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 消费者管理弹窗：查看 / 添加 / 移除对该模型 API 具备授权的消费者。
+// 添加与移除统一走 replaceGrants 整体替换（后端会同步 api_id 主授权列）——
+// 鉴权判定是 api_id 主授权 ∪ grants 两路 UNION，仅删授权表行不会让移除生效。
+// ---------------------------------------------------------------------------
+
+function ConsumersDialog({ modelApi, modelApis, onClose }: {
+  modelApi: ModelApi
+  modelApis: ModelApi[]
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [addingKey, setAddingKey] = useState('')
+  const [actionError, setActionError] = useState<string | undefined>()
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['api-keys', 'by-api', modelApi.id],
+    queryFn: () => apiKeysApi.list({ apiId: modelApi.id }),
+  })
+
+  // 全量密钥（添加候选，排除已授权的）
+  const { data: allKeysData } = useQuery({
+    queryKey: ['api-keys', 'all'],
+    queryFn: () => apiKeysApi.list(),
+  })
+
+  const items = data?.items ?? []
+  const authorizedIds = new Set(items.map(k => k.id))
+  const candidates = (allKeysData?.items ?? []).filter(k => !authorizedIds.has(k.id))
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['api-keys'] })
+
+  /** 把某把 key 的当前授权集合（grantedApis 名称 → id）整体替换为 apiIds */
+  const replaceMutation = useMutation({
+    mutationFn: ({ key, apiIds }: { key: ApiKey; apiIds: number[] }) =>
+      apiKeysApi.replaceGrants(key.id, apiIds),
+    onSuccess: () => {
+      invalidate()
+      toast.success('授权已更新（即时生效）')
+      setActionError(undefined)
+    },
+    onError: e => setActionError(errorMessage(e)),
+  })
+
+  /** 该 key 当前授权集合的 id 形式（名称映射回 id，名称找不到的授权忽略） */
+  const currentApiIds = (k: ApiKey) =>
+    (k.grantedApis ?? [])
+      .map(name => modelApis.find(a => a.name === name)?.id)
+      .filter((id): id is number => id != null)
+
+  const add = (k: ApiKey) => {
+    const apiIds = currentApiIds(k)
+    if (!apiIds.includes(modelApi.id)) apiIds.push(modelApi.id)
+    replaceMutation.mutate({ key: k, apiIds })
+    setAddingKey('')
+  }
+
+  const remove = (k: ApiKey) => {
+    const remaining = currentApiIds(k).filter(id => id !== modelApi.id)
+    replaceMutation.mutate({ key: k, apiIds: remaining })
+  }
+
+  const selectedCandidate = candidates.find(k => String(k.id) === addingKey)
+
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent className="max-w-[620px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#3478F6]" /> 授权消费者：{modelApi.name}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="px-6 py-4">
+          <p className="text-[11px] text-slate-400 mb-3 leading-relaxed">
+            以下消费者的密钥可调用该入口（授权口径与鉴权一致：主授权 ∪ 多选授权，实时生效）。
+            {modelApi.authEnabled
+              ? <>该入口已开启鉴权，<b>未在列表中的密钥将被拒绝</b>。</>
+              : <>该入口当前<b>免鉴权</b>——列表仅展示授权关系，实际不做校验。</>}
+          </p>
+
+          {actionError && (
+            <div className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3">
+              {actionError}
+            </div>
+          )}
+
+          {/* 添加消费者 */}
+          <div className="flex items-center gap-2 mb-3">
+            <div className="flex-1">
+              <Select
+                placeholder={candidates.length ? '选择要添加的消费者…' : '没有可添加的消费者'}
+                value={addingKey}
+                onChange={setAddingKey}
+                options={candidates.map(k => ({
+                  value: String(k.id),
+                  label: `${k.name}（${k.keyPrefix}…）`,
+                }))}
+              />
+            </div>
+            <Button size="sm" disabled={!selectedCandidate || replaceMutation.isPending}
+              onClick={() => selectedCandidate && add(selectedCandidate)}>
+              <Plus className="w-3 h-3" /> 添加
+            </Button>
+          </div>
+
+          {isLoading ? (
+            <TableSkeleton rows={4} cols={6} />
+          ) : error ? (
+            <ErrorState message={errorMessage(error)} />
+          ) : !items.length ? (
+            <EmptyState
+              icon={KeyRound}
+              title="暂无授权消费者"
+              hint="从上方选择已有消费者添加，或在「消费者」页创建新密钥并授权本 API"
+            />
+          ) : (
+            <div className="max-h-[320px] overflow-y-auto">
+              <Table>
+                <THead>
+                  <TR className="hover:bg-transparent">
+                    <TH>名称</TH>
+                    <TH>密钥前缀</TH>
+                    <TH>状态</TH>
+                    <TH>有效期</TH>
+                    <TH>最近使用</TH>
+                    <TH className="text-right">操作</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {items.map(k => (
+                    <TR key={k.id}>
+                      <TD className="font-medium text-slate-800">{k.name}</TD>
+                      <TD className="font-mono text-[10px] text-slate-500">{k.keyPrefix}…</TD>
+                      <TD><StatusBadge status={k.status} /></TD>
+                      <TD><ExpiryBadge expiresAt={k.expiresAt} /></TD>
+                      <TD className="text-slate-400 text-[11px] tabular-nums">
+                        {k.lastUsedAt ? formatDateTime(k.lastUsedAt) : '从未使用'}
+                      </TD>
+                      <TD>
+                        <div className="flex justify-end">
+                          <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50"
+                            disabled={replaceMutation.isPending}
+                            onClick={() => remove(k)}>
+                            移除
+                          </Button>
+                        </div>
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 模型 API 编辑器（整页）
 // ---------------------------------------------------------------------------
 
 interface EditableRoute {
@@ -389,7 +565,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
     mutationFn: (body: ModelApiInput) =>
       isEdit && source ? modelApisApi.update(source.id, body) : modelApisApi.create(body),
     onSuccess: () => {
-      toast.success(isEdit ? `Model API 已更新：${base.name.trim()}` : `Model API 创建成功：${base.name.trim()}`)
+      toast.success(isEdit ? `模型 API 已更新：${base.name.trim()}` : `模型 API 创建成功：${base.name.trim()}`)
       queryClient.invalidateQueries({ queryKey: ['model-apis'] })
       onClose()
     },
@@ -457,7 +633,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
         a.id !== source?.id && normalizeBasePath(a.basePath) === basePath)
       if (conflict) {
         bErrors.basePath = '路径已被占用'
-        errors.push(`路径「${basePath || '/'}」已被 Model API「${conflict.name}」占用（同一入口路径只能归属一个 Model API）`)
+        errors.push(`路径「${basePath || '/'}」已被模型 API「${conflict.name}」占用（同一入口路径只能归属一个模型 API）`)
       }
     }
 
@@ -517,7 +693,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
             <ArrowLeft className="w-3.5 h-3.5" /> 返回列表
           </Button>
           <div>
-            <h1 className="text-[22px] font-bold text-slate-800 m-0">{isEdit ? '编辑 Model API' : '创建 Model API'}</h1>
+            <h1 className="text-[22px] font-bold text-slate-800 m-0">{isEdit ? '编辑模型 API' : '创建模型 API'}</h1>
             <p className="text-[13px] text-slate-500 mt-0.5">
               整体提交：保存时按当前表单完整替换该 API 的模型映射、路由与兜底链
             </p>
@@ -566,12 +742,12 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
             ]} />
           {base.authEnabled === 'true' && (
             <div className="col-span-2 -mt-1.5 text-[11px] text-[#9a3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-2 leading-relaxed">
-              开启鉴权后，请求必须携带 <b>Authorization: Bearer &lt;key&gt;</b>；密钥在「API Keys」页创建并关联本 API。
+              开启鉴权后，请求必须携带 <b>Authorization: Bearer &lt;key&gt;</b>；密钥在「消费者」页创建并关联本 API。
               开启但未配置任何密钥时，<b>所有请求都会被拒绝</b>（fail-closed）。
             </div>
           )}
           <div className="col-span-2">
-            <Textarea label="描述" rows={2} placeholder="这个 Model API 服务什么业务？"
+            <Textarea label="描述" rows={2} placeholder="这个模型 API 服务什么业务？"
               value={base.description}
               onChange={e => setBase(b => ({ ...b, description: e.target.value }))} />
           </div>

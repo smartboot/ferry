@@ -444,7 +444,7 @@ export const apiKeysApi = {
   remove: (id: number) => api.del<{ message: string }>(`/api/v1/api-keys/${id}`),
   /** 某把 key 的授权关系列表 */
   listGrants: (id: number) => api.get<ListResponse<ApiKeyGrant>>(`/api/v1/api-keys/${id}/grants`),
-  /** 整体替换授权关系（授权面板的"已选集合"语义，即时生效） */
+  /** 整体替换授权关系（授权面板的"已选集合"语义，即时生效；空数组 = 清空全部授权） */
   replaceGrants: (id: number, apiIds: number[]) =>
     api.put<{ total: number; message: string }>(`/api/v1/api-keys/${id}/grants`, { apiIds }),
   /** 解除单条授权（即时生效） */

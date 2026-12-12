@@ -300,7 +300,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
       <Card className="p-5">
         <SectionHeader title="入口概览" sub="每个模型 API 入口的模型数与请求量" />
         {!config?.modelApis.length ? (
-          <EmptyState icon={Boxes} title="暂无入口" hint="在「Model API」页配置入口后此处将展示" />
+          <EmptyState icon={Boxes} title="暂无入口" hint="在「模型 API」页配置入口后此处将展示" />
         ) : (
           <div className="grid grid-cols-3 gap-3">
             {config.modelApis.map(api => {
