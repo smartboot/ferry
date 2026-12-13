@@ -17,7 +17,7 @@ function Card({ title, icon, children, action }: {
     <div className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#F6F8FC] flex items-center justify-center text-[#3478F6]">{icon}</div>
+          <div className="w-8 h-8 rounded-lg bg-[#F6F8FC] flex items-center justify-center text-[#4F46E5]">{icon}</div>
           <h2 className="text-title font-semibold text-slate-800 m-0">{title}</h2>
         </div>
         {action}
@@ -92,7 +92,7 @@ export function SettingsPage() {
             </Row>
             <Row label="有效期">空闲超时（feat.yaml server.session.timeout，进程重启后需重新登录）</Row>
             <Row label="接口契约">
-              <a href="/openapi.json" target="_blank" rel="noreferrer" className="text-[#3478F6] hover:underline">
+              <a href="/openapi.json" target="_blank" rel="noreferrer" className="text-[#4F46E5] hover:underline">
                 GET /openapi.json
               </a>
               （公开面 OpenAPI 3 规范）

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Plus, Network, ArrowLeft, ChevronUp, ChevronDown, Trash2, KeyRound, Search, Loader2,
+  Plus, Network, ChevronUp, ChevronDown, ChevronRight, Trash2, KeyRound, Search, Loader2, X,
 } from 'lucide-react'
+import { cn } from '../lib/utils'
 import { RequestError, errorMessage, isYamlModeError, modelApisApi, providersApi, modelsApi, apiKeysApi } from '../api'
 import type { ModelApi, ModelApiInput, ApiKey, CreateApiKeyResponse } from '../api'
 import { Button } from '../components/ui/Button'
@@ -17,6 +18,8 @@ import { PageHeader, ListCard, EmptyState, EmptyAction, ErrorState, YamlNotice, 
 import { StatusBadge, ProtocolBadge, ExpiryBadge } from '../components/badges'
 import { CopyButton } from '../components/CopyButton'
 import { UpstreamModelInput } from '../components/UpstreamModelInput'
+import { ToggleGroup } from '../components/ui/ToggleGroup'
+import { Switch } from '../components/ui/Switch'
 import { formatDateTime } from '../lib/format'
 import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
@@ -25,6 +28,7 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '../components/ui/Dialog'
+import { Drawer, DrawerContent } from '../components/ui/Drawer'
 
 const PAGE_SIZE = 20
 
@@ -49,11 +53,19 @@ function normalizeBasePath(value: string): string {
  */
 export function ModelApiPage() {
   const [editing, setEditing] = useState<ModelApi | 'new' | null>(null)
-
-  if (editing) {
-    return <ModelApiEditor source={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
-  }
-  return <ModelApiList onEdit={setEditing} />
+  return (
+    <>
+      <ModelApiList onEdit={setEditing} />
+      {editing && (
+        <Drawer open={true} onOpenChange={open => !open && setEditing(null)}>
+          <DrawerContent title={editing === 'new' ? '创建模型 API' : `编辑模型 API · ${editing.name}`}
+            widthClassName="w-[min(76vw,680px)]">
+            <ModelApiEditor source={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
+          </DrawerContent>
+        </Drawer>
+      )}
+    </>
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +398,7 @@ function ConsumersDialog({ modelApi, modelApis, onClose }: {
       <DialogContent className="max-w-[620px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-[#3478F6]" /> 授权消费者：{modelApi.name}
+            <KeyRound className="w-4 h-4 text-[#4F46E5]" /> 授权消费者：{modelApi.name}
           </DialogTitle>
         </DialogHeader>
 
@@ -588,7 +600,7 @@ function ExampleDialog({ modelApi, onClose }: { modelApi: ModelApi; onClose: () 
       <DialogContent className="max-w-[560px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Network className="w-4 h-4 text-[#3478F6]" /> 快速验证：{modelApi.name}
+            <Network className="w-4 h-4 text-[#4F46E5]" /> 快速验证：{modelApi.name}
           </DialogTitle>
         </DialogHeader>
 
@@ -704,7 +716,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
     name: source?.name ?? '',
     protocol: source?.protocol ?? 'openai',
     basePath: source?.basePath ?? '',
-    authEnabled: source != null ? String(source.authEnabled) : 'true',
+    authEnabled: source != null ? source.authEnabled : true,
     description: source?.description ?? '',
   }
   const initialModels: EditableModel[] = source
@@ -732,6 +744,16 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
   const [submitErrors, setSubmitErrors] = useState<string[]>([])
   const [baseErrors, setBaseErrors] = useState<Partial<Record<string, string>>>({})
   const [confirmLeave, setConfirmLeave] = useState(false)
+  // 公开模型卡片折叠态（index → collapsed）。挂载时按初始模型数一次性决定默认折叠：
+  // ≤2 个全展开；>2 个（编辑已有多模型入口的常见场景）默认折叠收纳。之后完全由用户控制，
+  // 新增模型不影响已有卡片的折叠状态
+  const [collapsed, setCollapsed] = useState<Record<number, boolean>>(() =>
+    initialModels.length > 2
+      ? Object.fromEntries(initialModels.map((_, i) => [i, true]))
+      : {}
+  )
+  // 鉴权警告条关闭标记（表单级一次性提示，不影响语义）
+  const [authNoticeDismissed, setAuthNoticeDismissed] = useState(false)
 
   /** 有未保存修改（快照对比——所有编辑路径都会改这三个 state，无需逐个打标） */
   const dirty = JSON.stringify({ base, models, fallbacks }) !== initialSnapshot
@@ -879,7 +901,7 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
       name,
       protocol: base.protocol,
       basePath,
-      authEnabled: base.authEnabled === 'true',
+      authEnabled: base.authEnabled,
       description: base.description.trim() || null,
       models: models.map(m => ({
         publicName: m.publicName.trim(),
@@ -900,37 +922,19 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
   const serverError = mutation.error instanceof RequestError ? mutation.error.serverMessage : null
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <Button variant="outline" size="sm" onClick={requestClose} className="mt-0.5">
-            <ArrowLeft className="w-3.5 h-3.5" /> 返回列表
-          </Button>
-          <div>
-            <h1 className="text-heading font-bold text-slate-800 m-0">{isEdit ? '编辑模型 API' : '创建模型 API'}</h1>
-            <p className="text-title text-slate-500 mt-0.5">
-              整体提交：保存时按当前表单完整替换该 API 的模型映射、路由与兜底链
-            </p>
+    <div className="flex-1 flex flex-col min-h-0">
+      {/* 滚动内容区 */}
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        {(serverError || submitErrors.length > 0) && (
+          <div className="text-body text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 leading-relaxed">
+            {serverError}
+            {submitErrors.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 mt-0.5">
+                {submitErrors.map((e, i) => <li key={i}>{e}</li>)}
+              </ul>
+            )}
           </div>
-        </div>
-        <div className="flex gap-2 shrink-0">
-          <Button variant="outline" onClick={requestClose} disabled={mutation.isPending}>取消</Button>
-          <Button onClick={submit} loading={mutation.isPending}>
-            {isEdit ? '保存' : '创建'}
-          </Button>
-        </div>
-      </div>
-
-      {(serverError || submitErrors.length > 0) && (
-        <div className="text-body text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-3 leading-relaxed">
-          {serverError}
-          {submitErrors.length > 0 && (
-            <ul className="list-disc pl-4 space-y-0.5 mt-0.5">
-              {submitErrors.map((e, i) => <li key={i}>{e}</li>)}
-            </ul>
-          )}
-        </div>
-      )}
+        )}
 
       {/* 基本信息 */}
       <section className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-5">
@@ -939,25 +943,38 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
           <Input label="API 名称（全局唯一）" placeholder="如：chat" value={base.name}
             onChange={e => setBase(b => ({ ...b, name: e.target.value }))} error={baseErrors.name}
             hint="英文、数字、下划线、中划线" />
-          <Select label="对外协议" value={base.protocol}
+          <ToggleGroup label="对外协议" value={base.protocol}
             onChange={v => setBase(b => ({ ...b, protocol: v }))}
             options={[
-              { value: 'openai', label: 'OpenAI 兼容（chat / completions / embeddings）' },
-              { value: 'anthropic', label: 'Anthropic Messages（/v1/messages）' },
-            ]} />
+              { value: 'openai', label: 'OpenAI 兼容' },
+              { value: 'anthropic', label: 'Anthropic Messages' },
+            ]}
+            hint={base.protocol === 'openai'
+              ? 'chat / completions / embeddings'
+              : '/v1/messages'} />
           <Input label="Base Path" placeholder="留空 = 根路径（如 /chat）" value={base.basePath}
             onChange={e => setBase(b => ({ ...b, basePath: e.target.value }))} error={baseErrors.basePath}
             hint="必须以 / 开头或留空；结尾斜杠保存时自动去除" />
-          <Select label="消费者鉴权" value={base.authEnabled}
-            onChange={v => setBase(b => ({ ...b, authEnabled: v }))}
-            options={[
-              { value: 'true', label: '开启（调用需 API Key）' },
-              { value: 'false', label: '关闭（免鉴权）' },
-            ]} />
-          {base.authEnabled === 'true' && (
-            <div className="col-span-2 -mt-1.5 text-body text-[#9a3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-2 leading-relaxed">
-              开启鉴权后，请求必须携带 <b>Authorization: Bearer &lt;key&gt;</b>；密钥在「消费者」页创建并关联本 API。
-              开启但未配置任何密钥时，<b>所有请求都会被拒绝</b>（fail-closed）。
+          <div>
+            <label className="block text-body font-medium text-slate-700 mb-1.5">消费者鉴权</label>
+            <div className="flex items-center gap-2">
+              <Switch checked={base.authEnabled}
+                onCheckedChange={checked => setBase(b => ({ ...b, authEnabled: checked }))} />
+              <span className="text-body text-slate-600">
+                {base.authEnabled ? '开启（调用需 API Key）' : '关闭（免鉴权）'}
+              </span>
+            </div>
+          </div>
+          {base.authEnabled && !authNoticeDismissed && (
+            <div className="col-span-2 -mt-1.5 flex items-start gap-2 text-body text-[#9a3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-lg px-3 py-2 leading-relaxed">
+              <div className="flex-1">
+                开启鉴权后，请求必须携带 <b>Authorization: Bearer &lt;key&gt;</b>；密钥在「消费者」页创建并关联本 API。
+                开启但未配置任何密钥时，<b>所有请求都会被拒绝</b>（fail-closed）。
+              </div>
+              <button type="button" className="shrink-0 -mt-0.5 p-0.5 rounded text-[#c2410c]/60 hover:text-[#c2410c] hover:bg-[#FED7AA]/60"
+                onClick={() => setAuthNoticeDismissed(true)} title="知道了">
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
           <div className="col-span-2">
@@ -1003,18 +1020,40 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
 
         {models.map((m, mi) => {
           const totalWeight = m.routes.reduce((sum, r) => sum + (Number(r.weight) || 0), 0)
+          const isCollapsed = collapsed[mi] ?? false
+          const toggleCollapse = () => setCollapsed(prev => ({ ...prev, [mi]: !isCollapsed }))
           return (
-            <div key={mi} className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-3">
-              <div className="flex items-start gap-2">
-                <div className="w-[240px]">
-                  <Input placeholder="公开模型名，如 gpt-4o" value={m.publicName}
-                    onChange={e => setModel(mi, { publicName: e.target.value })} />
+            <div key={mi} className={cn(
+              "rounded-lg border bg-white transition-colors",
+              isCollapsed ? "border-slate-200 bg-slate-50/50" : "border-[#4F46E5]/30"
+            )}>
+              {/* 卡片头：折叠箭头 + 公开模型名 + 路由摘要 + 操作 */}
+              <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+                <button type="button" className="shrink-0 flex items-center justify-center w-6 h-6 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                  onClick={toggleCollapse} title={isCollapsed ? '展开路由' : '折叠路由'}>
+                  <ChevronRight className={cn("w-4 h-4 transition-transform", !isCollapsed && "rotate-90")} />
+                </button>
+                <div className={cn("min-w-0", isCollapsed ? "flex items-center gap-2" : "w-[260px]")}>
+                  {isCollapsed ? (
+                    <>
+                      <span className="text-body font-medium text-slate-700 truncate">
+                        {m.publicName || '未命名模型'}
+                      </span>
+                      <span className="shrink-0 text-caption text-slate-400 bg-slate-100 border border-slate-200 rounded-full px-2 py-0.5">
+                        {m.routes.length} 条路由
+                      </span>
+                      {m.description && (
+                        <span className="text-caption text-slate-400 truncate">
+                          {m.description}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <Input placeholder="公开模型名，如 gpt-4o" value={m.publicName}
+                      onChange={e => setModel(mi, { publicName: e.target.value })} />
+                  )}
                 </div>
-                <div className="flex-1">
-                  <Input placeholder="描述（可选）" value={m.description}
-                    onChange={e => setModel(mi, { description: e.target.value })} />
-                </div>
-                <div className="flex gap-0.5 pt-0.5">
+                <div className="ml-auto flex gap-0.5">
                   <Button size="icon" variant="ghost" className="h-7 w-7" disabled={mi === 0}
                     onClick={() => moveModel(mi, -1)} title="上移">
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -1030,39 +1069,50 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
                 </div>
               </div>
 
-              <div className="space-y-2 pl-1">
-                {m.routes.map((r, ri) => (
-                  <div key={ri} className="flex items-start gap-2">
-                    <div className="w-[190px]">
-                      <Select placeholder="供应商" value={r.providerId}
-                        onChange={v => setRoute(mi, ri, { providerId: v, model: '' })}
-                        options={providerOptions} />
-                    </div>
-                    <div className="flex-1">
-                      <UpstreamModelInput
-                        value={r.model}
-                        onChange={v => setRoute(mi, ri, { model: v })}
-                        disabled={!r.providerId}
-                        suggestions={modelNamesFor(r.providerId)} />
-                    </div>
-                    <div className="w-[100px]">
-                      <Input type="number" placeholder="权重" value={r.weight}
-                        onChange={e => setRoute(mi, ri, { weight: e.target.value })} />
-                    </div>
-                    <div className="w-[38px] pt-2 text-caption text-slate-400 tabular-nums text-right">
-                      {totalWeight > 0 && Number(r.weight) > 0
-                        ? `${Math.round((Number(r.weight) / totalWeight) * 100)}%` : '—'}
-                    </div>
-                    <Button size="icon" variant="ghost" className="h-7 w-7 text-red-400 hover:text-red-500 hover:bg-red-50"
-                      onClick={() => removeRoute(mi, ri)} title="删除路由">
-                      <Trash2 className="w-3.5 h-3.5" />
+              {/* 展开内容 */}
+              {!isCollapsed && (
+                <div className="border-t border-slate-200/60 px-3.5 pt-3 pb-3.5 space-y-3 bg-slate-50/50 rounded-b-lg">
+                  {/* 描述独立一行 */}
+                  <div>
+                    <Input placeholder="描述（可选）" value={m.description}
+                      onChange={e => setModel(mi, { description: e.target.value })} />
+                  </div>
+                  {/* 路由列表 */}
+                  <div className="space-y-2">
+                    {m.routes.map((r, ri) => (
+                      <div key={ri} className="flex items-start gap-2">
+                        <div className="w-[190px]">
+                          <Select placeholder="供应商" value={r.providerId}
+                            onChange={v => setRoute(mi, ri, { providerId: v, model: '' })}
+                            options={providerOptions} />
+                        </div>
+                        <div className="flex-1">
+                          <UpstreamModelInput
+                            value={r.model}
+                            onChange={v => setRoute(mi, ri, { model: v })}
+                            disabled={!r.providerId}
+                            suggestions={modelNamesFor(r.providerId)} />
+                        </div>
+                        <div className="w-[100px]">
+                          <Input type="number" placeholder="权重" value={r.weight}
+                            onChange={e => setRoute(mi, ri, { weight: e.target.value })} />
+                        </div>
+                        <div className="w-[38px] pt-2 text-caption text-slate-400 tabular-nums text-right">
+                          {totalWeight > 0 && Number(r.weight) > 0
+                            ? `${Math.round((Number(r.weight) / totalWeight) * 100)}%` : '—'}
+                        </div>
+                        <Button size="icon" variant="ghost" className="h-7 w-7 text-red-400 hover:text-red-500 hover:bg-red-50"
+                          onClick={() => removeRoute(mi, ri)} title="删除路由">
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    ))}
+                    <Button size="sm" variant="ghost" onClick={() => addRoute(mi)}>
+                      <Plus className="w-3 h-3" /> 添加路由
                     </Button>
                   </div>
-                ))}
-                <Button size="sm" variant="ghost" onClick={() => addRoute(mi)}>
-                  <Plus className="w-3 h-3" /> 添加路由
-                </Button>
-              </div>
+                </div>
+              )}
             </div>
           )
         })}
@@ -1120,9 +1170,10 @@ function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose:
           </div>
         ))}
       </section>
+      </div>
 
-      {/* 底部保存栏 */}
-      <div className="flex justify-end gap-2 pb-2">
+      {/* 吸底操作栏：在抽屉内滚动区下方固定 */}
+      <div className="shrink-0 border-t border-[#E8EDF5] bg-white px-6 py-3 flex justify-end gap-2">
         <Button variant="outline" onClick={requestClose} disabled={mutation.isPending}>取消</Button>
         <Button onClick={submit} loading={mutation.isPending}>
           {isEdit ? '保存' : '创建'}

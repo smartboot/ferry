@@ -10,12 +10,12 @@ import { formatDateTime } from '../lib/format'
 import { EmptyState } from '../components/list'
 
 /** 5 槽类别色（固定顺序，不随数量循环）——浅底低饱和、足够区分 */
-const SERIES = ['#3478F6', '#9875F5', '#35C9C1', '#F5A623', '#F472B6']
+const SERIES = ['#4F46E5', '#9875F5', '#35C9C1', '#F5A623', '#F472B6']
 const STATUS_OK = '#24B47E'
 const STATUS_FAIL = '#EF5350'
 
 const C = {
-  primary: '#3478F6', purple: '#9875F5', teal: '#35C9C1',
+  primary: '#4F46E5', purple: '#9875F5', teal: '#35C9C1',
   success: '#24B47E', warning: '#F5A623', danger: '#EF5350',
   border: '#E8EDF5',
   ink: '#18243B', sub: '#71809A', muted: '#8B99AE',

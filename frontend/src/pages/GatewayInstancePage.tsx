@@ -142,9 +142,9 @@ export function GatewayInstancePage() {
             >
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#24B47E] shrink-0" />
-                <span className="font-medium text-title text-slate-800 group-hover:text-[#3478F6] transition-colors">本网关</span>
-                <span className="text-caption text-[#3478F6] bg-white border border-[#DBEAFE] rounded-full px-1.5 py-0.5">本机</span>
-                <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all" />
+                <span className="font-medium text-title text-slate-800 group-hover:text-[#4F46E5] transition-colors">本网关</span>
+                <span className="text-caption text-[#4F46E5] bg-white border border-[#DBEAFE] rounded-full px-1.5 py-0.5">本机</span>
+                <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#4F46E5] group-hover:translate-x-0.5 transition-all" />
               </div>
               <div className="mt-1.5 text-caption text-slate-400">管理台所在实例，无需纳管登记</div>
               <div className="mt-3 flex items-center gap-1.5 text-body text-slate-500 font-mono">
@@ -174,7 +174,7 @@ export function GatewayInstancePage() {
                   <div className="absolute top-3 right-3 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={e => { e.stopPropagation(); setEditing(g) }}
-                      className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-[#3478F6] hover:bg-[#EFF6FF] transition-colors"
+                      className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-[#4F46E5] hover:bg-[#EFF6FF] transition-colors"
                       title="编辑登记信息"
                     >
                       <Pencil className="w-3 h-3" />
@@ -191,7 +191,7 @@ export function GatewayInstancePage() {
                   <div className="flex items-center gap-2 pr-14">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${g.online ? 'bg-[#24B47E]' : 'bg-[#EF4444]'}`} />
                     <span className={`font-medium text-title truncate transition-colors ${
-                      enterable ? 'text-slate-800 group-hover:text-[#3478F6]' : 'text-slate-500'
+                      enterable ? 'text-slate-800 group-hover:text-[#4F46E5]' : 'text-slate-500'
                     }`}>
                       {g.name}
                     </span>
@@ -201,7 +201,7 @@ export function GatewayInstancePage() {
                       </span>
                     )}
                     {enterable && (
-                      <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#3478F6] group-hover:translate-x-0.5 transition-all shrink-0" />
+                      <ArrowRight className="w-4 h-4 ml-auto text-slate-300 group-hover:text-[#4F46E5] group-hover:translate-x-0.5 transition-all shrink-0" />
                     )}
                   </div>
                   {g.description && <div className="mt-1.5 text-caption text-slate-400 truncate pr-12">{g.description}</div>}

@@ -27,7 +27,7 @@ function Select({ options, value, onChange, placeholder = "请选择", className
           onChange={(e) => onChange?.(e.target.value)}
           disabled={disabled}
           className={cn(
-            "flex h-8 w-full appearance-none rounded-lg border border-[#E8EDF5] bg-white px-3 pr-8 py-1 text-body shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] disabled:cursor-not-allowed disabled:opacity-50",
+            "flex h-8 w-full appearance-none rounded-lg border border-[#E8EDF5] bg-white px-3 pr-8 py-1 text-body shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20 focus:border-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-50",
             error && "border-red-400 focus:border-red-500"
           )}
         >

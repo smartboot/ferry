@@ -196,7 +196,7 @@ export function PlaygroundPage() {
             <div>
               <label className="block text-body font-medium text-slate-700 mb-1.5">消息</label>
               <textarea
-                className="w-full h-24 rounded-lg border border-[#E8EDF5] px-3 py-2 text-title focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] resize-y"
+                className="w-full h-24 rounded-lg border border-[#E8EDF5] px-3 py-2 text-title focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20 focus:border-[#4F46E5] resize-y"
                 defaultValue="用一句话介绍 Ferry 是什么。"
               />
             </div>
@@ -205,19 +205,19 @@ export function PlaygroundPage() {
               <div>
                 <label className="block text-body font-medium text-slate-700 mb-1.5">max_tokens</label>
                 <input type="number" defaultValue={512}
-                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-body focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
+                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-body focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20 focus:border-[#4F46E5]"/>
               </div>
               <div>
                 <label className="block text-body font-medium text-slate-700 mb-1.5">temperature</label>
                 <input type="number" defaultValue={0.7} step={0.1}
-                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-body focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6]"/>
+                  className="w-full h-8 rounded-lg border border-[#E8EDF5] px-3 text-body focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20 focus:border-[#4F46E5]"/>
               </div>
             </div>
 
             <label className="flex items-center gap-3 cursor-pointer">
               <div className="relative w-9 h-5">
                 <input type="checkbox" className="sr-only peer" checked={stream} onChange={e => setStream(e.target.checked)} />
-                <div className="absolute inset-0 rounded-full bg-slate-300 transition-colors peer-checked:bg-[#3478F6]" />
+                <div className="absolute inset-0 rounded-full bg-slate-300 transition-colors peer-checked:bg-[#4F46E5]" />
                 <div className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4" />
               </div>
               <span className="text-title">流式返回 (stream)</span>
@@ -247,7 +247,7 @@ export function PlaygroundPage() {
                     </div>
                   )}
                   <div className="flex items-center gap-3 rounded-lg border border-[#E8EDF5] bg-slate-50 px-3 py-2.5">
-                    <div className="w-6 h-6 rounded-full bg-[#3478F6] text-white text-body font-semibold flex items-center justify-center shrink-0">
+                    <div className="w-6 h-6 rounded-full bg-[#4F46E5] text-white text-body font-semibold flex items-center justify-center shrink-0">
                       {i + 1}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -277,7 +277,7 @@ export function PlaygroundPage() {
                   <button key={k} onClick={() => setSnippetKind(k)}
                     className={`px-3.5 py-1.5 text-body border-b-2 -mb-px transition-colors ${
                       snippetKind === k
-                        ? 'border-[#3478F6] text-[#3478F6] font-medium'
+                        ? 'border-[#4F46E5] text-[#4F46E5] font-medium'
                         : 'border-transparent text-slate-500 hover:text-slate-800'
                     }`}>
                     {k === 'curl' ? 'curl' : k === 'java' ? 'Java' : 'Python'}
@@ -347,7 +347,7 @@ export function PlaygroundPage() {
                   <button key={v} onClick={() => setRespView(v)}
                     className={`px-3.5 py-2 text-body border-b-2 -mb-px transition-colors ${
                       respView === v
-                        ? 'border-[#3478F6] text-[#3478F6] font-medium'
+                        ? 'border-[#4F46E5] text-[#4F46E5] font-medium'
                         : 'border-transparent text-slate-500 hover:text-slate-800'
                     } ${v === 'sse' && !stream ? 'hidden' : ''}`}>
                     {v === 'content' ? '内容' : v === 'raw' ? '原始报文' : v === 'sse' ? 'SSE 事件' : '响应头'}
@@ -436,11 +436,11 @@ function ProgressStages() {
         <div key={i} className="flex items-center gap-2.5 text-body">
           <div className={`w-[18px] h-[18px] rounded-full border-2 flex items-center justify-center shrink-0 ${
             s.state === 'done'  ? 'border-[#24B47E] bg-[#24B47E]' :
-            s.state === 'doing' ? 'border-[#3478F6]' :
+            s.state === 'doing' ? 'border-[#4F46E5]' :
             'border-slate-200'
           }`}>
             {s.state === 'done' && <span className="text-white text-caption font-bold">✓</span>}
-            {s.state === 'doing' && <span className="w-2 h-2 rounded-full bg-[#3478F6] animate-pulse" />}
+            {s.state === 'doing' && <span className="w-2 h-2 rounded-full bg-[#4F46E5] animate-pulse" />}
           </div>
           <span className={s.state === 'done' ? 'text-slate-500' : s.state === 'doing' ? 'text-slate-700' : 'text-slate-300'}>
             {s.label}

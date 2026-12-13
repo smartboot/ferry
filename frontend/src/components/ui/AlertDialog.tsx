@@ -85,7 +85,7 @@ const AlertDialogAction = React.forwardRef<
     ref={ref}
     className={cn(
       "inline-flex h-7 items-center justify-center rounded-lg px-3 text-body font-medium text-white transition-colors disabled:opacity-50",
-      variant === "destructive" ? "bg-[#EF5350] hover:bg-[#e53e3e]" : "bg-[#3478F6] hover:bg-[#2b65d9]",
+      variant === "destructive" ? "bg-[#EF5350] hover:bg-[#e53e3e]" : "bg-[#4F46E5] hover:bg-[#2b65d9]",
       className
     )}
     {...props}

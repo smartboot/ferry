@@ -11,7 +11,7 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input"> &
         <input
           type={type}
           className={cn(
-            "flex h-8 w-full rounded-lg border border-[#E8EDF5] bg-white px-3 py-1 text-body shadow-sm transition-colors placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#3478F6]/20 focus:border-[#3478F6] disabled:cursor-not-allowed disabled:opacity-50",
+            "flex h-8 w-full rounded-lg border border-[#E8EDF5] bg-white px-3 py-1 text-body shadow-sm transition-colors placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/20 focus:border-[#4F46E5] disabled:cursor-not-allowed disabled:opacity-50",
             error && "border-red-400 focus:border-red-500 focus:ring-red-100",
             className
           )}

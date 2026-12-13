@@ -149,9 +149,9 @@ export function Shell() {
         <div className="h-[60px] px-5 flex items-center gap-2.5">
           <div className="w-8 h-8 flex items-center justify-center">
             <svg className="w-8 h-8" viewBox="0 0 32 32" fill="none">
-              <path d="M16 3L7 13h9V3z" fill="#3478F6"/>
-              <path d="M16 3l9 10h-9V3z" fill="#3478F6" opacity="0.7"/>
-              <path d="M4 18c3 0 5 1 8 1s5-1 8-1 5 1 8 1v7c-3 0-5-1-8-1s-5 1-8 1-5-1-8-1v-7z" fill="#3478F6" opacity="0.85"/>
+              <path d="M16 3L7 13h9V3z" fill="#4F46E5"/>
+              <path d="M16 3l9 10h-9V3z" fill="#4F46E5" opacity="0.7"/>
+              <path d="M4 18c3 0 5 1 8 1s5-1 8-1 5 1 8 1v7c-3 0-5-1-8-1s-5 1-8 1-5-1-8-1v-7z" fill="#4F46E5" opacity="0.85"/>
             </svg>
           </div>
           <div>
@@ -179,7 +179,7 @@ export function Shell() {
                     className={({ isActive }) =>
                       `flex items-center gap-2.5 px-3 py-[9px] rounded-lg text-title mb-0.5 transition-all ${
                         isActive
-                          ? 'bg-[#3478F6] text-white font-medium'
+                          ? 'bg-[#4F46E5] text-white font-medium'
                           : 'text-[#71809a] hover:bg-[#f6f8fc] hover:text-[#18243b]'
                       }`
                     }
@@ -227,7 +227,7 @@ export function Shell() {
           {gw != null && (
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#dbeafe] bg-[#EFF6FF] text-body"
               title="正在维护的网关（资源页的数据源）">
-              <Server className="w-3.5 h-3.5 text-[#3478F6]" />
+              <Server className="w-3.5 h-3.5 text-[#4F46E5]" />
               <span className="font-medium text-[#1e40af] max-w-[180px] truncate">{gwName}</span>
               {gw !== 'self' && (
                 <span className={`w-1.5 h-1.5 rounded-full ${currentInstance?.online ? 'bg-[#24B47E]' : 'bg-[#EF4444]'}`} />

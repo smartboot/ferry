@@ -263,7 +263,7 @@ export function ApiKeyPage() {
                 <TR className="hover:bg-transparent">
                   <TH className="w-8">
                     <input type="checkbox" checked={items.length > 0 && items.every(k => selected.has(k.id))}
-                      onChange={toggleAll} className="w-3.5 h-3.5 accent-[#3478F6]" />
+                      onChange={toggleAll} className="w-3.5 h-3.5 accent-[#4F46E5]" />
                   </TH>
                   <TH>名称</TH>
                   <TH>密钥前缀</TH>
@@ -280,7 +280,7 @@ export function ApiKeyPage() {
                   <TR key={k.id} className={selected.has(k.id) ? 'bg-[#EFF6FF]/50' : undefined}>
                     <TD>
                       <input type="checkbox" checked={selected.has(k.id)}
-                        onChange={() => toggleItem(k.id)} className="w-3.5 h-3.5 accent-[#3478F6]" />
+                        onChange={() => toggleItem(k.id)} className="w-3.5 h-3.5 accent-[#4F46E5]" />
                     </TD>
                     <TD className="font-medium text-slate-800">{k.name}</TD>
                     <TD className="font-mono text-caption text-slate-500">
@@ -473,7 +473,7 @@ function ApiCheckList({ modelApis, selected, onToggle, error }: {
                 type="checkbox"
                 checked={checked}
                 onChange={() => onToggle(a.id)}
-                className="w-3.5 h-3.5 accent-[#3478F6]"
+                className="w-3.5 h-3.5 accent-[#4F46E5]"
               />
               <span className="text-body font-medium text-slate-700">{a.name}</span>
               <span className="font-mono text-caption text-slate-400">{a.basePath || '/'}</span>
@@ -621,7 +621,7 @@ function GrantsDialog({ apiKey, modelApis, onDone, onClose }: {
       <DialogContent className="max-w-[480px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#3478F6]" /> 管理授权：{apiKey.name}
+            <ShieldCheck className="w-4 h-4 text-[#4F46E5]" /> 管理授权：{apiKey.name}
           </DialogTitle>
         </DialogHeader>
 

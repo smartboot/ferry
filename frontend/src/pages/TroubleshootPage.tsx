@@ -303,7 +303,7 @@ export function TroubleshootPage() {
 
       {/* KPI 行 */}
       <div className="grid grid-cols-4 gap-4">
-        <KpiCard icon={Zap} bg="#EFF6FF" color="#3478F6" label="窗口内请求" value={fmtNum(stats.total)}
+        <KpiCard icon={Zap} bg="#EFF6FF" color="#4F46E5" label="窗口内请求" value={fmtNum(stats.total)}
           sub={`${stats.fail} 失败 · ${stats.okRate}% 成功`} />
         <KpiCard icon={CheckCircle2} bg="#ECFDF5" color="#24B47E" label="成功率" value={`${stats.okRate}%`}
           sub={stats.fail ? `失败 ${stats.fail} 条(${stats.errRate}%)` : '窗口内无失败'} />
