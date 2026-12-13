@@ -63,27 +63,21 @@ export class RequestError extends Error {
 }
 
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
-  // 网关作用域：选中被纳管实例时，同一套资源接口额外携带 gatewayId，由本服务转发到
-  // 该网关的同名 API（浏览器不直连远端——admin key 不能进前端）。
-  // 位置与后端 Feat 参数绑定一一对应：无 JSON body 的请求（GET/DELETE/无体 POST）
-  // 从查询串绑定 → 拼 query；带 JSON body 的请求（POST/PUT）从 body 绑定 → 注入字段。
+  // 网关作用域：选中被纳管实例时，同一套资源接口在查询串额外携带 gatewayId，由后端
+  // 路由级拦截器整请求转发到该网关的同名 API（浏览器不直连远端——admin key 不能进前端）。
+  // 对 GET/POST/PUT/DELETE 一视同仁：都拼查询串（转发在路由层，body 不承载转发标记）。
   let target = path
-  let sendBody = body
   if (managedScope != null && isRelayable(path)) {
-    if (body === undefined) {
-      target = path + (path.includes('?') ? '&' : '?') + 'gatewayId=' + managedScope
-    } else {
-      sendBody = { ...(body as Record<string, unknown>), gatewayId: managedScope }
-    }
+    target = path + (path.includes('?') ? '&' : '?') + 'gatewayId=' + managedScope
   }
   const key = effectiveKey()
   const r = await fetch(target, {
     method,
     headers: {
       ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
-      ...(sendBody !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
-    ...(sendBody !== undefined ? { body: JSON.stringify(sendBody) } : {}),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   })
 
   const text = await r.text()

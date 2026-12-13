@@ -328,34 +328,6 @@ public final class GatewayProber {
         }
     }
 
-    /**
-     * 拼接转发用的查询串：{@code pairs} 为 name/value 成对可变参数，null 或空串的值跳过，
-     * 值做 URL 编码（列表过滤参数是用户输入）。{@code base} 不含 gatewayId。
-     */
-    public static String relayQuery(String base, String... pairs) {
-        StringBuilder sb = new StringBuilder(base);
-        String sep = "?";
-        for (int i = 0; i + 1 < pairs.length; i += 2) {
-            String key = pairs[i];
-            String value = pairs[i + 1];
-            if (value == null || value.isEmpty()) {
-                continue;
-            }
-            sb.append(sep).append(key).append('=').append(urlEncode(value));
-            sep = "&";
-        }
-        return sb.toString();
-    }
-
-    /** Java 8 口径的 URL 编码：URLEncoder 是 form 编码，空格变 +，查询串里换回 %20 */
-    private static String urlEncode(String value) {
-        try {
-            return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");
-        } catch (java.io.UnsupportedEncodingException e) {
-            // UTF-8 恒被支持，不可达
-            throw new IllegalStateException(e);
-        }
-    }
 
     /** 远端返回非 200：调用方应按远端状态码回传（而不是一律 502） */
     public static final class RelayRemoteException extends RuntimeException {        private final int remoteStatus;

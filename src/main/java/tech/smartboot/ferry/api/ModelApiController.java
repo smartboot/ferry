@@ -18,7 +18,6 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
-import tech.smartboot.ferry.instance.GatewayRelay;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -38,8 +37,8 @@ import java.util.List;
  * </ul>
  * 创建/更新采用整体提交语义：先删旧子资源，再插新子资源。
  * <p>
- * 网关作用域：方法标注 {@link GatewayRelay}，请求带 {@code gatewayId} 即由拦截器转发到
- * 被纳管网关的同名 API（GET/DELETE 走查询串、POST/PUT 走 JSON body），null 走本地。
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.instance.GatewayRelayController}）
+ * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")
 @Interceptors(AdminAuthInterceptor.class)
@@ -74,9 +73,8 @@ public class ModelApiController implements AdminSecured {
     /**
      * {@code GET /api/v1/model-apis}：列表。
      */
-    @GatewayRelay(path = "/api/v1/model-apis", method = "GET")
     @RequestMapping(value = "/model-apis", method = RequestMethod.GET)
-    public JSONObject list(@Param("gatewayId") Long gatewayId) {
+    public JSONObject list() {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -95,9 +93,8 @@ public class ModelApiController implements AdminSecured {
     /**
      * {@code GET /api/v1/model-apis/{id}}：详情（含嵌套的模型 + 路由 + fallback）。
      */
-    @GatewayRelay(path = "/api/v1/model-apis/{id}", method = "GET")
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.GET)
-    public JSONObject detail(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+    public JSONObject detail(@PathParam("id") Long id) {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
@@ -135,7 +132,6 @@ public class ModelApiController implements AdminSecured {
      * }
      * </pre>
      */
-    @GatewayRelay(path = "/api/v1/model-apis", method = "POST")
     @RequestMapping(value = "/model-apis", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
         requireDbMode();
@@ -219,7 +215,6 @@ public class ModelApiController implements AdminSecured {
     /**
      * {@code PUT /api/v1/model-apis/{id}}：更新（整体替换 models + routes + fallbacks）。
      */
-    @GatewayRelay(path = "/api/v1/model-apis/{id}", method = "PUT")
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
@@ -313,9 +308,8 @@ public class ModelApiController implements AdminSecured {
     /**
      * {@code DELETE /api/v1/model-apis/{id}}：删除入口（CASCADE 删除子资源）。
      */
-    @GatewayRelay(path = "/api/v1/model-apis/{id}", method = "DELETE")
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
-    public JSONObject delete(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+    public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) {
@@ -331,9 +325,8 @@ public class ModelApiController implements AdminSecured {
 
     // ------------------------------------------------------------------ 启用/禁用
 
-    @GatewayRelay(path = "/api/v1/model-apis/{id}/enable", method = "POST")
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
-    public JSONObject enable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+    public JSONObject enable(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
@@ -344,9 +337,8 @@ public class ModelApiController implements AdminSecured {
         return r;
     }
 
-    @GatewayRelay(path = "/api/v1/model-apis/{id}/disable", method = "POST")
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
-    public JSONObject disable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
+    public JSONObject disable(@PathParam("id") Long id) {
         requireDbMode();
         ModelApi existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
