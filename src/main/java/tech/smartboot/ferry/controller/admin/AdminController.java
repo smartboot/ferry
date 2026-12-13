@@ -13,7 +13,6 @@ import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
-import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
@@ -47,20 +46,20 @@ import java.util.concurrent.CompletableFuture;
  * 管理面端点：用量、指标、状态、配置视图、热更新、控制台。只读旁路——不参与数据面转发。
  * <p>
  * 纯 200+值的端点（usage/status/config/metrics/reload）直接用 {@code @RequestMapping}
- * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（鉴权失败、reload 校验失败）
+ * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（reload 校验失败）
  * 通过 {@link HttpException} 表达（框架渲染为带状态码的错误响应）。
- * 鉴权统一在类级拦截器 {@link AdminAuthInterceptor}（自注入 Registry、404 fail-closed，
- * 不暴露管理面存在性）——本类不持有任何鉴权逻辑。
+ * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.security.AccessController}
+ * （登录会话 Cookie 或 Bearer 管理密钥，无凭证 401）——本类不持有任何鉴权逻辑。
  * 唯一的 {@link RouterHandler} 形态是 console：静态 HTML 原始字节 + text/html 头，
- * 是真正的头阶段控制场景；它在启动期被调用一次注册，鉴权由自身裁决（公开静态页）。
+ * 是真正的头阶段控制场景；它在启动期被调用一次注册，页面本身公开（守卫对
+ * {@code GET /admin/console} 放行），数据请求由页面内输入的 admin key 鉴权。
  * <p>
  * 配置快照从 {@link ProviderRegistry#config()} 读——热更新换代后视图立即跟随新
  * 配置。Controller 实例不进 Bean 容器，本类与 GatewayController 互不引用，共同依赖
  * {@code RouterTable} 等 @Bean。类不可声明 final（AOT 为拦截器生成子类）。
  */
 @Controller("admin")
-@Interceptors(AdminAuthInterceptor.class)
-public class AdminController implements AdminSecured {
+public class AdminController {
     private static final Logger LOGGER = LoggerFactory.getLogger(AdminController.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
 

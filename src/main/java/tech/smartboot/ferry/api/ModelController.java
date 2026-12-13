@@ -8,13 +8,10 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
-import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.controller.DbConfigReloader;
-import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
-import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.entity.Model;
 import tech.smartboot.ferry.persistence.entity.ModelPrice;
 import tech.smartboot.ferry.persistence.entity.Provider;
@@ -30,12 +27,11 @@ import java.util.List;
  * <p>
  * 路由前缀：{@code /api/v1/models} 与 {@code /api/v1/model-prices}。
  * <p>
- * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.instance.GatewayRelayController}）
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.security.AccessController}）
  * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")
-@Interceptors(AdminAuthInterceptor.class)
-public class ModelController implements AdminSecured {
+public class ModelController {
 
     @Autowired
     private ModelMapper modelMapper;

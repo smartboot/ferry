@@ -8,11 +8,8 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
-import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
-import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.instance.GatewayProber;
 import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.GatewayInstance;
@@ -40,8 +37,7 @@ import java.util.List;
  * 更新时留空不覆盖（COALESCE）。
  */
 @Controller("api/v1")
-@Interceptors(AdminAuthInterceptor.class)
-public class GatewayInstanceController implements AdminSecured {
+public class GatewayInstanceController {
 
     /** 字段名与 MyBatis 集成注册的 Bean 名一致（接口类名首字母小写），@Autowired 按名字解析 */
     @Autowired

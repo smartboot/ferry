@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Home, Cpu, Network, KeyRound, Coins, Settings, Lock, LockOpen, FlaskConical, Activity, Server, X, ArrowLeft } from 'lucide-react'
-import { gatewayInstancesApi, hasAdminKey, setManagedScope } from './api'
-import { AdminKeyDialog } from './components/AdminKeyDialog'
+import { useEffect, useRef } from 'react'
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Home, Cpu, Network, KeyRound, Coins, Settings, LogOut, FlaskConical, Activity, Server, X, ArrowLeft } from 'lucide-react'
+import { adminApi, gatewayInstancesApi, loginApi, rememberLoginTarget, setManagedScope } from './api'
 
 interface NavItem { to: string; name: string; icon: typeof Home; demo?: boolean }
 
@@ -47,19 +46,47 @@ function currentGateway(pathname: string): string | null {
 }
 
 export function Shell() {
-  const [keyDialogOpen, setKeyDialogOpen] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
-  const keyReady = hasAdminKey()
-
   const gw = currentGateway(location.pathname)
 
-  // 实例名解析（业务区标题与顶栏 chip 显示用）；本网关不需要实例列表
+  // 会话门：探测一次 /admin/status（会话 Cookie 自动携带）。true = 已登录渲染控制台；
+  // false（401 = 未登录/会话失效）→ 记录回跳地址并退出到登录页；探测中渲染空白页
+  // （避免控制台闪现后跳走）。网关错误（后端不可达等）不触发重定向，由页面查询自行展示。
+  const { data: sessionOk, isError: sessionDenied } = useQuery({
+    queryKey: ['session'],
+    queryFn: async () => {
+      try {
+        await adminApi.status()
+        return true
+      } catch (e) {
+        if (e instanceof Error && 'status' in e && (e as { status: number }).status === 401) {
+          return false
+        }
+        throw e
+      }
+    },
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+
+  const logout = useMutation({
+    mutationFn: loginApi.logout,
+    onSuccess: () => {
+      queryClient.clear()
+      navigate('/login', { replace: true })
+    },
+  })
+
+  // 实例名解析（业务区标题与顶栏 chip 显示用）；本网关不需要实例列表。
+  // 仅在已确认登录后启用——未登录时实例列表的 401 会触发 request() 的登录页重定向，
+  // 与会话门抢导航。
   const { data: instancesData } = useQuery({
     queryKey: ['gateway-instances'],
     queryFn: () => gatewayInstancesApi.list(),
-    enabled: gw != null && gw !== 'self',
+    enabled: sessionOk === true && gw != null && gw !== 'self',
   })
   const currentInstance = gw != null && gw !== 'self'
     ? instancesData?.items.find(g => String(g.id) === gw) ?? null
@@ -84,6 +111,14 @@ export function Shell() {
       navigate('/gateways', { replace: true })
     }
   }, [instancesData])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (sessionDenied || sessionOk === false) {
+    rememberLoginTarget()
+    return <Navigate to="/login" replace />
+  }
+  if (sessionOk == null) {
+    return <div className="h-screen bg-[#f6f8fc]" />
+  }
 
   return (
     <div className="flex h-screen relative overflow-hidden bg-[#f6f8fc]">
@@ -167,23 +202,18 @@ export function Shell() {
           })}
         </nav>
 
-        {/* 侧栏底部：管理密钥状态（真实状态，点击设置） */}
+        {/* 侧栏底部：登录会话（会话门已保证有效；点击退出到登录页） */}
         <div className="px-3 py-3 border-t border-[#e8edf5]">
           <button
-            onClick={() => setKeyDialogOpen(true)}
-            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#f6f8fc] transition-colors"
-            title={keyReady ? '管理密钥已配置' : '未配置管理密钥——管理接口将被拒绝（404）'}
+            onClick={() => logout.mutate()}
+            disabled={logout.isPending}
+            className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#f6f8fc] transition-colors disabled:opacity-60"
+            title="退出登录（使当前会话失效）"
           >
-            {keyReady ? (
-              <Lock className="w-4 h-4 text-[#24B47E]" />
-            ) : (
-              <LockOpen className="w-4 h-4 text-[#F5A623]" />
-            )}
+            <LogOut className="w-4 h-4 text-[#71809a]" />
             <span className="flex-1 min-w-0 text-left">
-              <span className="block text-body font-medium text-[#18243b]">
-                {keyReady ? '管理密钥已配置' : '未配置管理密钥'}
-              </span>
-              <span className="block text-caption text-[#9aa8bd]">点击设置 · admin.api-keys</span>
+              <span className="block text-body font-medium text-[#18243b]">已登录</span>
+              <span className="block text-caption text-[#9aa8bd]">点击退出 · 会话随空闲超时</span>
             </span>
           </button>
         </div>
@@ -211,15 +241,6 @@ export function Shell() {
               </button>
             </div>
           )}
-          {!keyReady && (
-            <button
-              onClick={() => setKeyDialogOpen(true)}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-body text-amber-700 hover:bg-amber-100 transition-colors"
-            >
-              <LockOpen className="w-3.5 h-3.5" />
-              配置管理密钥后即可管理
-            </button>
-          )}
           <button
             onClick={() => navigate('/settings')}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#f6f8fc] text-body text-[#71809a] transition-colors"
@@ -235,8 +256,6 @@ export function Shell() {
           </div>
         </main>
       </div>
-
-      <AdminKeyDialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen} />
     </div>
   )
 }

@@ -8,14 +8,11 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
-import tech.smartboot.feat.cloud.annotation.interceptor.Interceptors;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
-import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
-import tech.smartboot.ferry.controller.admin.AdminSecured;
 import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -33,12 +30,11 @@ import java.util.List;
  * YAML 模式下 mapper 为 null：GET 返回 YAML 快照（只读降级），写操作返回 409 MODE_NOT_SUPPORTED。
  * <p>
  * 网关作用域：本网关与被纳管网关共用同一套接口——路由级拦截器（
- * {@link tech.smartboot.ferry.instance.GatewayRelayController}）按查询串 {@code gatewayId}
+ * {@link tech.smartboot.ferry.security.AccessController}）按查询串 {@code gatewayId}
  * 整请求转发到该网关的同名 API；本类方法签名与网关转发无关，只有本地逻辑。
  */
 @Controller("api/v1")
-@Interceptors(AdminAuthInterceptor.class)
-public class ProviderController implements AdminSecured {
+public class ProviderController {
 
     /** DB 模式注入；YAML 模式为 null（Feat Cloud 未生成该 bean 时 @Autowired 留空） */
     @Autowired

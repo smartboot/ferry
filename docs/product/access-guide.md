@@ -195,16 +195,24 @@ client = anthropic.Anthropic(
 
 ## 7. 管理面
 
-配置 `admin.api-keys` 后启用；**未配置时所有 /admin 路径 404**（fail-closed，404 而非 401，不暴露管理面存在性）。
+配置 `admin.api-keys` 后启用；**未配置时无法登录，管理面请求一律 401**（fail-closed）。
+鉴权两种形态（同一把管理密钥）：
+
+- **浏览器管理台**：`POST /login`（body `{"key": "..."}`）换取服务端会话 Cookie
+  （`FEAT_SESSION`，HttpOnly；空闲超时 feat.yaml `server.session.timeout`，默认 30
+  分钟；进程重启后失效需重新登录）。密钥不再落浏览器 localStorage。
+- **脚本/服务间调用**：请求头 `Authorization: Bearer <管理密钥>`。
 
 | 端点 | 说明 |
 |------|------|
+| `POST /login` | 管理密钥换会话 Cookie；密钥错误 401 |
+| `POST /logout` | 使当前会话失效 |
 | `GET /admin/usage` | 用量与延迟 JSON：api × model × service 维度（requests/success/failed/retries/upstreamFailures/tokens/延迟/字节），消费者 keyHash 维度 |
 | `GET /admin/metrics` | Prometheus 文本格式，可直接抓取 |
 | `GET /admin/status` | ready / inFlight / uptime / 配置规模 |
 | `GET /admin/config` | 当前生效配置（密钥一律掩码） |
 | `POST /admin/reload` | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
-| `GET /admin/console` | 单页控制台（浏览器访问，输入 admin key） |
+| `GET /admin/console` | 单页控制台（公开页面，页面内输入 admin key） |
 
 Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段或 SSE usage 帧）；`withUsage` 字段反映覆盖率。单进程内存计数，重启归零，不承诺精确计费。
 

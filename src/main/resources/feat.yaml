@@ -18,3 +18,7 @@ server:
   host: 0.0.0.0
   # 数据面自己接管输出与 flush，不需要框架再做压缩
   gzip: false
+  # 管理台登录会话的空闲超时（秒，默认 1800=30 分钟）：超时未访问即失效需重新登录；
+  # 会话存进程内存，重启后同样失效。AOT 烘入框架 Router 的 LocalSessionManager。
+  session:
+    timeout: 1800

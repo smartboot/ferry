@@ -13,6 +13,7 @@ import { PricingPage } from './pages/PricingPage'
 import { GatewayInstancePage } from './pages/GatewayInstancePage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
 import { TroubleshootPage } from './pages/TroubleshootPage'
+import { LoginPage } from './pages/LoginPage'
 import { ToastProvider } from './components/ui/Toast'
 import './index.css'
 
@@ -22,6 +23,8 @@ createRoot(document.getElementById('root')!).render(
       <ToastProvider>
         <HashRouter>
           <Routes>
+            {/* 登录页：独立于 Shell（未登录也可见）；会话失效时所有请求 401 → 回到这里 */}
+            <Route path="login" element={<LoginPage />} />
             <Route element={<Shell />}>
               <Route index element={<DashboardRoute />} />
               {/* 网关管理界面：/gw/:gw/...（gw = 'self' | 被纳管实例 id）。

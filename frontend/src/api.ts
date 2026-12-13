@@ -10,42 +10,46 @@ export const queryClient = new QueryClient({
 })
 
 // ---------------------------------------------------------------------------
-// 管理密钥（管理台登录态）：localStorage 持久化，后端用同一把钥匙鉴权
-// /admin/* 与 /api/v1/*（404 = 未配置/错误，fail-closed 不暴露管理面存在性）
+// 登录会话：登录换服务端会话 Cookie（FEAT_SESSION，HttpOnly），此后请求自动携带。
+// 管理密钥只在登录时提交一次，不再落 localStorage。无会话（401）→ 退出到登录页。
 // ---------------------------------------------------------------------------
 
-const ADMIN_KEY_STORAGE = 'ferry-admin-key'
+/** 登录成功后的回跳地址（sessionStorage；由 401 重定向写入，登录页消费后清除） */
+const LOGIN_REDIRECT_KEY = 'ferry-login-redirect'
 
-/** localStorage 不可用时的会话内兜底 */
-let memoryKey: string | null = null
+/** 401 重定向去重：一次失效只切一次登录页，避免并发查询重复触发 */
+let redirectingToLogin = false
 
-/** 当前管理密钥（未设置返回空串——请求会得到 404 并引导用户去设置） */
-export function getAdminKey(): string {
+// 离开登录页（登录成功后的回跳或手动导航）即解除去重，之后的会话失效仍可再次重定向
+window.addEventListener('hashchange', () => {
+  if (window.location.hash !== '#/login') redirectingToLogin = false
+})
+
+function redirectToLogin(): void {
+  if (redirectingToLogin) return
+  redirectingToLogin = true
+  rememberLoginTarget()
+  window.location.hash = '#/login'
+}
+
+/** 记录当前位置供登录后回跳（当前已在登录页则不覆盖） */
+export function rememberLoginTarget(): void {
   try {
-    return localStorage.getItem(ADMIN_KEY_STORAGE) ?? ''
-  } catch {
-    return ''
-  }
+    const hash = window.location.hash
+    if (hash && hash !== '#/login') sessionStorage.setItem(LOGIN_REDIRECT_KEY, hash)
+  } catch { /* sessionStorage 不可用时直接回首页 */ }
 }
 
-export function setAdminKey(key: string): void {
+/** 登录页消费回跳地址（无记录回落首页） */
+export function takeLoginRedirect(): string {
   try {
-    if (key.trim()) localStorage.setItem(ADMIN_KEY_STORAGE, key.trim())
-    else localStorage.removeItem(ADMIN_KEY_STORAGE)
-  } catch {
-    // localStorage 不可用（隐私模式等）：会话内仍可用内存值
-    memoryKey = key.trim()
-  }
-}
-
-function effectiveKey(): string {
-  const stored = getAdminKey()
-  if (stored) return stored
-  return memoryKey ?? ''
-}
-
-export function hasAdminKey(): boolean {
-  return effectiveKey() !== ''
+    const target = sessionStorage.getItem(LOGIN_REDIRECT_KEY)
+    if (target) {
+      sessionStorage.removeItem(LOGIN_REDIRECT_KEY)
+      return target.startsWith('#') ? target.slice(1) : target
+    }
+  } catch { /* ignore */ }
+  return '/'
 }
 
 // ---------------------------------------------------------------------------
@@ -70,11 +74,10 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
   if (managedScope != null && isRelayable(path)) {
     target = path + (path.includes('?') ? '&' : '?') + 'gatewayId=' + managedScope
   }
-  const key = effectiveKey()
+  // 会话 Cookie 同源自动携带；登录/登出之外收到 401 = 会话失效，统一退出到登录页
   const r = await fetch(target, {
     method,
     headers: {
-      ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -89,6 +92,9 @@ async function request<T>(path: string, method: string, body?: unknown): Promise
     if (serverMsg == null && text.startsWith('<')) {
       // Feat HttpException 渲染 HTML 错误页：<center><h1>409 Conflict</h1>消息<hr/>…，提取纯文本消息
       serverMsg = text.replace(/^[\s\S]*?<\/h1>/, '').replace(/<hr\/>[\s\S]*$/, '').trim()
+    }
+    if (r.status === 401 && !path.startsWith('/login') && !path.startsWith('/logout')) {
+      redirectToLogin()
     }
     throw new RequestError(r.status, serverMsg ?? `${r.status} ${r.statusText}`, serverMsg)
   }
@@ -147,12 +153,15 @@ export function isYamlModeError(e: unknown): boolean {
   return e instanceof RequestError && e.status === 409 && /YAML/.test(e.serverMessage ?? e.message)
 }
 
-/**
- * 判断错误是否为"管理密钥未配置/无效"（后端 fail-closed：未启用或密钥错误统一 404）。
- * 用于引导用户去系统设置录入密钥，而非把 404 当成"资源不存在"。
- */
-export function isAuthError(e: unknown): boolean {
-  return e instanceof RequestError && e.status === 404
+// ---------------------------------------------------------------------------
+// 登录会话端点（后端 AccessController：守卫拦截 /admin/* 与 /api/v1/*）
+// ---------------------------------------------------------------------------
+
+export const loginApi = {
+  /** 管理密钥换取会话 Cookie；错误密钥 401 */
+  login: (key: string) => api.post<{ success: boolean }>('/login', { key }),
+  /** 使当前会话失效（幂等） */
+  logout: () => api.post<{ success: boolean }>('/logout'),
 }
 
 // ---------------------------------------------------------------------------

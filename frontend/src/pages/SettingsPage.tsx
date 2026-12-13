@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Lock, LockOpen, RefreshCw, Activity, Server, KeyRound, Database, FileCode } from 'lucide-react'
-import { adminApi, isAuthError, errorMessage, hasAdminKey, getAdminKey, providersApi } from '../api'
+import { Lock, RefreshCw, Activity, Server, KeyRound, Database, FileCode, LogOut } from 'lucide-react'
+import { adminApi, errorMessage, loginApi, providersApi } from '../api'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { PageHeader, EmptyState, InfoNotice } from '../components/list'
-import { AdminKeyDialog } from '../components/AdminKeyDialog'
 import { useToast } from '../components/ui/Toast'
 
 function Card({ title, icon, children, action }: {
@@ -38,7 +37,6 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function SettingsPage() {
-  const [keyDialogOpen, setKeyDialogOpen] = useState(false)
   /** 最近一次 reload 的变更摘要行（changes.changed=false 时为空数组不展示） */
   const [reloadChanges, setReloadChanges] = useState<string[]>([])
   const toast = useToast()
@@ -53,6 +51,14 @@ export function SettingsPage() {
     retry: false,
   })
 
+  const logout = useMutation({
+    mutationFn: loginApi.logout,
+    onSuccess: () => {
+      queryClient.clear()
+      window.location.hash = '#/login'
+    },
+  })
+
   const reload = useMutation({
     mutationFn: adminApi.reload,
     onSuccess: (r) => {
@@ -63,52 +69,29 @@ export function SettingsPage() {
     onError: (e) => toast.error(errorMessage(e)),
   })
 
-  const authFailed = isAuthError(status.error) || isAuthError(providers.error)
   const dbMode = providers.data?.mode === 'db'
-  const keyReady = hasAdminKey()
-  const maskedKey = getAdminKey() ? getAdminKey().slice(0, 8) + '…' : ''
 
-  if (authFailed) {
-    return (
-      <div className="space-y-4">
-        <PageHeader title="系统设置" desc="管理密钥、运行状态与配置热更新" />
-        <div className="bg-white rounded-xl border border-[#E8EDF5] shadow-sm p-10">
-          <EmptyState
-            icon={LockOpen}
-            title="管理面需要管理密钥"
-            hint="密钥来自 ferry.yaml 的 admin.api-keys。点击下方按钮录入。"
-            action={<Button size="sm" onClick={() => setKeyDialogOpen(true)}>设置管理密钥</Button>}
-          />
-        </div>
-        <AdminKeyDialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen} />
-      </div>
-    )
-  }
+  // 会话失效（401）由 api 层统一重定向到登录页，这里不再有密钥录入引导分支
 
   return (
     <div className="space-y-4">
-      <PageHeader title="系统设置" desc="管理密钥、运行状态与配置热更新" />
+      <PageHeader title="系统设置" desc="登录会话、运行状态与配置热更新" />
 
       <div className="grid grid-cols-2 gap-4">
-        {/* 管理密钥 */}
-        <Card title="管理密钥" icon={<KeyRound className="w-4 h-4" />}>
+        {/* 登录会话 */}
+        <Card title="登录会话" icon={<KeyRound className="w-4 h-4" />}>
           <div className="space-y-3">
             <Row label="状态">
-              {keyReady ? (
-                <span className="inline-flex items-center gap-1.5 text-[#24B47E]">
-                  <Lock className="w-3.5 h-3.5" />已配置
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-[#F5A623]">
-                  <LockOpen className="w-3.5 h-3.5" />未配置（接口将被 404 拒绝）
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1.5 text-[#24B47E]">
+                <Lock className="w-3.5 h-3.5" />已登录（服务端会话）
+              </span>
             </Row>
-            {maskedKey && <Row label="当前密钥">{maskedKey}</Row>}
-            <Row label="鉴权范围">/admin/* 与 /api/v1/*（同一把密钥）</Row>
+            <Row label="凭证">ferry.yaml 的 admin.api-keys（登录时校验，浏览器不保存）</Row>
+            <Row label="鉴权范围">/admin/* 与 /api/v1/*（会话 Cookie；服务间调用走 Bearer）</Row>
+            <Row label="有效期">空闲超时（feat.yaml server.session.timeout，进程重启后需重新登录）</Row>
             <div className="pt-1">
-              <Button variant={keyReady ? 'outline' : 'default'} size="sm" onClick={() => setKeyDialogOpen(true)}>
-                {keyReady ? '更改密钥' : '设置密钥'}
+              <Button variant="outline" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
+                <LogOut className="w-3.5 h-3.5" /> 退出登录
               </Button>
             </div>
           </div>
@@ -179,8 +162,6 @@ export function SettingsPage() {
           </div>
         )}
       </Card>
-
-      <AdminKeyDialog open={keyDialogOpen} onOpenChange={setKeyDialogOpen} />
     </div>
   )
 }

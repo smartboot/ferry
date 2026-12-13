@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
 import {
-  Zap, Boxes, KeyRound, Timer, Activity, LockOpen, Inbox, DollarSign,
+  Zap, Boxes, KeyRound, Timer, Activity, Inbox, DollarSign,
 } from 'lucide-react'
 import {
-  adminApi, isAuthError, errorMessage, hasAdminKey, type AdminStatus, type AdminUsage, type AdminConfigView, type AdminRequestLog,
+  adminApi, errorMessage, type AdminStatus, type AdminUsage, type AdminConfigView, type AdminRequestLog,
 } from '../api'
 import { formatDateTime } from '../lib/format'
 import { EmptyState } from '../components/list'
@@ -30,8 +30,7 @@ export function DashboardRoute() {
   const loading = s.isLoading || u.isLoading || c.isLoading || l.isLoading
   const error = s.error ?? u.error ?? c.error ?? l.error
 
-  // 鉴权问题（密钥未配置/错误——后端 fail-closed 404）：整页引导而非空白
-  if (isAuthError(error)) return <AuthGate />
+  // 会话失效（401）由 api 层统一重定向到登录页；这里只兜底展示非鉴权类错误
   if (error) {
     return (
       <div className="space-y-4">
@@ -55,26 +54,6 @@ export function DashboardRoute() {
       logs={l.data}
       loading={loading}
     />
-  )
-}
-
-/** 未配置管理密钥 / 密钥无效的引导页 */
-function AuthGate() {
-  return (
-    <div className="space-y-4">
-      <PageHeader />
-      <Card className="p-10">
-        <EmptyState
-          icon={LockOpen}
-          title="管理面需要管理密钥"
-          hint={
-            hasAdminKey()
-              ? '当前密钥无效（后端对未授权访问统一返回 404）。请在左侧栏底部重新设置密钥。'
-              : '密钥来自 ferry.yaml 的 admin.api-keys。点击左侧栏底部「设置管理密钥」录入。'
-          }
-        />
-      </Card>
-    </div>
   )
 }
 
