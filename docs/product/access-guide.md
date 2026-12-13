@@ -14,7 +14,7 @@
 - 主上游 408 / 429 / 5xx 时自动切换候选；混合协议候选池可用
 - 消费者用 API Key 访问入口（可选），审计维度只留 key 哈希
 - Token 用量与延迟统计、每请求一行访问日志
-- 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图 / 热更新 / 单页控制台
+- 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图 / 热更新
 
 Ferry **不** 替代 Ingress / Higress；它只做模型调用层。
 
@@ -196,23 +196,35 @@ client = anthropic.Anthropic(
 ## 7. 管理面
 
 配置 `admin.api-keys` 后启用；**未配置时无法登录，管理面请求一律 401**（fail-closed）。
+接口分两个面（在线契约 `GET /openapi.json`，Bearer 或会话均可获取）：
+
+- **公开 OpenAPI 面**（契约稳定，供脚本/Prometheus/其他管理台纳管）：五类资源
+  `/api/v1/{providers,models,model-apis,api-keys,model-prices}`（查询串带 `gatewayId`
+  时整请求转发到被纳管网关）、`/admin/status`（纳管探活）、`POST /admin/reload`（远程
+  热更新）、`GET /admin/metrics`（Prometheus）、`/healthz`、`/readyz`。
+- **管理台专属面**（浏览器专用，可随管理台演化，不进公开契约）：`/login`、`/logout`、
+  `/admin/usage|config|logs`（页面数据）、`/admin/gateway-instances*`（实例纳管登记）。
+
 鉴权两种形态（同一把管理密钥）：
 
 - **浏览器管理台**：`POST /login`（body `{"key": "..."}`）换取服务端会话 Cookie
   （`FEAT_SESSION`，HttpOnly；空闲超时 feat.yaml `server.session.timeout`，默认 30
-  分钟；进程重启后失效需重新登录）。密钥不再落浏览器 localStorage。
-- **脚本/服务间调用**：请求头 `Authorization: Bearer <管理密钥>`。
+  分钟；进程重启后失效需重新登录）。密钥不再落浏览器 localStorage。管理台专属面
+  **只认会话**（Bearer 不放行——泄漏的管理密钥换不到页面数据）。
+- **脚本/服务间调用**：请求头 `Authorization: Bearer <管理密钥>`（仅公开面）。
 
-| 端点 | 说明 |
-|------|------|
-| `POST /login` | 管理密钥换会话 Cookie；密钥错误 401 |
-| `POST /logout` | 使当前会话失效 |
-| `GET /admin/usage` | 用量与延迟 JSON：api × model × service 维度（requests/success/failed/retries/upstreamFailures/tokens/延迟/字节），消费者 keyHash 维度 |
-| `GET /admin/metrics` | Prometheus 文本格式，可直接抓取 |
-| `GET /admin/status` | ready / inFlight / uptime / 配置规模 |
-| `GET /admin/config` | 当前生效配置（密钥一律掩码） |
-| `POST /admin/reload` | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
-| `GET /admin/console` | 单页控制台（公开页面，页面内输入 admin key） |
+| 端点 | 面 | 说明 |
+|------|------|------|
+| `POST /login` | 专属 | 管理密钥换会话 Cookie；密钥错误 401 |
+| `POST /logout` | 专属 | 使当前会话失效 |
+| `GET /admin/usage` | 专属 | 用量与延迟 JSON：api × model × service 维度（requests/success/failed/retries/upstreamFailures/tokens/延迟/字节），消费者 keyHash 维度 |
+| `GET /admin/config` | 专属 | 当前生效配置（密钥一律掩码） |
+| `GET /admin/logs?limit=` | 专属 | 最近请求明细（进程内 ring buffer，重启归零） |
+| `GET/POST /admin/gateway-instances`（+`/{id}`、`probe`、`reload`） | 专属 | 网关实例纳管登记（DB 模式） |
+| `GET /admin/status` | 公开 | ready / inFlight / uptime / 配置规模（纳管探活消费） |
+| `POST /admin/reload` | 公开 | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
+| `GET /admin/metrics` | 公开 | Prometheus 文本格式，可直接抓取 |
+| `GET /openapi.json` | 公开 | 公开面 OpenAPI 3 在线规范 |
 
 Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段或 SSE usage 帧）；`withUsage` 字段反映覆盖率。单进程内存计数，重启归零，不承诺精确计费。
 

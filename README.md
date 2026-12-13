@@ -4,7 +4,7 @@
 
 Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有业务的模型调用**。基于 [Feat](https://gitee.com/smartboot/feat) 构建，不依赖 Envoy、Istio 或 Kubernetes，目标交付形态是一个 JVM、一个可执行 JAR。
 
-当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新 / 控制台）**。
+当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新）**。
 
 [产品定义与路线图](docs/product/definition-and-roadmap.md) · [中台接入指南](docs/product/access-guide.md) · [架构文档](docs/architecture/)
 
@@ -80,7 +80,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
     OpenAI-compatible / Anthropic 上游服务
     （云模型或自建推理服务）
 
-旁路：metrics / admin（用量、指标、状态、热更新、控制台）
+旁路：metrics / admin（用量、指标、状态、热更新）
 ```
 
 单 Maven 模块、单 JVM。API Protocol、Protocol Adapter、Provider Driver 和执行层有明确边界，但不会为了“插件化”提前把内部每个类都开放成 SPI。
@@ -101,9 +101,9 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
 | Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
-| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`、`/admin/console`；fail-closed（未配 key = 整体关闭） |
+| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`；fail-closed（未配 key = 整体关闭） |
 | 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 换 Cookie，未登录 401 退出到登录页） |
-| 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD，与管理台同一凭证：登录会话 Cookie 或 `Authorization: Bearer` 管理密钥（未授权 401） |
+| 管理 REST API | 公开 OpenAPI 面：`/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/status|reload|metrics`（纳管通道），`GET /openapi.json` 在线规范；登录会话 Cookie 或 `Authorization: Bearer` 管理密钥（未授权 401）；管理台专属端点（usage/config/logs/gateway-instances）仅会话鉴权、不进公开契约 |
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
 | 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
@@ -122,7 +122,7 @@ git checkout 559e06224771c2188738378424cae5955aa00d75
 mvn -B -DskipTests install
 
 cd ../ferry
-# 管理台前端（可选——不构建则 JAR 只有 API 网关 + /admin/console）
+# 管理台前端（可选——不构建则 JAR 只有 API 网关，无浏览器管理界面）
 cd frontend && npm install && npm run build && cd ..
 mvn clean package
 java -jar target/ferry.jar
@@ -178,22 +178,34 @@ curl http://localhost:8080/ant/v1/messages \
 
 ## 管理面
 
-在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则无法登录，`/admin` 路径 401）。
-鉴权两种形态：管理台浏览器登录会话（`POST /login` 用管理密钥换取 `FEAT_SESSION`
-Cookie，空闲超时 feat.yaml `server.session.timeout`，默认 30 分钟）或请求头
-`Authorization: Bearer <管理密钥>`（服务间调用/脚本）：
+在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则无法登录，管理面请求 401）。
+接口分两个面——**公开 OpenAPI 面**（契约稳定，供脚本/Prometheus/其他管理台纳管）与
+**管理台专属面**（浏览器专用，可随管理台演化，不进公开契约）。鉴权两种形态：管理台
+浏览器登录会话（`POST /login` 用管理密钥换取 `FEAT_SESSION` Cookie，空闲超时
+feat.yaml `server.session.timeout`，默认 30 分钟）或请求头
+`Authorization: Bearer <管理密钥>`（服务间调用/脚本，管理台专属面不接受 Bearer）：
+
+**公开 OpenAPI 面**（`GET /openapi.json` 提供在线规范）：
+
+| 端点 | 说明 |
+|---|---|
+| `GET/POST /api/v1/providers`、`PUT/DELETE /api/v1/providers/{id}`、`enable`/`disable` | 供应商 CRUD（查询串带 `gatewayId` 时整请求转发到被纳管网关） |
+| `/api/v1/models`、`/api/v1/model-prices` | 模型目录与单价区间 CRUD |
+| `/api/v1/model-apis` | 入口路由 CRUD（整体提交） |
+| `/api/v1/api-keys`（含 grants/batch 族） | 消费者密钥与授权关系 |
+| `GET /admin/status` | 运行状态（纳管探活消费） |
+| `POST /admin/reload` | 热更新配置（响应带变更摘要） |
+| `GET /admin/metrics` | Prometheus 文本格式 |
+| `GET /healthz`、`GET /readyz` | 健康检查（无鉴权） |
+
+**管理台专属面**（仅会话鉴权）：
 
 | 端点 | 说明 |
 |---|---|
 | `POST /login` | 管理密钥换会话 Cookie（body `{"key": "..."}`）；密钥错误 401 |
 | `POST /logout` | 使当前会话失效 |
-| `GET /admin/usage` | 用量与延迟（api × model × service、消费者 keyHash 维度，JSON） |
-| `GET /admin/metrics` | Prometheus 文本格式 |
-| `GET /admin/status` | 运行状态（ready / inFlight / uptime） |
-| `GET /admin/config` | 当前生效配置（密钥掩码） |
-| `GET /admin/logs?limit=50` | 最近请求明细（进程内 ring buffer，重启归零） |
-| `POST /admin/reload` | 热更新配置：校验失败返回 400 且运行时不变；成功后连接池与路由表原子换代 |
-| `GET /admin/console` | 单页控制台（公开页面，页面内输入 admin key） |
+| `GET /admin/usage`、`/admin/config`、`/admin/logs` | 控制台页面数据 |
+| `GET/POST /admin/gateway-instances`（+`/{id}`、`probe`、`reload`） | 网关实例纳管登记 |
 
 ```bash
 # 用量
@@ -292,7 +304,6 @@ ferry/
 │   ├── protocol/adapter/     # 跨协议转换（MessageConverter、StreamRelay）
 │   └── provider/             # ProviderConnection、ProviderRegistry
 ├── src/main/resources/feat.yaml
-├── src/main/resources/console.html  # 管理控制台单页
 ├── conf/ferry.yaml           # 业务配置示例
 ├── Dockerfile
 └── docker-compose.yml

@@ -87,8 +87,16 @@ export function SettingsPage() {
               </span>
             </Row>
             <Row label="凭证">ferry.yaml 的 admin.api-keys（登录时校验，浏览器不保存）</Row>
-            <Row label="鉴权范围">/admin/* 与 /api/v1/*（会话 Cookie；服务间调用走 Bearer）</Row>
+            <Row label="鉴权范围">
+              公开面（五类资源/status/reload/metrics）：会话或 Bearer；管理台专属（usage/config/logs/gateway-instances）：仅会话
+            </Row>
             <Row label="有效期">空闲超时（feat.yaml server.session.timeout，进程重启后需重新登录）</Row>
+            <Row label="接口契约">
+              <a href="/openapi.json" target="_blank" rel="noreferrer" className="text-[#3478F6] hover:underline">
+                GET /openapi.json
+              </a>
+              （公开面 OpenAPI 3 规范）
+            </Row>
             <div className="pt-1">
               <Button variant="outline" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
                 <LogOut className="w-3.5 h-3.5" /> 退出登录

@@ -72,6 +72,13 @@ public class GatewayController {
     /**
      * 数据面通配入口：注册阶段只执行一次，所有连接共享。每个请求都从 RouterTable 取
      * 当前路由表——热更新替换后，新请求立即走新表。
+     * <p>
+     * HTTP/1.1 的路由分发与响应写出在<b>头阶段</b>（{@link #onHeaderComplete}）完成；
+     * body 阶段的 handle 到达时响应通常已写出（或已挂异步升级）。走到这里且响应未写，
+     * 说明请求经过了路由级拦截器包装（守卫的 {@code /api/v1/*} 模式覆盖使未注册路径
+     * 不再进头阶段分发）——补一次头阶段分发，让 RouterTable 的兜底 404/静态资源逻辑
+     * 执行。<b>不能调用 {@code router().handle(Request, future)}（Router 的双参 handle
+     * 仅支持 HTTP/2，HTTP/1.1 直接抛 UnsupportedOperationException）</b>。
      */
     @RequestMapping("/*")
     public RouterHandler dataPlane() {
@@ -84,12 +91,23 @@ public class GatewayController {
 
             @Override
             public void handle(Context ctx) throws Throwable {
-                router().handle(ctx.Request);
+                dispatchBodyPhase(ctx);
             }
 
             @Override
             public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
-                router().handle(ctx.Request, future);
+                dispatchBodyPhase(ctx);
+                future.complete(null);
+            }
+
+            /**
+             * body 阶段兜底：响应未写过（经拦截器包装、头阶段被跳过——输出流尚未
+             * commit；注意 httpStatus 默认就是 OK，不能用状态码判断）时补一次路由分发。
+             */
+            private void dispatchBodyPhase(Context ctx) throws IOException {
+                if (!ctx.Response.getOutputStream().isCommitted()) {
+                    router().onHeaderComplete((HttpEndpoint) ctx.Request);
+                }
             }
 
             /**

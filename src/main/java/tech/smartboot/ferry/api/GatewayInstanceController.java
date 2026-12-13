@@ -20,7 +20,10 @@ import java.util.List;
 /**
  * 网关实例纳管 API（DB 模式专属端点）。
  * <p>
- * 路由前缀：{@code /api/v1/gateway-instances}
+ * 路由前缀：{@code /admin/gateway-instances}——<b>管理台专属面</b>（仅会话鉴权，
+ * Bearer 不放行，见 {@link tech.smartboot.ferry.security.AccessController}）：实例
+ * 登记是管理台自身的生命周期数据，不属于对外承诺的公开 OpenAPI 契约，可随管理台
+ * 演化自由调整。
  * <p>
  * 管理台（本实例）登记其他 Ferry 网关实例的 OpenAPI 地址 + 管理密钥，之后：
  * <ul>
@@ -28,15 +31,15 @@ import java.util.List;
  *   <li>手动逐实例探测（POST {id}/probe）；</li>
  *   <li>远程触发实例配置热更新（POST {id}/reload，透传远端 /admin/reload 响应）。</li>
  * </ul>
- * 被纳管实例的<b>资源维护</b>不再有独立端点：本网关与被纳管网关共用同一套
- * {@code /api/v1/*} 资源接口，请求带 {@code gatewayId} 时由 {@link tech.smartboot.ferry.instance.GatewayRelay}
- * 标注的绑定拦截器转发（见 {@link GatewayProber#relayJson}）。纳管是纯管理面数据：
+ * 被纳管实例的<b>资源维护</b>不在本控制器：公开面的五类资源接口
+ * （{@code /api/v1/*}，Bearer/会话双通道）请求带 {@code gatewayId} 时由路由级
+ * 拦截器转发（见 {@link GatewayProber#relayJson}）。纳管是纯管理面数据：
  * 不进 FerryConfig 快照、不触发本地热更新（实例不是上游 provider，与数据面路由无关）。
  * <p>
  * adminKey 与 provider 的 api-key 同一口径：AES-256-GCM 加密落库、接口层永不回显、
  * 更新时留空不覆盖（COALESCE）。
  */
-@Controller("api/v1")
+@Controller("admin")
 public class GatewayInstanceController {
 
     /** 字段名与 MyBatis 集成注册的 Bean 名一致（接口类名首字母小写），@Autowired 按名字解析 */
@@ -49,7 +52,7 @@ public class GatewayInstanceController {
     // ------------------------------------------------------------------ GET
 
     /**
-     * {@code GET /api/v1/gateway-instances}：列表（含最近一次探测结果与远端状态快照）。
+     * {@code GET /admin/gateway-instances}：列表（含最近一次探测结果与远端状态快照）。
      * name/environment 均为可选过滤；不发探测（读的是轮询/上次手动探测的落库结果）。
      */
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.GET)
@@ -78,7 +81,7 @@ public class GatewayInstanceController {
     // ------------------------------------------------------------------ POST / PUT / DELETE
 
     /**
-     * {@code POST /api/v1/gateway-instances}：登记实例。
+     * {@code POST /admin/gateway-instances}：登记实例。
      * <pre>
      * {
      *   "name": "prod-gateway-1",
@@ -128,7 +131,7 @@ public class GatewayInstanceController {
     }
 
     /**
-     * {@code PUT /api/v1/gateway-instances/{id}}：更新登记信息。
+     * {@code PUT /admin/gateway-instances/{id}}：更新登记信息。
      * adminKey 留空 = 保留原密钥（加密列 COALESCE）；改名/改地址后重新探测一次。
      */
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.PUT)
@@ -175,7 +178,7 @@ public class GatewayInstanceController {
     }
 
     /**
-     * {@code DELETE /api/v1/gateway-instances/{id}}：解除纳管（只删登记，不影响远端网关运行）。
+     * {@code DELETE /admin/gateway-instances/{id}}：解除纳管（只删登记，不影响远端网关运行）。
      */
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
@@ -190,7 +193,7 @@ public class GatewayInstanceController {
     // ------------------------------------------------------------------ 探测 / 远程 reload
 
     /**
-     * {@code POST /api/v1/gateway-instances/{id}/probe}：手动探测一次（同步等待结果）。
+     * {@code POST /admin/gateway-instances/{id}/probe}：手动探测一次（同步等待结果）。
      * 探测失败不报 HTTP 错——离线本身就是有效的探测结果，体现在响应字段里。
      */
     @RequestMapping(value = "/gateway-instances/{id}/probe", method = RequestMethod.POST)
@@ -206,7 +209,7 @@ public class GatewayInstanceController {
     }
 
     /**
-     * {@code POST /api/v1/gateway-instances/{id}/reload}：远程触发该网关配置热更新。
+     * {@code POST /admin/gateway-instances/{id}/reload}：远程触发该网关配置热更新。
      * 透传远端 /admin/reload 的响应（success/message）；远端校验失败它自己的运行时不变，
      * 失败信息原样带回给管理台。
      */

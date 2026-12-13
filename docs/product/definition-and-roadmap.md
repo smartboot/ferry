@@ -96,7 +96,7 @@ Ferry 不追求成为“最全能的网关”，而是成为**Java 中台最顺�
 ### P2：体验与扩展（核心已交付）
 
 - 配置热更新（POST /admin/reload）
-- 管理控制台（/admin/console）
+- 管理控制台（React 管理台，浏览器打开根路径）
 - Anthropic 协议（入口 + 上游 + 双向适配）
 - Provider Driver 扩展机制（后续）
 
@@ -165,7 +165,7 @@ Ferry 不追求成为“最全能的网关”，而是成为**Java 中台最顺�
 已交付：
 
 - Anthropic Messages 协议（入口 + 上游 + 跨协议双向适配 + 流式事件转换；工具调用等不可映射语义明确报错不静默丢弃）
-- 简单控制台（`/admin/console` 单页：用量、路由、状态、热更新）
+- 管理控制台（React 管理台：用量、路由、状态、热更新、资源 CRUD；早期 `/admin/console` 单页已移除）
 - 消费者维度审计（keyHash 维度 requests/rejected/failed）
 
 后续可选方向：

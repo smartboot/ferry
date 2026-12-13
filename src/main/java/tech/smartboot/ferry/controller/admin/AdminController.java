@@ -17,9 +17,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
-import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.controller.RouterTable;
 import tech.smartboot.ferry.config.ConfigException;
 import tech.smartboot.ferry.config.ConfigLoader;
@@ -32,7 +30,6 @@ import tech.smartboot.ferry.config.ServiceConfig;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
-import java.io.IOException;
 import java.nio.charset.Charset;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,19 +37,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.ArrayList;
-import java.util.concurrent.CompletableFuture;
 
 /**
- * 管理面端点：用量、指标、状态、配置视图、热更新、控制台。只读旁路——不参与数据面转发。
+ * 管理面端点：用量、指标、状态、配置视图、热更新。只读旁路——不参与数据面转发。
  * <p>
  * 纯 200+值的端点（usage/status/config/metrics/reload）直接用 {@code @RequestMapping}
  * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（reload 校验失败）
  * 通过 {@link HttpException} 表达（框架渲染为带状态码的错误响应）。
  * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.security.AccessController}
  * （登录会话 Cookie 或 Bearer 管理密钥，无凭证 401）——本类不持有任何鉴权逻辑。
- * 唯一的 {@link RouterHandler} 形态是 console：静态 HTML 原始字节 + text/html 头，
- * 是真正的头阶段控制场景；它在启动期被调用一次注册，页面本身公开（守卫对
- * {@code GET /admin/console} 放行），数据请求由页面内输入的 admin key 鉴权。
+ * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）；原 RouterHandler
+ * 形态的 console 静态页已随 console.html 一并移除（React 管理台取代）。
  * <p>
  * 配置快照从 {@link ProviderRegistry#config()} 读——热更新换代后视图立即跟随新
  * 配置。Controller 实例不进 Bean 容器，本类与 GatewayController 互不引用，共同依赖
@@ -160,39 +155,6 @@ public class AdminController {
             LOGGER.warn("reload failed: " + e);
             throw new HttpException(HttpStatus.BAD_REQUEST, "运行时替换失败: " + e.getMessage());
         }
-    }
-
-    /**
-     * {@code GET /admin/console}：单页控制台（静态资源，无外部依赖）。
-     * 页面本身不带密钥；数据请求由页面内输入的 admin key 鉴权。
-     */
-    @RequestMapping(value = "/console", method = RequestMethod.GET)
-    public RouterHandler console() {
-        return new RouterHandler() {
-            @Override
-            public void onHeaderComplete(HttpEndpoint request) throws IOException {
-                byte[] body = consoleHtml();
-                tech.smartboot.feat.core.server.HttpResponse response = request.getResponse();
-                response.setHttpStatus(200, "OK");
-                response.setHeader("Content-Type", "text/html;charset=utf-8");
-                response.setContentLength(body.length);
-                response.write(body);
-                response.close();
-            }
-
-            @Override
-            public void handle(Context ctx) {
-            }
-
-            @Override
-            public void handle(Context ctx, CompletableFuture<Void> future) {
-                future.complete(null);
-            }
-
-            @Override
-            public void onClose(HttpEndpoint request) {
-            }
-        };
     }
 
     // ------------------------------------------------------------------ 鉴权（拦截器入口）
@@ -351,42 +313,6 @@ public class AdminController {
         }
         return key.length() <= 4 ? "****" : key.substring(0, 4) + "****";
     }
-
-    // ------------------------------------------------------------------ 控制台静态页
-
-    /**
-     * 控制台静态页（classpath: console.html）。首请求时装载并缓存；资源缺失则返回占位文本——
-     * 管理面其余端点照常可用（CLI 运维不受影响）。
-     */
-    private static byte[] consoleHtml() {
-        byte[] cached = CONSOLE_CACHE;
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            java.io.InputStream in = AdminController.class.getResourceAsStream("/console.html");
-            if (in == null) {
-                return "console unavailable".getBytes(UTF8);
-            }
-            try {
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
-                }
-                cached = out.toByteArray();
-            } finally {
-                in.close();
-            }
-            CONSOLE_CACHE = cached;
-            return cached;
-        } catch (IOException e) {
-            return "console unavailable".getBytes(UTF8);
-        }
-    }
-
-    private static volatile byte[] CONSOLE_CACHE;
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
 

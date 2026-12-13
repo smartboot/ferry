@@ -613,17 +613,18 @@ export interface GatewayInstanceBody {
 }
 
 export const gatewayInstancesApi = {
-  /** 列表（读最近一次探测落库结果；页面 15s 自动轮询展示后台 30s 探活的新鲜度） */
+  /** 列表（读最近一次探测落库结果；页面 15s 自动轮询展示后台 30s 探活的新鲜度）。
+   * 管理台专属面（/admin 前缀，仅会话鉴权——实例登记是管理台自身数据，不进公开 OpenAPI） */
   list: (params?: { name?: string; environment?: string }) =>
-    api.get<ListResponse<GatewayInstance>>(withParams('/api/v1/gateway-instances', params)),
+    api.get<ListResponse<GatewayInstance>>(withParams('/admin/gateway-instances', params)),
   create: (body: GatewayInstanceBody) =>
-    api.post<GatewayInstance & { message?: string }>('/api/v1/gateway-instances', body),
+    api.post<GatewayInstance & { message?: string }>('/admin/gateway-instances', body),
   update: (id: number, body: Partial<GatewayInstanceBody>) =>
-    api.put<GatewayInstance>(`/api/v1/gateway-instances/${id}`, body),
-  remove: (id: number) => api.del<{ message: string }>(`/api/v1/gateway-instances/${id}`),
+    api.put<GatewayInstance>(`/admin/gateway-instances/${id}`, body),
+  remove: (id: number) => api.del<{ message: string }>(`/admin/gateway-instances/${id}`),
   /** 手动探测一次（同步返回最新探测结果；离线不报错——体现在 online 字段里） */
-  probe: (id: number) => api.post<GatewayInstance>(`/api/v1/gateway-instances/${id}/probe`),
+  probe: (id: number) => api.post<GatewayInstance>(`/admin/gateway-instances/${id}/probe`),
   /** 远程触发该网关配置热更新（透传远端 /admin/reload 响应） */
   reload: (id: number) =>
-    api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/api/v1/gateway-instances/${id}/reload`),
+    api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/admin/gateway-instances/${id}/reload`),
 }
