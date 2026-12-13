@@ -52,7 +52,7 @@ public class GatewayInstanceController {
 
     /**
      * {@code GET /admin/gateway-instances}：列表（含最近一次探测结果与远端状态快照）。
-     * name/environment 均为可选过滤；不发探测（读的是轮询/上次手动探测的落库结果）。
+     * name/environment 均为可选过滤；不发探测（读的是后台轮询落库的结果）。
      */
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.GET)
     public JSONObject list(@Param("name") String name, @Param("environment") String environment) {

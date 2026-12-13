@@ -48,8 +48,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 不进 Bean 容器。order=140：晚于 DbConfigReloader(130)，装配时 Mapper 已就位。
  * <p>
  * 定时任务：Feat 无内置调度器（官方文档口径），用 JDK {@link ScheduledExecutorService}
- * 每 30s 全量轮询一遍全部登记实例；管理台页面另可逐实例手动探测（同步等待，管理面
- * 低频操作可接受）。轮询线程与 IO 线程组都归本 Bean 所有，关闭时一并释放。
+ * 每 30s 全量轮询一遍全部登记实例（管理面低频路径可接受）。轮询线程与 IO 线程组
+ * 都归本 Bean 所有，关闭时一并释放。
  * <p>
  * YAML 模式（{@code gatewayInstanceMapper} 为 null）下轮询空转、探测端点由 Controller 层
  * 统一报 409——纳管登记本身就是 DB 数据。
