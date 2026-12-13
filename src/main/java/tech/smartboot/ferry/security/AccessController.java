@@ -52,7 +52,7 @@ import java.util.concurrent.CompletableFuture;
  * {@code LocalSessionManager}，Cookie {@code FEAT_SESSION} HttpOnly，空闲超时
  * feat.yaml {@code server.session.timeout}），此后请求凭 Cookie 访问；管理密钥
  * 不再落浏览器 localStorage。无会话且无有效 Bearer 的请求一律 401（JSON 错误体），
- * 前端收到后退出到登录界面。服务间调用（{@link GatewayProber} 探活 / 远程 reload /
+ * 前端收到后退出到登录界面。服务间调用（{@link GatewayProber} 探活 /
  * 转发）继续走 {@code Authorization: Bearer <admin-key>}——守卫对公开面放行 Bearer。
  * <p>
  * <b>链序契约（两个拦截器必须同类且 {@link #sessionGuard()} 先声明）</b>：拦截器链
@@ -293,7 +293,7 @@ public class AccessController {
 
     /**
      * admin key 校验（守卫入口，读请求头）：Bearer 管理密钥有效 → true。
-     * 服务间调用（GatewayProber 探活 / 远程 reload / 转发）走这条通道。
+     * 服务间调用（GatewayProber 探活 / 转发）走这条通道。
      * 管理面未启用直接 false（fail-closed）。
      */
     private boolean authorized(HttpRequest request) {

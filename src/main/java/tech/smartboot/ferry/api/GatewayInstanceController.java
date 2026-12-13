@@ -28,8 +28,7 @@ import java.util.List;
  * 管理台（本实例）登记其他 Ferry 网关实例的 OpenAPI 地址 + 管理密钥，之后：
  * <ul>
  *   <li>后台每 30s 轮询探活（{@link GatewayProber}），列表展示在线状态与远端运行状态；</li>
- *   <li>手动逐实例探测（POST {id}/probe）；</li>
- *   <li>远程触发实例配置热更新（POST {id}/reload，透传远端 /admin/reload 响应）。</li>
+ *   <li>创建/更新登记后立即探一次，当场看到可达性。</li>
  * </ul>
  * 被纳管实例的<b>资源维护</b>不在本控制器：公开面的五类资源接口
  * （{@code /api/v1/*}，Bearer/会话双通道）请求带 {@code gatewayId} 时由路由级
@@ -187,44 +186,6 @@ public class GatewayInstanceController {
         gatewayInstanceMapper.deleteById(id);
         JSONObject response = new JSONObject();
         response.put("message", "已解除纳管: " + existing.getName());
-        return response;
-    }
-
-    // ------------------------------------------------------------------ 探测 / 远程 reload
-
-    /**
-     * {@code POST /admin/gateway-instances/{id}/probe}：手动探测一次（同步等待结果）。
-     * 探测失败不报 HTTP 错——离线本身就是有效的探测结果，体现在响应字段里。
-     */
-    @RequestMapping(value = "/gateway-instances/{id}/probe", method = RequestMethod.POST)
-    public JSONObject probe(@PathParam("id") Long id) {
-        requireDbMode();
-        GatewayInstance instance = requireInstance(id);
-        try {
-            gatewayProber.probe(instance);
-        } catch (RuntimeException e) {
-            throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, "探测失败: " + e.getMessage());
-        }
-        return toJson(instance);
-    }
-
-    /**
-     * {@code POST /admin/gateway-instances/{id}/reload}：远程触发该网关配置热更新。
-     * 透传远端 /admin/reload 的响应（success/message）；远端校验失败它自己的运行时不变，
-     * 失败信息原样带回给管理台。
-     */
-    @RequestMapping(value = "/gateway-instances/{id}/reload", method = RequestMethod.POST)
-    public JSONObject reload(@PathParam("id") Long id) {
-        requireDbMode();
-        GatewayInstance instance = requireInstance(id);
-        JSONObject remote;
-        try {
-            remote = gatewayProber.remoteReload(instance);
-        } catch (RuntimeException e) {
-            throw new HttpException(HttpStatus.BAD_GATEWAY, e.getMessage());
-        }
-        JSONObject response = toJson(instance);
-        response.put("reload", remote);
         return response;
     }
 

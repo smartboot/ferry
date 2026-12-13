@@ -40,7 +40,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 网关实例纳管的探测服务：管理台主动调各实例的 OpenAPI。
  * <ul>
  *   <li>{@code GET {base-url}/admin/status}——探活 + 拉取运行状态（ready/uptime/入口数…）</li>
- *   <li>{@code POST {base-url}/admin/reload}——远程触发配置热更新</li>
  * </ul>
  * 鉴权头 {@code Authorization: Bearer <admin-key>}（与被纳管网关自身的管理面密钥同一把）。
  * <p>
@@ -64,8 +63,6 @@ public final class GatewayProber {
     static final long PROBE_INTERVAL_SECONDS = 30;
     /** 单次探测的等待上限（连接超时 3s + 读等待） */
     private static final long PROBE_TIMEOUT_SECONDS = 10;
-    /** 远程 reload 的等待上限（远端要重建连接池/路由表，比探活宽） */
-    private static final long RELOAD_TIMEOUT_SECONDS = 30;
     /** CRUD 透传的等待上限（远端写路径会触发它自己的热更新） */
     private static final long RELAY_TIMEOUT_SECONDS = 30;
     private static final int CONNECT_TIMEOUT_MS = 3000;
@@ -159,11 +156,12 @@ public final class GatewayProber {
      * 探测一个实例：调用 {@code GET /admin/status}，结果（含失败原因）写回 DB 的
      * last_probe_* 列并反映在传入实体上。调用方负责传入的实体是最新登记信息。
      * <p>
-     * 同步阻塞至多 {@value #PROBE_TIMEOUT_SECONDS}s（管理台手动探测等待结果是合理语义）。
+     * 同步阻塞至多 {@value #PROBE_TIMEOUT_SECONDS}s（后台轮询与登记后的即时探测都是
+     * 低频路径，可接受）。
      */
     public void probe(GatewayInstance instance) {
         String adminKey = Crypto.decrypt(instance.getAdminKeyEncrypted());
-        ProbeOutcome outcome = call(instance.getBaseUrl(), adminKey, "GET", "/admin/status", PROBE_TIMEOUT_SECONDS);
+        ProbeOutcome outcome = call(instance.getBaseUrl(), adminKey, "/admin/status", PROBE_TIMEOUT_SECONDS);
         if (outcome.ok) {
             // 探测成功才算拿到可信的远端状态快照
             instance.setLastProbeOk(Boolean.TRUE);
@@ -176,35 +174,6 @@ public final class GatewayProber {
         }
         instance.setLastProbeAt(java.time.OffsetDateTime.now());
         persistProbe(instance);
-    }
-
-    /**
-     * 远程触发配置热更新：调用 {@code POST /admin/reload}。
-     * 返回远端 reload 响应（success/message）；失败抛 RuntimeException（Controller 转 4xx/5xx）。
-     * 注意与本地 reload 的语义差异：远端校验失败时它自己的运行时不变。
-     */
-    public JSONObject remoteReload(GatewayInstance instance) {
-        String adminKey = Crypto.decrypt(instance.getAdminKeyEncrypted());
-        ProbeOutcome outcome = call(instance.getBaseUrl(), adminKey, "POST", "/admin/reload", RELOAD_TIMEOUT_SECONDS);
-        if (!outcome.ok) {
-            throw new IllegalStateException("远程 reload 失败: " + outcome.error);
-        }
-        JSONObject json;
-        try {
-            json = JSON.parseObject(outcome.body);
-        } catch (RuntimeException e) {
-            throw new IllegalStateException("远程 reload 响应解析失败: " + truncate(outcome.body));
-        }
-        if (json == null) {
-            json = new JSONObject();
-        }
-        // reload 是管理动作，顺带刷新一次探测结果（成功/失败都如实记录）
-        try {
-            probe(instance);
-        } catch (RuntimeException ignored) {
-            // reload 已成功，探测失败不应让成功结果丢失
-        }
-        return json;
     }
 
     // ------------------------------------------------------------------ 内部
@@ -356,36 +325,24 @@ public final class GatewayProber {
     }
 
     /**
-     * 调用远端网关管理端点。每调用一次临时建一个 {@code HttpClient}（探测 30s 一轮，
+     * GET 调用远端网关管理端点。每调用一次临时建一个 {@code HttpClient}（探测 30s 一轮，
      * 没必要为每个实例长驻连接池），共享本 Bean 的通道组；用完即关（关 client 不关组，
      * 与 ProviderConnection 同一口径）。
      */
-    private ProbeOutcome call(String baseUrl, String adminKey, String method, String path, long timeoutSeconds) {
+    private ProbeOutcome call(String baseUrl, String adminKey, String path, long timeoutSeconds) {
         HttpClient client = new HttpClient(baseUrl);
         client.options().group(channelGroup);
         client.options().connectTimeout(CONNECT_TIMEOUT_MS);
         client.options().idleTimeout((int) TimeUnit.SECONDS.toMillis(timeoutSeconds));
         try {
-            HttpResponse response;
-            if ("GET".equals(method)) {
-                response = client.get(path)
-                        .header(header -> {
-                            if (adminKey != null && !adminKey.isEmpty()) {
-                                header.set("Authorization", "Bearer " + adminKey);
-                            }
-                        })
-                        .submit()
-                        .get(timeoutSeconds, TimeUnit.SECONDS);
-            } else {
-                response = client.rest(method, path)
-                        .header(header -> {
-                            if (adminKey != null && !adminKey.isEmpty()) {
-                                header.set("Authorization", "Bearer " + adminKey);
-                            }
-                        })
-                        .submit()
-                        .get(timeoutSeconds, TimeUnit.SECONDS);
-            }
+            HttpResponse response = client.get(path)
+                    .header(header -> {
+                        if (adminKey != null && !adminKey.isEmpty()) {
+                            header.set("Authorization", "Bearer " + adminKey);
+                        }
+                    })
+                    .submit()
+                    .get(timeoutSeconds, TimeUnit.SECONDS);
             int code = response.statusCode();
             String body = response.body();
             if (code == 200) {

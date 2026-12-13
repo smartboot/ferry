@@ -584,7 +584,7 @@ export const modelApisApi = {
 }
 
 // ---------------------------------------------------------------------------
-// 网关实例纳管（管理台通过各网关的 OpenAPI 主动对接：探活 + 远程热更新）
+// 网关实例纳管（管理台通过各网关的 OpenAPI 主动对接：探活 + 资源维护转发）
 // ---------------------------------------------------------------------------
 
 /** 被纳管网关 /admin/status 的快照（与本管理台自身的 AdminStatus 同构） */
@@ -624,9 +624,4 @@ export const gatewayInstancesApi = {
   update: (id: number, body: Partial<GatewayInstanceBody>) =>
     api.put<GatewayInstance>(`/admin/gateway-instances/${id}`, body),
   remove: (id: number) => api.del<{ message: string }>(`/admin/gateway-instances/${id}`),
-  /** 手动探测一次（同步返回最新探测结果；离线不报错——体现在 online 字段里） */
-  probe: (id: number) => api.post<GatewayInstance>(`/admin/gateway-instances/${id}/probe`),
-  /** 远程触发该网关配置热更新（透传远端 /admin/reload 响应） */
-  reload: (id: number) =>
-    api.post<GatewayInstance & { reload: { success?: boolean; message?: string } }>(`/admin/gateway-instances/${id}/reload`),
 }

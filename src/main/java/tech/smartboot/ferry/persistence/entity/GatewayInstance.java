@@ -12,7 +12,7 @@ import java.time.OffsetDateTime;
  * gateway_instances 表实体：实例纳管登记项。
  * <p>
  * 一个网关实例 = 一个远端 Ferry 进程的 OpenAPI 接入点（base-url + 管理密钥）。
- * 管理台通过它的 {@code /admin/status}（探活）与 {@code /admin/reload}（远程热更新）
+ * 管理台通过它的 {@code /admin/status}（探活）与 {@code /api/v1/*}（CRUD 转发）
  * 管理它——被纳管方无需任何上报逻辑。
  * <p>
  * admin_key 加密存储（AES-256-GCM），接口层永不回显。
