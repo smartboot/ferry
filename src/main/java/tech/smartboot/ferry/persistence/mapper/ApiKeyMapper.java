@@ -8,7 +8,7 @@ import java.util.List;
 @Mapper
 public interface ApiKeyMapper {
 
-    String COLS = "id, name, key_hash, key_prefix, api_id, status, last_used_at, created_by, created_at, expires_at";
+    String COLS = "id, name, key_hash, key_prefix, key_encrypted, api_id, status, last_used_at, created_by, created_at, expires_at";
 
     /**
      * 列表过滤条件的公共片段（分页查询与计数共用）：
@@ -34,8 +34,8 @@ public interface ApiKeyMapper {
             + "<if test='name != null and name != \"\"'> AND name LIKE '%' || #{name} || '%'</if>"
             + "</where>";
 
-    @Insert("INSERT INTO api_keys (name, key_hash, key_prefix, api_id, status, created_by, expires_at) " +
-            "VALUES (#{name}, #{keyHash}, #{keyPrefix}, #{apiId}, #{status}, #{createdBy}, #{expiresAt})")
+    @Insert("INSERT INTO api_keys (name, key_hash, key_prefix, key_encrypted, api_id, status, created_by, expires_at) " +
+            "VALUES (#{name}, #{keyHash}, #{keyPrefix}, #{keyEncrypted}, #{apiId}, #{status}, #{createdBy}, #{expiresAt})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(ApiKey key);
 

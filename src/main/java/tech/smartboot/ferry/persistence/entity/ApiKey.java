@@ -8,6 +8,7 @@ public final class ApiKey {
     private String name;
     private String keyHash;
     private String keyPrefix;        // sk-xxxx 前 8 位（展示用）
+    private String keyEncrypted;     // 可回显副本（Crypto 加密）；NULL = 历史密钥未留存
     private Long apiId;              // NULL = 全局 Key（阶段一先不支持）
     private String status;           // active | disabled | revoked
     private OffsetDateTime lastUsedAt;
@@ -39,6 +40,9 @@ public final class ApiKey {
 
     public String getKeyPrefix() { return keyPrefix; }
     public void setKeyPrefix(String keyPrefix) { this.keyPrefix = keyPrefix; }
+
+    public String getKeyEncrypted() { return keyEncrypted; }
+    public void setKeyEncrypted(String keyEncrypted) { this.keyEncrypted = keyEncrypted; }
 
     public Long getApiId() { return apiId; }
     public void setApiId(Long apiId) { this.apiId = apiId; }

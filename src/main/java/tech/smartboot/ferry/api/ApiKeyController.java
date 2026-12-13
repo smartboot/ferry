@@ -13,6 +13,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
 import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
@@ -32,9 +33,12 @@ import java.util.Map;
  * 密钥安全约定：
  * <ul>
  *   <li>创建时生成 {@code sk_} + 32 字节随机 hex（66 字符）</li>
- *   <li>存储只保留 SHA-256 hash + 展示前缀</li>
- *   <li>完整密钥仅在创建响应中返回一次</li>
- *   <li>列表 / 详情接口永不回显完整密钥</li>
+ *   <li>鉴权存储只依赖 SHA-256 hash + 展示前缀（数据面查 {@code key_hash}，与副本无关）</li>
+ *   <li>创建时另存一份 {@code Crypto}（AES-256-GCM）加密的可回显副本 {@code key_encrypted}，
+ *       与供应商密钥同一套加密口径——供管理台"示例验证"按需解密真实密钥</li>
+ *   <li>完整密钥在创建响应中返回一次；之后的获取走 {@code GET /api-keys/{id}/key}
+ *       （管理台会话鉴权内，解密副本）</li>
+ *   <li>列表 / 详情接口仍不回显完整密钥（列表只给前缀）</li>
  * </ul>
  * <p>
  * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.security.AccessController}）
@@ -139,6 +143,34 @@ public class ApiKeyController {
     }
 
     /**
+     * {@code GET /api/v1/api-keys/{id}/key}：回显完整密钥（解密 key_encrypted 副本）。
+     * <p>
+     * 供管理台"示例验证"用真实消费者密钥生成可运行命令。仅管理台会话可达（AccessController
+     * 守卫）；历史密钥无副本时 key 为 null（哈希不可逆，无法找回），响应附说明。
+     */
+    @RequestMapping(value = "/api-keys/{id}/key", method = RequestMethod.GET)
+    public JSONObject revealKey(@PathParam("id") Long id) {
+        if (apiKeyMapper == null) {
+            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
+        }
+        ApiKey key = apiKeyMapper.selectById(id);
+        if (key == null) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
+        }
+        JSONObject response = new JSONObject();
+        response.put("id", key.getId());
+        response.put("name", key.getName());
+        response.put("status", key.getStatus());
+        if (key.getKeyEncrypted() == null) {
+            response.put("key", null);
+            response.put("message", "该密钥创建于副本留存机制之前，库里只有哈希，完整密钥无法找回。");
+        } else {
+            response.put("key", Crypto.decrypt(key.getKeyEncrypted()));
+        }
+        return response;
+    }
+
+    /**
      * {@code GET /api/v1/api-keys/{id}/grants}：某把 key 的授权关系列表。
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
@@ -200,6 +232,7 @@ public class ApiKeyController {
         String keyPrefix = rawKey.substring(0, 8);
 
         ApiKey key = new ApiKey(name.trim(), keyHash, keyPrefix, apiIds.get(0));
+        key.setKeyEncrypted(Crypto.encrypt(rawKey));
         key.setExpiresAt(body.getString("expiresAt") != null
                 ? java.time.OffsetDateTime.parse(body.getString("expiresAt")) : null);
         apiKeyMapper.insert(key);

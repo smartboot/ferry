@@ -143,8 +143,12 @@ CREATE TABLE IF NOT EXISTS api_keys (
     FOREIGN KEY (api_id) REFERENCES model_apis(id) ON DELETE CASCADE
 );
 
+-- 消费者密钥的可回显副本（AES-256-GCM 加密，与供应商密钥同一套 Crypto）：
+-- 供管理台"示例验证"按需解密取真实密钥；数据面鉴权不依赖此列——仍走 key_hash。
+-- 历史密钥该列为 NULL = 未留存副本，无法回显。
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS key_encrypted VARCHAR(512);
+
 -- 消费者授权关系（对标阿里云"消费者授权"）：一把 key 可授权访问多个 Model API（N:M）。
--- 多选授权的完整集合存在这里；解除授权即时生效（鉴权逐请求查库，不依赖热更新）。
 CREATE TABLE IF NOT EXISTS api_key_grants (
     id              BIGINT AUTO_INCREMENT PRIMARY KEY,
     api_key_id      BIGINT NOT NULL,

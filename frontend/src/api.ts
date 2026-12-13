@@ -514,6 +514,8 @@ export const apiKeysApi = {
     pageSize?: number
   }) => api.get<ListResponse<ApiKey>>(withParams('/api/v1/api-keys', params)),
   create: (body: ApiKeyBody) => api.post<CreateApiKeyResponse>('/api/v1/api-keys', body),
+  /** 回显完整密钥（解密副本；历史密钥无副本返回 key: null） */
+  revealKey: (id: number) => api.get<{ id: number; name: string; status: string; key: string | null; message?: string }>(`/api/v1/api-keys/${id}/key`),
   enable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/enable`),
   disable: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/disable`),
   revoke: (id: number) => api.post<{ message: string }>(`/api/v1/api-keys/${id}/revoke`),

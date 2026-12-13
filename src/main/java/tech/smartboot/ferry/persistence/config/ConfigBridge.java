@@ -239,11 +239,12 @@ public final class ConfigBridge {
                         fallbackMapper.insert(route);
                     }
 
-                    // 3. api-keys → api_keys（hash 存储；明文丢弃）
+                    // 3. api-keys → api_keys（哈希做鉴权；另存加密副本供管理台回显）
                     for (String rawKey : api.apiKeys()) {
                         String hash = KeyHasher.sha256Hex(rawKey);
                         ApiKey key = new ApiKey("imported", hash,
                                 rawKey.substring(0, Math.min(8, rawKey.length())), modelApi.getId());
+                        key.setKeyEncrypted(Crypto.encrypt(rawKey));
                         apiKeyMapper.insert(key);
                     }
                 }
