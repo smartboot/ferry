@@ -380,6 +380,8 @@ export interface ModelApi {
   authEnabled: boolean
   description?: string
   status: string
+  createdAt?: string
+  updatedAt?: string
   models: ApiModel[]
   fallbacks: FallbackRoute[]
 }

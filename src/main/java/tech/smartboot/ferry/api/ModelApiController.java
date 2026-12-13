@@ -439,6 +439,8 @@ public class ModelApiController {
         json.put("authEnabled", api.getAuthEnabled());
         json.put("description", api.getDescription());
         json.put("status", api.getStatus());
+        json.put("createdAt", api.getCreatedAt() != null ? api.getCreatedAt().toString() : null);
+        json.put("updatedAt", api.getUpdatedAt() != null ? api.getUpdatedAt().toString() : null);
 
         if (includeChildren) {
             // models + routes
