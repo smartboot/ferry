@@ -16,7 +16,7 @@ import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.controller.DbConfigReloader;
 import tech.smartboot.ferry.controller.admin.AdminAuthInterceptor;
 import tech.smartboot.ferry.controller.admin.AdminSecured;
-import tech.smartboot.ferry.instance.GatewayProber;
+import tech.smartboot.ferry.instance.GatewayRelay;
 import tech.smartboot.ferry.persistence.config.Crypto;
 import tech.smartboot.ferry.persistence.entity.Provider;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -33,10 +33,10 @@ import java.util.List;
  * 模式判定：feat.yml 配置 {@code feat.mybatis} 时 Feat Cloud 注入 {@code ProviderMapper}（非 null）。
  * YAML 模式下 mapper 为 null：GET 返回 YAML 快照（只读降级），写操作返回 409 MODE_NOT_SUPPORTED。
  * <p>
- * 网关作用域：本网关与被纳管网关共用同一套接口——请求带 {@code gatewayId} 即转发到该网关
- * 的同名 API（GET/DELETE 从查询串绑定，POST/PUT 从 JSON body 绑定，由 Feat 参数绑定的两个
- * 来源决定）。{@code gatewayId == null} 走本地。转发剥离 gatewayId 防递归（见
- * {@link GatewayProber#relayJson}）。
+ * 网关作用域：本网关与被纳管网关共用同一套接口——方法标注 {@link GatewayRelay}，请求带
+ * {@code gatewayId} 即由拦截器转发到该网关的同名 API，方法体只有本地逻辑。gatewayId 的
+ * 取位与 Feat 参数绑定一致：GET/DELETE/无体 POST 走查询串、带 body 的写方法走 JSON body
+ * （转发前剥离防递归）。
  */
 @Controller("api/v1")
 @Interceptors(AdminAuthInterceptor.class)
@@ -53,24 +53,17 @@ public class ProviderController implements AdminSecured {
     @Autowired
     private DbConfigReloader dbConfigReloader;
 
-    /** 网关作用域转发（gatewayId != null 时资源操作发给被纳管实例） */
-    @Autowired
-    private GatewayProber gatewayProber;
-
     // ------------------------------------------------------------------ GET
 
     /**
      * {@code GET /api/v1/providers?name=&status=&gatewayId=}：供应商列表（密钥只露前 4 位）。
      * 带 gatewayId 时返回该被纳管网关的列表。
      */
+    @GatewayRelay(path = "/api/v1/providers", method = "GET")
     @RequestMapping(value = "/providers", method = RequestMethod.GET)
     public JSONObject list(@Param("name") String name,
                            @Param("status") String status,
                            @Param("gatewayId") Long gatewayId) {
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "GET",
-                    GatewayProber.relayQuery("/api/v1/providers", "name", name, "status", status), null);
-        }
         if (providerMapper == null) {
             return yamlSnapshotAsProviders();
         }
@@ -107,11 +100,9 @@ public class ProviderController implements AdminSecured {
     /**
      * {@code GET /api/v1/providers/{id}}：供应商详情。
      */
+    @GatewayRelay(path = "/api/v1/providers/{id}", method = "GET")
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.GET)
     public JSONObject detail(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "GET", "/api/v1/providers/" + id, null);
-        }
         if (providerMapper == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "YAML 模式不支持按 ID 查询供应商");
         }
@@ -127,12 +118,9 @@ public class ProviderController implements AdminSecured {
     /**
      * {@code POST /api/v1/providers}：创建供应商。
      */
+    @GatewayRelay(path = "/api/v1/providers", method = "POST")
     @RequestMapping(value = "/providers", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        Long gatewayId = body.getLong("gatewayId");
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/providers", body);
-        }
         requireDbMode();
         validateCreate(body);
 
@@ -166,12 +154,9 @@ public class ProviderController implements AdminSecured {
      * {@code PUT /api/v1/providers/{id}}：更新供应商。
      * apiKey 为 null 或空字符串时不修改密钥（保留原值）。
      */
+    @GatewayRelay(path = "/api/v1/providers/{id}", method = "PUT")
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
-        Long gatewayId = body.getLong("gatewayId");
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "PUT", "/api/v1/providers/" + id, body);
-        }
         requireDbMode();
         validateUpdate(body);
 
@@ -213,11 +198,9 @@ public class ProviderController implements AdminSecured {
     /**
      * {@code DELETE /api/v1/providers/{id}}：删除供应商（有路由引用时拒绝）。
      */
+    @GatewayRelay(path = "/api/v1/providers/{id}", method = "DELETE")
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "DELETE", "/api/v1/providers/" + id, null);
-        }
         requireDbMode();
 
         Provider existing = providerMapper.selectById(id);
@@ -243,11 +226,9 @@ public class ProviderController implements AdminSecured {
     /**
      * {@code POST /api/v1/providers/{id}/enable}
      */
+    @GatewayRelay(path = "/api/v1/providers/{id}/enable", method = "POST")
     @RequestMapping(value = "/providers/{id}/enable", method = RequestMethod.POST)
     public JSONObject enable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/providers/" + id + "/enable", null);
-        }
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {
@@ -264,11 +245,9 @@ public class ProviderController implements AdminSecured {
     /**
      * {@code POST /api/v1/providers/{id}/disable}
      */
+    @GatewayRelay(path = "/api/v1/providers/{id}/disable", method = "POST")
     @RequestMapping(value = "/providers/{id}/disable", method = RequestMethod.POST)
     public JSONObject disable(@PathParam("id") Long id, @Param("gatewayId") Long gatewayId) {
-        if (gatewayId != null) {
-            return gatewayProber.relayJson(gatewayId, "POST", "/api/v1/providers/" + id + "/disable", null);
-        }
         requireDbMode();
         Provider existing = providerMapper.selectById(id);
         if (existing == null) {
@@ -397,7 +376,4 @@ public class ProviderController implements AdminSecured {
         this.dbConfigReloader = dbConfigReloader;
     }
 
-    public void setGatewayProber(GatewayProber gatewayProber) {
-        this.gatewayProber = gatewayProber;
-    }
 }

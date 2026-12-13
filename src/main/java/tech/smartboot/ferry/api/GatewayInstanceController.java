@@ -32,9 +32,9 @@ import java.util.List;
  *   <li>远程触发实例配置热更新（POST {id}/reload，透传远端 /admin/reload 响应）。</li>
  * </ul>
  * 被纳管实例的<b>资源维护</b>不再有独立端点：本网关与被纳管网关共用同一套
- * {@code /api/v1/*} 资源接口，请求带 {@code gatewayId} 时由资源 Controller 转发
- * （见 {@link GatewayProber#relayJson}）。纳管是纯管理面数据：不进 FerryConfig 快照、
- * 不触发本地热更新（实例不是上游 provider，与数据面路由无关）。
+ * {@code /api/v1/*} 资源接口，请求带 {@code gatewayId} 时由 {@link tech.smartboot.ferry.instance.GatewayRelay}
+ * 标注的绑定拦截器转发（见 {@link GatewayProber#relayJson}）。纳管是纯管理面数据：
+ * 不进 FerryConfig 快照、不触发本地热更新（实例不是上游 provider，与数据面路由无关）。
  * <p>
  * adminKey 与 provider 的 api-key 同一口径：AES-256-GCM 加密落库、接口层永不回显、
  * 更新时留空不覆盖（COALESCE）。

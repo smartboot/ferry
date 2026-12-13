@@ -137,6 +137,11 @@
                     <target>${maven.compiler.target}</target>
                     <encoding>UTF-8</encoding>
                     <!--
+                      形参名写入字节码（MethodParameters 属性）：GatewayRelayInterceptor 运行期按
+                      参数名定位 gatewayId / 路径占位 / 查询参数——参数名是网关转发协议的一部分。
+                    -->
+                    <parameters>true</parameters>
+                    <!--
                       feat-cloud-aot 的 jar 里没有 META-INF/services 注册文件，
                       只靠 classpath 自动发现不会触发。这里点名处理器，才能生成 *CloudService。
                     -->
