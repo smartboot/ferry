@@ -1,4 +1,4 @@
-package tech.smartboot.ferry.persistence.config;
+package tech.smartboot.ferry.security;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;

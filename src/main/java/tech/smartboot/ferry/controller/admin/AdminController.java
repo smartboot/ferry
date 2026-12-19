@@ -44,7 +44,7 @@ import java.util.ArrayList;
  * 纯 200+值的端点（usage/status/config/metrics/reload）直接用 {@code @RequestMapping}
  * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（reload 校验失败）
  * 通过 {@link HttpException} 表达（框架渲染为带状态码的错误响应）。
- * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.security.AccessController}
+ * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.controller.AccessController}
  * （登录会话 Cookie 或 Bearer 管理密钥，无凭证 401）——本类不持有任何鉴权逻辑。
  * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）；原 RouterHandler
  * 形态的 console 静态页已随 console.html 一并移除（React 管理台取代）。

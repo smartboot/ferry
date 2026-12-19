@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.instance;
+package tech.smartboot.ferry.admin;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -21,7 +21,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
-import tech.smartboot.ferry.persistence.config.Crypto;
+import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.persistence.entity.GatewayInstance;
 import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
 

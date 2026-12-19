@@ -1,4 +1,4 @@
-package tech.smartboot.ferry.api;
+package tech.smartboot.ferry.controller.api;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -11,7 +11,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
-import tech.smartboot.ferry.controller.DbConfigReloader;
+import tech.smartboot.ferry.admin.DbConfigReloader;
 import tech.smartboot.ferry.persistence.entity.Model;
 import tech.smartboot.ferry.persistence.entity.ModelPrice;
 import tech.smartboot.ferry.persistence.entity.Provider;
@@ -27,7 +27,7 @@ import java.util.List;
  * <p>
  * 路由前缀：{@code /api/v1/models} 与 {@code /api/v1/model-prices}。
  * <p>
- * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.security.AccessController}）
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.AccessController}）
  * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")

@@ -23,12 +23,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <!--
-          基线：Controller 返回 RouterHandler（数据面入口 /*）需要 2.4.3+，
-          2.4.2 会把 RouterHandler 当普通对象序列化。
-          当前用 2.4.3-SNAPSHOT（本地 mvn install），2.4.3 正式版发布后改回正式号。
-        -->
-        <feat.version>2.4.3-SNAPSHOT</feat.version>
+        <feat.version>2.5.0</feat.version>
         <fastjson2.version>2.0.64</fastjson2.version>
         <snakeyaml.version>2.3</snakeyaml.version>
         <mybatis.version>3.5.16</mybatis.version>

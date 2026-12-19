@@ -1,4 +1,4 @@
-package tech.smartboot.ferry.api;
+package tech.smartboot.ferry.controller.admin;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -10,8 +10,8 @@ import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.ferry.instance.GatewayProber;
-import tech.smartboot.ferry.persistence.config.Crypto;
+import tech.smartboot.ferry.admin.GatewayProber;
+import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.persistence.entity.GatewayInstance;
 import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
 
@@ -21,7 +21,7 @@ import java.util.List;
  * 网关实例纳管 API（DB 模式专属端点）。
  * <p>
  * 路由前缀：{@code /admin/gateway-instances}——<b>管理台专属面</b>（仅会话鉴权，
- * Bearer 不放行，见 {@link tech.smartboot.ferry.security.AccessController}）：实例
+ * Bearer 不放行，见 {@link tech.smartboot.ferry.controller.AccessController}）：实例
  * 登记是管理台自身的生命周期数据，不属于对外承诺的公开 OpenAPI 契约，可随管理台
  * 演化自由调整。
  * <p>

@@ -1,4 +1,4 @@
-package tech.smartboot.ferry.persistence.config;
+package tech.smartboot.ferry.persistence;
 
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -9,7 +9,8 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.ServiceConfig;
-import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.security.Crypto;
+import tech.smartboot.ferry.security.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 

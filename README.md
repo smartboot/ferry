@@ -295,14 +295,19 @@ ferry/
 │   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
-│   ├── controller/           # HTTP 入口（ModelApiHandler）、管理面（admin/）、路由装配（RouterTable）
+│   ├── controller/           # Web 层：全部 @Controller 与数据面入口装配
+│   │   ├── api/              # 管理台 CRUD（/api/v1：providers、models、model-apis、api-keys）
+│   │   └── admin/            # 管理面端点（/admin：观测、网关实例纳管）
 │   ├── forward/              # Forwarder：候选执行状态机（重试、取消、响应回写）
-│   ├── route/                # RoutePlanner（模型 → 有序候选计划）
-│   ├── config/               # 配置模型与 YAML 加载校验
-│   ├── metrics/              # UsageMetrics（用量与延迟统计）、KeyHasher（审计指纹）
+│   ├── route/                # RoutePlanner（模型 → 有序候选计划，纯内存）
+│   ├── config/               # 配置快照模型与 YAML 加载校验
+│   ├── admin/                # 管理面运行时 Bean（DbConfigReloader 热更新、GatewayProber 探活）
+│   ├── metrics/              # UsageMetrics（用量与延迟统计）、ModelPrices（单价快照）
+│   ├── security/             # KeyHasher（审计指纹）、Crypto（密钥加解密）
 │   ├── protocol/             # 协议常量、接线表（Wire）、Responder（协议响应写出）
 │   ├── protocol/adapter/     # 跨协议转换（MessageConverter、StreamRelay）
-│   └── provider/             # ProviderConnection、ProviderRegistry
+│   ├── provider/             # ProviderConnection、ProviderRegistry
+│   └── persistence/          # ConfigBridge（DB ↔ 快照）、entity/、mapper/
 ├── src/main/resources/feat.yaml
 ├── conf/ferry.yaml           # 业务配置示例
 ├── Dockerfile

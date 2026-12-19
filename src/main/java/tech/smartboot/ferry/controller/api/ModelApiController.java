@@ -1,4 +1,4 @@
-package tech.smartboot.ferry.api;
+package tech.smartboot.ferry.controller.api;
 
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -14,7 +14,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.config.ModelApiConfig;
-import tech.smartboot.ferry.controller.DbConfigReloader;
+import tech.smartboot.ferry.admin.DbConfigReloader;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -34,7 +34,7 @@ import java.util.List;
  * </ul>
  * 创建/更新采用整体提交语义：先删旧子资源，再插新子资源。
  * <p>
- * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.security.AccessController}）
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.AccessController}）
  * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")
@@ -419,12 +419,12 @@ public class ModelApiController {
      *   <li>{@code "modelId": 3}——直接引用目录 id（脚本/API 兼容口径）。</li>
      * </ul>
      * 都缺省 = 透传（null，沿用请求模型名）。与 YAML 种子导入同一解析规则
-     * （{@link tech.smartboot.ferry.persistence.config.ConfigBridge#upstreamModelId}）。
+     * （{@link tech.smartboot.ferry.persistence.ConfigBridge#upstreamModelId}）。
      */
     private static Long routeModelId(ModelMapper modelMapper, JSONObject entry) {
         String modelName = entry.getString("model");
         if (modelName != null && !modelName.trim().isEmpty()) {
-            return tech.smartboot.ferry.persistence.config.ConfigBridge.upstreamModelId(
+            return tech.smartboot.ferry.persistence.ConfigBridge.upstreamModelId(
                     modelMapper, entry.getLong("providerId"), modelName.trim());
         }
         return entry.getLong("modelId");

@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.controller;
+package tech.smartboot.ferry.admin;
 
 import org.apache.ibatis.session.SqlSessionFactory;
 import tech.smartboot.feat.cloud.annotation.Autowired;
@@ -12,7 +12,8 @@ import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.ferry.config.AdminConfig;
 import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
-import tech.smartboot.ferry.persistence.config.ConfigBridge;
+import tech.smartboot.ferry.controller.RouterTable;
+import tech.smartboot.ferry.persistence.ConfigBridge;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.nio.file.Files;

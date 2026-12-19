@@ -16,6 +16,8 @@
 >
 > **2026-12-06 包结构重排**：`core/` 解散——`core/config` → `config/`、`core/route` → `route/`（`ModelRouter` 更名 `RoutePlanner`，与 feat `Router`、`RouterTable` 彻底区分）；`controller/forward/` 提升为顶层 `forward/`（转发执行引擎不嵌在入口层下）；`Responder` 移入 `protocol/`、`KeyHasher` 移入 `metrics/`。`controller/` 现只含 HTTP 入口（`GatewayController`、`ModelApiHandler`、`admin/`）与路由装配 `RouterTable`。§2–§7 历史段落中的旧类名/包名按此对照。
 >
+> **2026-12-19 包结构重排（对齐阿里巴巴 Java 规范的 Web 层收口）**：类名、Bean 名、mapper 接口名与行为全部不变，仅移动包位置——`api/` 5 个管理台 CRUD 控制器 → `controller/api/`（`GatewayInstanceController` 挂 `/admin` 前缀，归 `controller/admin/`）；`security/AccessController`（登录/会话守卫/网关中继拦截器）→ `controller/`；`controller/DbConfigReloader`、`instance/GatewayProber` → 新建 `admin/`（管理面运行时 Bean，非 Controller）；`metrics/KeyHasher`、`persistence/config/Crypto` → `security/`（凭证加密/哈希工具）；`persistence/config/ConfigBridge` → `persistence/`。`api/`、`instance/`、`persistence/config/` 目录删除。包私有耦合对（`RouterTable`↔`ModelApiHandler`、`ConfigLoader`↔`FerryConfig.populate`、`ProviderRegistry`↔`ProviderConnection`、`Forwarder`↔`ForwardContext`）同包不动；`route/` 保持纯内存零网络依赖。所有 @Bean 显式名与 mapper 包路径（`mybatis-config.xml`）不变，`mvn clean package` 后真实进程冒烟全过。
+>
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论

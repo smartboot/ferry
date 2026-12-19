@@ -18,7 +18,7 @@ import tech.smartboot.ferry.forward.Forwarder;
 import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.metrics.KeyHasher;
+import tech.smartboot.ferry.security.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.ApiKey;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;

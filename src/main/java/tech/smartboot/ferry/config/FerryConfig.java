@@ -10,7 +10,7 @@ import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.Value;
-import tech.smartboot.ferry.persistence.config.ConfigBridge;
+import tech.smartboot.ferry.persistence.ConfigBridge;
 
 import java.nio.file.Paths;
 import java.util.ArrayList;
