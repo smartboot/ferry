@@ -27,7 +27,7 @@ import java.util.List;
  * <p>
  * 路由前缀：{@code /api/v1/models} 与 {@code /api/v1/model-prices}。
  * <p>
- * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.AuthController}）
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.api.ApiInterceptor}）
  * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")

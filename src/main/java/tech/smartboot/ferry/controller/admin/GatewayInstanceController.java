@@ -21,7 +21,7 @@ import java.util.List;
  * 网关实例纳管 API（DB 模式专属端点）。
  * <p>
  * 路由前缀：{@code /admin/gateway-instances}——<b>管理台专属面</b>（仅会话鉴权，
- * Bearer 不放行，见 {@link tech.smartboot.ferry.controller.AuthController}）：实例
+ * Bearer 不放行，见 {@link tech.smartboot.ferry.controller.admin.AdminInterceptor}）：实例
  * 登记是管理台自身的生命周期数据，不属于对外承诺的公开 OpenAPI 契约，可随管理台
  * 演化自由调整。
  * <p>

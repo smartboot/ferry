@@ -87,7 +87,7 @@ export function SettingsPage() {
             </Row>
             <Row label="凭证">ferry.yaml 的 admin.api-keys（登录时校验，浏览器不保存）</Row>
             <Row label="鉴权范围">
-              公开面（五类资源/status/reload/metrics）：会话或 Bearer；管理台专属（usage/config/logs/gateway-instances）：仅会话
+              /admin 全部：仅登录会话；/api/v1 资源接口：Authorization 优先（服务间/脚本），未传回落会话
             </Row>
             <Row label="有效期">空闲超时（feat.yaml server.session.timeout）</Row>
             <div className="pt-1">

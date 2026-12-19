@@ -30,7 +30,7 @@ import java.util.List;
  * YAML 模式下 mapper 为 null：GET 返回 YAML 快照（只读降级），写操作返回 409 MODE_NOT_SUPPORTED。
  * <p>
  * 网关作用域：本网关与被纳管网关共用同一套接口——路由级拦截器（
- * {@link tech.smartboot.ferry.controller.AuthController}）按查询串 {@code gatewayId}
+ * {@link tech.smartboot.ferry.controller.api.ApiInterceptor}）按查询串 {@code gatewayId}
  * 整请求转发到该网关的同名 API；本类方法签名与网关转发无关，只有本地逻辑。
  */
 @Controller("api/v1")

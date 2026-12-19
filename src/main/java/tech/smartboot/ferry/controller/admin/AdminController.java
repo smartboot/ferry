@@ -39,13 +39,13 @@ import java.util.Set;
 import java.util.ArrayList;
 
 /**
- * 管理面端点：用量、指标、状态、配置视图、热更新。只读旁路——不参与数据面转发。
+ * 管理面端点：用量、状态、配置视图、热更新。只读旁路——不参与数据面转发。
  * <p>
- * 纯 200+值的端点（usage/status/config/metrics/reload）直接用 {@code @RequestMapping}
+ * 纯 200+值的端点（usage/status/config/reload）直接用 {@code @RequestMapping}
  * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（reload 校验失败）
  * 通过 {@link HttpException} 表达（框架渲染为带状态码的错误响应）。
- * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.controller.AuthController}
- * （登录会话 Cookie 或 Bearer 管理密钥，无凭证 401）——本类不持有任何鉴权逻辑。
+ * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.controller.admin.AdminInterceptor}
+ * （必须登录会话，Bearer 不放行，无凭证 401）——本类不持有任何鉴权逻辑。
  * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）；原 RouterHandler
  * 形态的 console 静态页已随 console.html 一并移除（React 管理台取代）。
  * <p>
@@ -81,14 +81,6 @@ public class AdminController {
     public JSONObject logs(@Param("limit") Integer limit) {
         int effective = limit == null ? 50 : Math.max(1, Math.min(200, limit));
         return usageMetrics.recentRequests(effective);
-    }
-
-    /**
-     * {@code GET /admin/metrics}：Prometheus 文本视图（String 返回 → text/plain）。
-     */
-    @RequestMapping(value = "/metrics", method = RequestMethod.GET)
-    public String metrics() {
-        return usageMetrics.prometheus();
     }
 
     /**

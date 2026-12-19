@@ -103,7 +103,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
 | 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`；fail-closed（未配 key = 整体关闭） |
 | 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 换 Cookie，未登录 401 退出到登录页） |
-| 管理 REST API | 公开面：`/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/status|reload|metrics`（纳管通道）；登录会话 Cookie 或 `Authorization: Bearer` 管理密钥（未授权 401）；管理台专属端点（usage/config/logs/gateway-instances）仅会话鉴权、不进公开契约 |
+| 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/*` 治理端点；鉴权：`/admin` 仅登录会话，`/api/v1` 优先 `Authorization: Bearer`（未传回落会话）（未授权 401） |
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
 | 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
@@ -179,13 +179,16 @@ curl http://localhost:8080/ant/v1/messages \
 ## 管理面
 
 在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则无法登录，管理面请求 401）。
-接口分两个面——**公开面**（契约稳定，供脚本/Prometheus/其他管理台纳管）与
-**管理台专属面**（浏览器专用，可随管理台演化，不进公开契约）。鉴权两种形态：管理台
-浏览器登录会话（`POST /login` 用管理密钥换取 `FEAT_SESSION` Cookie，空闲超时
-feat.yaml `server.session.timeout`，默认 30 分钟）或请求头
-`Authorization: Bearer <管理密钥>`（服务间调用/脚本，管理台专属面不接受 Bearer）：
+两个接口面与各自的鉴权语义：
 
-**公开面**：
+- **`/admin/*`（治理面）**：必须持有登录会话（`POST /login` 用管理密钥换取
+  `FEAT_SESSION` Cookie，空闲超时 feat.yaml `server.session.timeout`，默认 30 分钟）；
+  Bearer 不放行——泄漏的管理密钥换不到任何 `/admin` 数据。纳管探活同样走远程
+  `POST /login` 换会话后再访问。
+- **`/api/v1/*`（控制面资源接口）**：优先看 `Authorization: Bearer <管理密钥>`
+  （服务间调用/脚本），未传该头时回落登录会话（浏览器管理台）。
+
+**`/api/v1` 资源接口**：
 
 | 端点 | 说明 |
 |---|---|
@@ -193,25 +196,29 @@ feat.yaml `server.session.timeout`，默认 30 分钟）或请求头
 | `/api/v1/models`、`/api/v1/model-prices` | 模型目录与单价区间 CRUD |
 | `/api/v1/model-apis` | 入口路由 CRUD（整体提交） |
 | `/api/v1/api-keys`（含 grants/batch 族） | 消费者密钥与授权关系 |
-| `GET /admin/status` | 运行状态（纳管探活消费） |
-| `POST /admin/reload` | 热更新配置（响应带变更摘要） |
-| `GET /admin/metrics` | Prometheus 文本格式 |
-| `GET /healthz`、`GET /readyz` | 健康检查（无鉴权） |
+| `GET /api/v1/metrics` | Prometheus 文本格式（Bearer 抓取） |
 
-**管理台专属面**（仅会话鉴权）：
+**`/admin/*`（仅登录会话）**：
 
 | 端点 | 说明 |
 |---|---|
-| `POST /login` | 管理密钥换会话 Cookie（body `{"key": "..."}`）；密钥错误 401 |
-| `POST /logout` | 使当前会话失效 |
-| `GET /admin/usage`、`/admin/config`、`/admin/logs` | 控制台页面数据 |
+| `GET /admin/status` | 运行状态（纳管探活消费，探活方先远程登录换会话） |
+| `POST /admin/reload` | 热更新配置（响应带变更摘要） |
+| `GET /admin/usage`、`/admin/config`、`/admin/logs` | 管理台页面数据 |
 | `GET/POST /admin/gateway-instances`（+`/{id}`、`probe`、`reload`） | 网关实例纳管登记 |
+| `GET /healthz`、`GET /readyz` | 健康检查（无鉴权） |
+| `POST /login`、`POST /logout` | 会话生命周期 |
 
 ```bash
-# 用量
-curl -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/admin/usage
+# 登录换会话 Cookie（/admin 全部端点只认会话）
+curl -c cookies.txt -X POST -H 'Content-Type: application/json' \
+  -d '{"key": "sk-ferry-admin-0001"}' http://localhost:8080/login
+# 用量（凭 Cookie）
+curl -b cookies.txt http://localhost:8080/admin/usage
 # 热更新（改完 conf/ferry.yaml 之后）
-curl -X POST -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/admin/reload
+curl -b cookies.txt -X POST http://localhost:8080/admin/reload
+# /api/v1 资源接口可用 Bearer（优先看 Authorization）
+curl -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/api/v1/providers
 ```
 
 ## 容器运行

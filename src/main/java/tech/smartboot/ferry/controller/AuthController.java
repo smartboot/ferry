@@ -6,63 +6,31 @@
 
 package tech.smartboot.ferry.controller;
 
-import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Controller;
-import tech.smartboot.feat.cloud.annotation.InterceptorMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.core.server.HttpRequest;
-import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.feat.router.Interceptor;
-import tech.smartboot.ferry.config.AdminConfig;
-import tech.smartboot.ferry.admin.GatewayProber;
 import tech.smartboot.ferry.provider.ProviderRegistry;
-
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.Charset;
-import java.security.MessageDigest;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
+import tech.smartboot.ferry.security.AdminAuth;
 
 /**
- * 管理台访问边界：登录会话 + 网关作用域转发（两个路由级拦截器 + 登录端点，均以
- * {@code @InterceptorMapping} 声明式注册）。
- * <p>
- * <b>接口分界（公开 OpenAPI 面 vs 管理台专属面）</b>：
- * <ul>
- *   <li><b>公开面</b>（契约稳定，供脚本/Prometheus/其他管理台）：五类资源
- *       {@code /api/v1/*}（含 {@code ?gatewayId=} 转发协议）、{@code /admin/status}、
- *       {@code /admin/reload}、{@code /admin/metrics}、
- *       healthz/readyz——Bearer 管理密钥或会话双通道。</li>
- *   <li><b>管理台专属面</b>（浏览器专用，可随管理台演化自由调整，不进公开契约）：
- *       {@code /login}、{@code /logout}、{@code /admin/usage|config|logs}、
- *       {@code /admin/gateway-instances*}——<b>仅会话</b>，Bearer 不放行（泄漏的
- *       管理密钥换不到这些页面数据）。</li>
- * </ul>
+ * 登录会话端点（{@code POST /login} / {@code POST /logout}）。管理面的鉴权拦截器
+ * 已分包就近声明：{@code /admin} 面（仅会话）在
+ * {@link tech.smartboot.ferry.controller.admin.AdminInterceptor}，
+ * {@code /api/v1} 面（Authorization 优先、未传回落会话）与网关作用域转发在
+ * {@link tech.smartboot.ferry.controller.api.ApiInterceptor}——密钥比对口径
+ * 三方共用 {@link AdminAuth}。
  * <p>
  * <b>会话模型</b>：浏览器用 ferry.yaml {@code admin.api-keys} 中的管理密钥在
  * {@code POST /login} 换取服务端会话（Feat 框架 Router 自带的
  * {@code LocalSessionManager}，Cookie {@code FEAT_SESSION} HttpOnly，空闲超时
  * feat.yaml {@code server.session.timeout}），此后请求凭 Cookie 访问；管理密钥
- * 不再落浏览器 localStorage。无会话且无有效 Bearer 的请求一律 401（JSON 错误体），
- * 前端收到后退出到登录界面。服务间调用（{@link GatewayProber} 探活 /
- * 转发）继续走 {@code Authorization: Bearer <admin-key>}——守卫对公开面放行 Bearer。
- * <p>
- * <b>链序契约（两个拦截器必须同类且 {@link #sessionGuard()} 先声明）</b>：拦截器链
- * 顺序 = {@code router.addInterceptors} 注册顺序，同类内按方法声明顺序生成。若转发
- * 拦截器先执行，未登录请求只要带上查询串 {@code gatewayId} 就会被整请求转发（转发
- * 时由本服务注入远端 admin key），远端必然鉴权通过——管理面被绕开。守卫在前即可
- * 杜绝：先验会话/Bearer，再允许转发。
- * <p>
- * 守卫不拦截：{@code /login}、{@code /logout}（模式不覆盖）、{@code /healthz}、
- * {@code /readyz}、数据面（model-apis 的 base-path）与静态资源（登录页可加载）。
+ * 不再落浏览器 localStorage。无会话且无有效凭证的请求一律 401（JSON 错误体），
+ * 前端收到后退出到登录界面。
  * <p>
  * 会话存进程内存：重启后失效需重新登录（多实例不共享；需要时 feat 提供 Redis
  * session）。登录无速率限制（限流能力已整体移除，与管理面现状一致）。
@@ -70,23 +38,8 @@ import java.util.concurrent.CompletableFuture;
 @Controller
 public class AuthController {
 
-    private static final Charset UTF8 = Charset.forName("UTF-8");
-    /** 会话里的登录标记（会话存在即视为已登录，标记为将来非管理员会话预留判别）。 */
-    private static final String SESSION_ADMIN = "admin";
-    /**
-     * 管理台专属端点前缀（拦截模式集表达不了例外，在守卫里逐一判断）：这些路径
-     * 只认会话、不放行 Bearer。公开面其余路径维持双通道。
-     */
-    private static final String[] SESSION_ONLY_PREFIXES = {
-            "/admin/usage", "/admin/config", "/admin/logs", "/admin/gateway-instances",
-    };
-
     @Autowired
     private ProviderRegistry providerRegistry;
-    @Autowired
-    private GatewayProber gatewayProber;
-
-    // ------------------------------------------------------------------ 登录端点
 
     /**
      * {@code POST /login}（JSON body {@code {"key": "..."}}）：校验管理密钥，
@@ -99,11 +52,12 @@ public class AuthController {
     @RequestMapping(value = "/login", method = RequestMethod.POST)
     public JSONObject login(Context ctx, JSONObject body) {
         String key = body == null ? null : body.getString("key");
-        if (key == null || key.trim().isEmpty() || !keyMatches(key)) {
+        if (key == null || key.trim().isEmpty()
+                || !AdminAuth.keyMatches(providerRegistry.config().admin(), key)) {
             throw new HttpException(HttpStatus.UNAUTHORIZED, "管理密钥错误或管理面未启用");
         }
         // 常量时间比对通过：此刻才创建会话（Set-Cookie 由框架在创建时刻下发）
-        ctx.session().put(SESSION_ADMIN, "1");
+        ctx.session().put(AdminAuth.SESSION_ADMIN, "1");
         JSONObject json = new JSONObject();
         json.put("success", true);
         return json;
@@ -121,215 +75,9 @@ public class AuthController {
         return json;
     }
 
-    // ------------------------------------------------------------------ 路由级拦截器（声明顺序即链序）
-
-    /**
-     * 管理台会话守卫：{@code /admin/*} 与 {@code /api/v1/*}。
-     * 放行顺序：管理台专属端点（仅会话）→ 公开面（Bearer 或会话）；其余 401。
-     * <p>
-     * 必须声明在 {@link #gatewayRelay()} 之前（链序契约见类注释）。
-     */
-    @InterceptorMapping({"/admin", "/admin/*", "/api/v1", "/api/v1/*"})
-    public Interceptor sessionGuard() {
-        return (context, future, chain) -> {
-            HttpRequest request = context.Request;
-            if (sessionOnly(request.getRequestURI())) {
-                if (context.session().get(SESSION_ADMIN) != null) {
-                    chain.proceed(context, future);
-                } else {
-                    unauthorized(context);
-                }
-                return;
-            }
-            if (authorized(request) || context.session().get(SESSION_ADMIN) != null) {
-                chain.proceed(context, future);
-                return;
-            }
-            unauthorized(context);
-        };
-    }
-
-    /** 管理台专属端点判定：前缀命中（含子路径，尾斜杠/精确两种形态）。 */
-    private static boolean sessionOnly(String uri) {
-        for (String prefix : SESSION_ONLY_PREFIXES) {
-            if (uri.equals(prefix) || uri.startsWith(prefix + "/")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 网关作用域转发的路由级拦截器（自 {@code GatewayRelayController} 迁入，逻辑不变）。
-     * <p>
-     * 本网关与被纳管网关共用同一套 {@code /api/v1} 资源接口：请求查询串带 {@code gatewayId}
-     * 时，把<b>整个请求</b>（方法 + 路径 + 其余查询参数 + JSON body）原样转发到该网关的同名
-     * API，远端 200 响应写回客户端；不带 gatewayId 时 {@code chain.proceed()} 进本地
-     * Controller——资源方法对转发零感知（无网关相关签名参数与分支）。
-     * <p>
-     * 路径白名单即 {@code @InterceptorMapping} 的模式集（与前端 RELAYABLE_PREFIXES 同口径，
-     * 五类资源及其子路径）。本地路径不读 body（流一次性）；转发路径独占消费 body，之后不
-     * proceed，本地 handler 不会执行。转发是同步阻塞调用（最长 30s，与管理面既有转发同
-     * 口径）。转发异常抛 {@code HttpException}，由框架统一渲染错误页（404 实例不存在 /
-     * 502 不可达 / 远端业务错误按原状态码透传——见 {@link GatewayProber#relayJson}）。
-     */
-    @InterceptorMapping({
-            "/api/v1/providers", "/api/v1/providers/*",
-            "/api/v1/models", "/api/v1/models/*",
-            "/api/v1/model-apis", "/api/v1/model-apis/*",
-            "/api/v1/api-keys", "/api/v1/api-keys/*",
-            "/api/v1/model-prices", "/api/v1/model-prices/*",
-    })
-    public Interceptor gatewayRelay() {
-        return (context, future, chain) -> {
-            HttpRequest request = context.Request;
-            String gatewayIdText = queryValue(request, "gatewayId");
-            if (gatewayIdText == null || gatewayIdText.isEmpty()) {
-                chain.proceed(context, future);
-                return;
-            }
-            long gatewayId;
-            try {
-                gatewayId = Long.parseLong(gatewayIdText.trim());
-            } catch (NumberFormatException e) {
-                throw new HttpException(HttpStatus.BAD_REQUEST,
-                        "gatewayId 必须是网关实例 id: " + gatewayIdText);
-            }
-            JSONObject json = gatewayProber.relayJson(gatewayId, request.getMethod(),
-                    targetPath(request), readBody(request));
-            byte[] bytes = json == null ? "null".getBytes(UTF8) : json.toString().getBytes(UTF8);
-            context.Response.setHttpStatus(200, "OK");
-            context.Response.setHeader("Content-Type", "application/json");
-            context.Response.setContentLength(bytes.length);
-            context.Response.write(bytes);
-            // 不 proceed：本地 handler 不执行；Router 在拦截器返回后完成请求 Future
-        };
-    }
-
-    // ------------------------------------------------------------------ 鉴权与 401 响应
-
-    /**
-     * admin key 校验（守卫入口，读请求头）：Bearer 管理密钥有效 → true。
-     * 服务间调用（GatewayProber 探活 / 转发）走这条通道。
-     * 管理面未启用直接 false（fail-closed）。
-     */
-    private boolean authorized(HttpRequest request) {
-        AdminConfig admin = providerRegistry.config().admin();
-        if (!admin.enabled()) {
-            return false;
-        }
-        String token = bearer(request.getHeader("Authorization"));
-        if (token.isEmpty()) {
-            return false;
-        }
-        return keyMatches(admin, token);
-    }
-
-    /**
-     * 密钥比对：常量时间比较（与管理面密钥数同量级的比较，无计时泄露）。
-     * 登录（body 里的密钥）与守卫（Bearer）共用同一把钥匙。
-     */
-    private boolean keyMatches(String key) {
-        return keyMatches(providerRegistry.config().admin(), key);
-    }
-
-    private static boolean keyMatches(AdminConfig admin, String token) {
-        byte[] supplied = token.getBytes(UTF8);
-        for (String key : admin.apiKeys()) {
-            if (MessageDigest.isEqual(key.getBytes(UTF8), supplied)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String bearer(String authorization) {
-        if (authorization == null) {
-            return "";
-        }
-        String v = authorization.trim();
-        if (v.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return v.substring(7).trim();
-        }
-        return v;
-    }
-
-    /**
-     * 401 短路：JSON 错误体（前端 request() 解析 message 后统一退出到登录界面）。
-     * 不 proceed——Router 在拦截器返回后完成请求 Future。
-     */
-    private static void unauthorized(Context context) throws IOException {
-        byte[] bytes = "{\"message\":\"未登录或会话已过期\"}".getBytes(UTF8);
-        context.Response.setHttpStatus(HttpStatus.UNAUTHORIZED);
-        context.Response.setHeader("Content-Type", "application/json");
-        context.Response.setContentLength(bytes.length);
-        context.Response.write(bytes);
-    }
-
-    // ------------------------------------------------------------------ 转发辅助（迁入）
-
-    /**
-     * 重建转发目标：原路径 + 除 gatewayId 外的查询参数（值 URL 编码）。
-     * 不直接透传原始查询串——gatewayId 必须剥掉，远端方法收到它会再次转发成递归。
-     */
-    private static String targetPath(HttpRequest request) {
-        Map<String, String[]> parameters = request.getParameters();
-        StringBuilder path = new StringBuilder(request.getRequestURI());
-        String sep = "?";
-        for (Map.Entry<String, String[]> entry : parameters.entrySet()) {
-            if ("gatewayId".equals(entry.getKey())) {
-                continue;
-            }
-            for (String value : entry.getValue()) {
-                path.append(sep).append(entry.getKey()).append('=').append(urlEncode(value));
-                sep = "&";
-            }
-        }
-        return path.toString();
-    }
-
-    /** 查询串单值（多值取第一个）。 */
-    private static String queryValue(HttpRequest request, String name) {
-        String[] values = request.getParameters().get(name);
-        return values == null || values.length == 0 ? null : values[0];
-    }
-
-    /**
-     * 读取完整 JSON body（无 body / 非 JSON 返回 null）。只在转发路径调用——
-     * 流一次性，读完即消费，本地路径由 {@code chain.proceed} 前的早返回保证不受影响。
-     */
-    private static JSONObject readBody(HttpRequest request) throws IOException {
-        String contentType = request.getContentType();
-        if (request.getContentLength() <= 0 || contentType == null
-                || !contentType.startsWith("application/json")) {
-            return null;
-        }
-        InputStream in = request.getInputStream();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int read;
-        while ((read = in.read(buffer)) > 0) {
-            out.write(buffer, 0, read);
-        }
-        return JSON.parseObject(out.toByteArray());
-    }
-
-    /** Java 8 口径的 URL 编码：form 编码的 + 换回 %20。 */
-    private static String urlEncode(String value) {
-        try {
-            return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");
-        } catch (java.io.UnsupportedEncodingException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
 
     public void setProviderRegistry(ProviderRegistry providerRegistry) {
         this.providerRegistry = providerRegistry;
-    }
-
-    public void setGatewayProber(GatewayProber gatewayProber) {
-        this.gatewayProber = gatewayProber;
     }
 }

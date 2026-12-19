@@ -41,7 +41,7 @@ import java.util.Map;
  *   <li>列表 / 详情接口仍不回显完整密钥（列表只给前缀）</li>
  * </ul>
  * <p>
- * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.AuthController}）
+ * 网关作用域：路由级拦截器（{@link tech.smartboot.ferry.controller.api.ApiInterceptor}）
  * 按查询串 {@code gatewayId} 整请求转发到被纳管网关的同名 API；本类只有本地逻辑。
  */
 @Controller("api/v1")
@@ -145,7 +145,7 @@ public class ApiKeyController {
     /**
      * {@code GET /api/v1/api-keys/{id}/key}：回显完整密钥（解密 key_encrypted 副本）。
      * <p>
-     * 供管理台"示例验证"用真实消费者密钥生成可运行命令。仅管理台会话可达（AuthController
+     * 供管理台"示例验证"用真实消费者密钥生成可运行命令。仅管理台会话可达（AdminInterceptor
      * 守卫）；历史密钥无副本时 key 为 null（哈希不可逆，无法找回），响应附说明。
      */
     @RequestMapping(value = "/api-keys/{id}/key", method = RequestMethod.GET)
