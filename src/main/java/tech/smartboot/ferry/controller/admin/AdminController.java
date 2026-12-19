@@ -18,7 +18,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.controller.RouterTable;
+import tech.smartboot.ferry.controller.dataplane.RouterTable;
 import tech.smartboot.ferry.config.ConfigException;
 import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;

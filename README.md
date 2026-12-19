@@ -302,15 +302,17 @@ ferry/
 │   └── architecture/       # 架构基线、请求生命周期和源码映射
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
-│   ├── controller/           # Web 层：全部 @Controller 与数据面入口装配
-│   │   ├── api/              # 管理台 CRUD（/api/v1：providers、models、model-apis、api-keys）
-│   │   └── admin/            # 管理面端点（/admin：观测、网关实例纳管）
+│   ├── controller/           # Web 层，按平面分包
+│   │   ├── dataplane/        # 数据面：通配入口（DataPlaneController）、路由表装配（RouterTable、ModelApiHandler）
+│   │   ├── api/              # 控制面开放接口（/api/v1：五类资源 CRUD、metrics）+ 鉴权/网关转发拦截器
+│   │   ├── admin/            # 治理面端点（/admin：观测、网关实例纳管）+ 会话守卫拦截器
+│   │   └── AuthController    # 跨平面的登录会话端点（login/logout）
 │   ├── forward/              # Forwarder：候选执行状态机（重试、取消、响应回写）
 │   ├── route/                # RoutePlanner（模型 → 有序候选计划，纯内存）
 │   ├── config/               # 配置快照模型与 YAML 加载校验
 │   ├── admin/                # 管理面运行时 Bean（DbConfigReloader 热更新、GatewayProber 探活）
 │   ├── metrics/              # UsageMetrics（用量与延迟统计）、ModelPrices（单价快照）
-│   ├── security/             # KeyHasher（审计指纹）、Crypto（密钥加解密）
+│   ├── security/             # KeyHasher（审计指纹）、Crypto（密钥加解密）、AdminAuth（管理密钥比对）
 │   ├── protocol/             # 协议常量、接线表（Wire）、Responder（协议响应写出）
 │   ├── protocol/adapter/     # 跨协议转换（MessageConverter、StreamRelay）
 │   ├── provider/             # ProviderConnection、ProviderRegistry

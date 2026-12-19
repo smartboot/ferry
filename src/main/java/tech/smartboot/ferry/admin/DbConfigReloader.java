@@ -12,7 +12,7 @@ import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.ferry.config.AdminConfig;
 import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
-import tech.smartboot.ferry.controller.RouterTable;
+import tech.smartboot.ferry.controller.dataplane.RouterTable;
 import tech.smartboot.ferry.persistence.ConfigBridge;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 

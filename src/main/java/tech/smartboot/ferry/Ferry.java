@@ -10,20 +10,23 @@ import tech.smartboot.feat.cloud.FeatCloud;
 import tech.smartboot.feat.core.server.HttpServer;
 
 /**
- * 启动入口。装配分四块，别混在一起：
+ * 启动入口。Web 层按平面分包（Feat Cloud 负责进程、路由、Bean）：
  * <ul>
- *   <li>{@code controller.*}：Web 层——全部 {@code @Controller} HTTP 入口（数据面入口
- *       装配 RouterTable/ModelApiHandler 也在其中）与路由注册（Feat Cloud 负责进程、
- *       路由、Bean）；管理台 CRUD 在 {@code controller.api}，观测与实例纳管在
- *       {@code controller.admin}；</li>
- *   <li>{@code config.*}：配置快照与选路决策，纯内存、可裸测；</li>
- *   <li>{@code protocol.*}：入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）；</li>
- *   <li>{@code provider.*}：上游连接与转发。</li>
+ *   <li>{@code controller.dataplane}：数据面——通配入口（DataPlaneController）+
+ *       路由表装配（RouterTable/ModelApiHandler，模型 API 入口的消费者鉴权与分发）；</li>
+ *   <li>{@code controller.api}：控制面开放接口——五类资源 CRUD、metrics 与
+ *       鉴权/网关转发拦截器（Authorization 优先，未传回落会话）；</li>
+ *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话）；</li>
+ *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
- * 其余：{@code forward.*} 转发执行、{@code route.*} 纯内存选路、{@code admin.*} 管理面
- * 运行时 Bean（热更新与实例探活）、{@code security.*} 凭证加密/哈希工具、
- * {@code persistence.*} DB 存取、{@code metrics.*} 用量与单价快照。
- * 数据面：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
+ * 数据面核心：{@code forward.*} 转发执行、{@code route.*} 纯内存选路、
+ * {@code config.*} 配置快照与装载校验（纯内存、可裸测）、
+ * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、
+ * {@code provider.*} 上游连接与转发。
+ * 其余：{@code admin.*} 管理面运行时 Bean（热更新与实例探活）、
+ * {@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、
+ * {@code metrics.*} 用量与单价快照。
+ * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
  * JSON / SSE 透传或跨协议转换。治理面（{@code metrics} + {@code /admin}）：
  * 用量统计、访问日志、管理端点与配置热更新。
  * 配置装载已下沉到数据面（路径见 feat.yaml 的 {@code ferry.config}），

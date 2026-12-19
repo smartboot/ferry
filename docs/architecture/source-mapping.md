@@ -20,6 +20,8 @@
 >
 > **2026-12-19 类名直观化 + 实体 DO 后缀（同日两轮）**：① 三个"看名猜职责"的类更名——`AccessController`→`AuthController`（管理面门卫：登录会话+鉴权拦截器）、`GatewayController`→`DataPlaneController`（数据面通配入口+healthz/readyz，消除与 GatewayInstanceController 的 Gateway 撞名）、`ServiceConfig`→`UpstreamConfig`（上游连接配置，避开 Service 惯性语义；YAML 键 `services:` 与 DB 契约不变）。② 10 个实体统一 `XxxDO` 后缀（`ApiKeyDO`…`RouteStrategyEntity`→`RouteStrategyDO` 归一）。Controller 非 Bean、@Bean 名全显式，均无注入风险；§2–§7 历史段落旧名按此对照。
 >
+> **2026-12-19 晚间补充：Web 层三平面对称 + 鉴权语义调整**：`controller` 按平面三分——`controller/dataplane/`（DataPlaneController + RouterTable/ModelApiHandler 包私有耦合对）、`controller/api/`（五类资源 CRUD + MetricsController + `ApiInterceptor`：Authorization 优先、未传回落会话、guard 先于网关转发声明）、`controller/admin/`（`AdminInterceptor`：/admin 全部仅登录会话）；`controller/` 根只留跨平面的 `AuthController`（login/logout）；共享密钥比对口径在 `security/AdminAuth`。GatewayProber 探活改远程 `POST /login` 换 FEAT_SESSION 再访问（Bearer 不再被 /admin 接受）；metrics 端点迁 `/api/v1/metrics`（Prometheus Bearer 抓取）；`openapi.json` 自述文档与其端点移除。
+>
 > 本文区分已落地代码与尚未完成/验证的事项。源码变更前仍应重新确认目标分支 HEAD。
 
 ## 1. 总体结论
