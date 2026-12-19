@@ -12,10 +12,11 @@ import tech.smartboot.feat.core.server.HttpServer;
 /**
  * 启动入口。Web 层按平面分包（Feat Cloud 负责进程、路由、Bean）：
  * <ul>
- *   <li>{@code controller.dataplane}：数据面——通配入口（DataPlaneController）、
- *       路由表装配（RouterTable/ModelApiHandler，模型 API 入口的消费者鉴权与分发）、
- *       模型选路（权重/降级，纯内存）、{@code Forwarder} 转发执行（重试/
- *       响应中继/清理）、配置启动装配（ConfigBootstrap）与 30s 热更新（ConfigRefresher）；</li>
+ *   <li>{@code controller.dataplane}：数据面——通配入口与路由表持有/换代
+ *       （DataPlaneController，含 ModelApiHandler 装配：模型 API 入口的
+ *       消费者鉴权与分发）、模型选路（权重/降级，纯内存）、{@code Forwarder}
+ *       转发执行（重试/响应中继/清理）、配置中心（ConfigCenter：启动装配
+ *       + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
  *   <li>{@code controller.api}：控制面开放接口——五类资源 CRUD、metrics 与
  *       鉴权/网关转发拦截器（Authorization 优先，未传回落会话）；</li>
  *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话），
@@ -23,8 +24,8 @@ import tech.smartboot.feat.core.server.HttpServer;
  *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
  * 数据面核心（{@code controller.dataplane}）：{@code ModelApiHandler} 模型选路
- * （权重/降级）+ {@code Forwarder} 候选执行（透传/跨协议转换）、{@code ConfigRefresher} 每 30s
- * 轮询 DB 指纹驱动配置换代（启动装配在同一包的 {@code ConfigBootstrap}）、
+ * （权重/降级）+ {@code Forwarder} 候选执行（透传/跨协议转换）、{@code ConfigCenter}
+ * 业务配置的装载/持有/30s 轮询换代（启动装配与热更新同一入口）、
  * {@code config.*} 配置快照与装载校验（纯内存、可裸测，不依赖持久层）、
  * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、
  * {@code provider.*} 上游连接与转发。
@@ -33,7 +34,7 @@ import tech.smartboot.feat.core.server.HttpServer;
  * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
  * JSON / SSE 透传或跨协议转换。治理面（{@code metrics} + {@code /admin}）：
  * 用量统计、访问日志、管理端点与配置热更新。
- * 配置装载已下沉到数据面（ConfigBootstrap 从 DB 装载，种子与管理密钥来自
+ * 配置装载已下沉到数据面（ConfigCenter 从 DB 装载，种子与管理密钥来自
  * feat.yaml 的 ferry 段——全项目单一配置文件），
  * main 只负责进程级生命周期：起服务、退码语义（配置错误 exit 2）、优雅关停。
  * <p>

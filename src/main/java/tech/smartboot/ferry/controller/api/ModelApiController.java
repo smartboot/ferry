@@ -14,7 +14,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.config.ModelApiConfig;
-import tech.smartboot.ferry.controller.dataplane.ConfigRefresher;
+import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -62,7 +62,7 @@ public class ModelApiController {
     private SqlSessionFactory sessionFactory;
 
     @Autowired
-    private ConfigRefresher configRefresher;
+    private ConfigCenter configCenter;
 
     // ------------------------------------------------------------------ GET
 
@@ -128,7 +128,7 @@ public class ModelApiController {
 
         // 路径唯一性（对标阿里云）：同一入口路径只能归属一个模型 API。
         // Ferry 中任何协议都会注册 basePath + /v1/models，因此相同 basePath 的两个入口必然路由冲突，
-        // 不拦下会让 RouterTable 启动时抛 urlPattern duplicate、整网关无法启动（与 YAML 侧 ConfigLoader 同口径）。
+        // 不拦下会让路由表构建抛 urlPattern duplicate、配置换代后路由重建失败（启动时则直接起不来；与 YAML 侧 ConfigLoader 同口径）。
         String basePath = ModelApiConfig.normalize(body.getString("basePath"));
         assertPathAvailable(basePath, null);
 
@@ -480,7 +480,7 @@ public class ModelApiController {
      */
     private void triggerReload() {
         try {
-            configRefresher.reloadFromDb();
+            configCenter.reloadFromDb();
         } catch (RuntimeException e) {
             throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "配置已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
@@ -495,6 +495,6 @@ public class ModelApiController {
     public void setProviderMapper(ProviderMapper providerMapper) { this.providerMapper = providerMapper; }
     public void setModelMapper(ModelMapper modelMapper) { this.modelMapper = modelMapper; }
     public void setSessionFactory(SqlSessionFactory sessionFactory) { this.sessionFactory = sessionFactory; }
-    public void setConfigRefresher(ConfigRefresher configRefresher) { this.configRefresher = configRefresher; }
+    public void setConfigCenter(ConfigCenter configCenter) { this.configCenter = configCenter; }
 
 }

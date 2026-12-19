@@ -18,7 +18,7 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Interceptor;
 import tech.smartboot.ferry.controller.admin.GatewayProber;
-import tech.smartboot.ferry.provider.ProviderRegistry;
+import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.security.AdminAuth;
 
 import java.io.ByteArrayOutputStream;
@@ -47,8 +47,9 @@ public class ApiInterceptor {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
+    /** 管理密钥所在的配置快照（admin 段）从配置中心读 */
     @Autowired
-    private ProviderRegistry providerRegistry;
+    private ConfigCenter configCenter;
     @Autowired
     private GatewayProber gatewayProber;
 
@@ -64,7 +65,7 @@ public class ApiInterceptor {
             String token = AdminAuth.bearer(request.getHeader(HeaderName.AUTHORIZATION));
             if (!token.isEmpty()) {
                 // 带了 Authorization：只认管理密钥，不回落会话（无效即拒）
-                if (AdminAuth.keyMatches(providerRegistry.config().admin(), token)) {
+                if (AdminAuth.keyMatches(configCenter.current().admin(), token)) {
                     chain.proceed(context, future);
                 } else {
                     unauthorized(context);
@@ -202,8 +203,8 @@ public class ApiInterceptor {
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
 
-    public void setProviderRegistry(ProviderRegistry providerRegistry) {
-        this.providerRegistry = providerRegistry;
+    public void setConfigCenter(ConfigCenter configCenter) {
+        this.configCenter = configCenter;
     }
 
     public void setGatewayProber(GatewayProber gatewayProber) {

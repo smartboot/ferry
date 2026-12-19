@@ -19,13 +19,14 @@ import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.UsageMetrics;
+import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.util.List;
 
 /**
  * 管理面端点：用量、状态、配置视图。只读旁路——不参与数据面转发，也不持有任何
- * 变更通道（配置换代由数据面自轮询的 {@code ConfigRefresher} 负责）。
+ * 变更通道（配置换代由数据面的 {@code ConfigCenter} 负责）。
  * <p>
  * 纯 200+值的端点（usage/status/config）直接用 {@code @RequestMapping}
  * 方法返回值表达——值由 Feat Cloud 序列化写出。
@@ -33,8 +34,8 @@ import java.util.List;
  * （必须登录会话，Bearer 不放行，无凭证 401）——本类不持有任何鉴权逻辑。
  * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）。
  * <p>
- * 配置快照从 {@link ProviderRegistry#config()} 读——配置换代后视图立即跟随新
- * 快照。Controller 实例不进 Bean 容器，本类不引用任何数据面 Controller/Bean。
+ * 配置快照从 {@link ConfigCenter#current()} 读——配置换代后视图立即跟随新
+ * 快照。Controller 实例不进 Bean 容器，本类不引用任何数据面 Controller。
  * 类不可声明 final（AOT 为拦截器生成子类）。
  */
 @Controller("admin")
@@ -42,6 +43,9 @@ public class AdminController {
 
     @Autowired
     private UsageMetrics usageMetrics;
+    @Autowired
+    private ConfigCenter configCenter;
+    /** 就绪检查用（连接池是否就绪） */
     @Autowired
     private ProviderRegistry providerRegistry;
 
@@ -90,11 +94,11 @@ public class AdminController {
     // ------------------------------------------------------------------ 配置快照（视图用）
 
     /**
-     * 当前生效配置快照：从 Registry 读（配置换代后立即新鲜——reload 由数据面
-     * 自轮询的 ConfigRefresher 负责，本类纯只读视图）。
+     * 当前生效配置快照：从配置中心读（配置换代后立即新鲜——reload 由 ConfigCenter
+     * 的 30s 轮询与 CRUD 即时触发驱动，本类纯只读视图）。
      */
     private FerryConfig config() {
-        return providerRegistry.config();
+        return configCenter.current();
     }
 
     /**
@@ -155,6 +159,10 @@ public class AdminController {
 
     public void setUsageMetrics(UsageMetrics usageMetrics) {
         this.usageMetrics = usageMetrics;
+    }
+
+    public void setConfigCenter(ConfigCenter configCenter) {
+        this.configCenter = configCenter;
     }
 
     public void setProviderRegistry(ProviderRegistry providerRegistry) {

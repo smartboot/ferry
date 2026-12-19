@@ -14,7 +14,7 @@ import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.provider.ProviderRegistry;
+import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.security.AdminAuth;
 
 /**
@@ -38,8 +38,9 @@ import tech.smartboot.ferry.security.AdminAuth;
 @Controller
 public class AuthController {
 
+    /** 管理密钥所在的配置快照（admin 段）从配置中心读 */
     @Autowired
-    private ProviderRegistry providerRegistry;
+    private ConfigCenter configCenter;
 
     /**
      * {@code POST /login}（JSON body {@code {"key": "..."}}）：校验管理密钥，
@@ -53,7 +54,7 @@ public class AuthController {
     public JSONObject login(Context ctx, JSONObject body) {
         String key = body == null ? null : body.getString("key");
         if (key == null || key.trim().isEmpty()
-                || !AdminAuth.keyMatches(providerRegistry.config().admin(), key)) {
+                || !AdminAuth.keyMatches(configCenter.current().admin(), key)) {
             throw new HttpException(HttpStatus.UNAUTHORIZED, "管理密钥错误或管理面未启用");
         }
         // 常量时间比对通过：此刻才创建会话（Set-Cookie 由框架在创建时刻下发）
@@ -77,7 +78,7 @@ public class AuthController {
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
 
-    public void setProviderRegistry(ProviderRegistry providerRegistry) {
-        this.providerRegistry = providerRegistry;
+    public void setConfigCenter(ConfigCenter configCenter) {
+        this.configCenter = configCenter;
     }
 }

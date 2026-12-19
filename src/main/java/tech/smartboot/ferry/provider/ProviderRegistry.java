@@ -31,6 +31,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Bean order is higher than {@code Forwarder} so that on shutdown the execution
  * layer can cancel in-flight requests before this registry closes HttpClients.
  * <p>
+ * 配置的装载与换代编排不在本类（那是 {@code ConfigCenter} 的职责）：本类只消费
+ * 传入的配置快照构建连接池——初始代在 {@code @PostConstruct} 读 {@code config} Bean
+ * （order=0，ConfigCenter order=1 装填），运行期换代由 ConfigCenter.reloadFromDb 调
+ * {@link #reload(FerryConfig)} 驱动。
+ * <p>
  * 热更新：{@link #reload(FerryConfig)} 构建新一代连接并原子替换；
  * 旧代立即退役（不再接新请求），但已发出的在途请求持有旧代连接直到收尾——
  * 退役连接的最后一个在途请求释放时才真正关闭。失败的新配置不碰运行时。
@@ -38,11 +43,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Bean(value = "providerRegistry", order = 100)
 public final class ProviderRegistry {
     /**
-     * 当前生效配置。volatile：reload 在锁内换值，但请求线程（管理面视图、鉴权）
-     * 是无锁读——没有可见性保证的话，读线程可能一直看到旧快照。
-     * {@code @Autowired}：容器装配阶段注入初始快照（Bean 名 "config"，order=0
-     * 先于本 Bean 完成装载）；缺了注解 feat-cloud 不会生成 setConfig 注入，
-     * 启动时这里的值是 null。
+     * 启动代配置（{@code config} Bean，order=0；ConfigBootstrap 时代的口径延续）。
+     * volatile：reload 在锁内换值，isReady 等无锁读需要可见性保证。
+     * {@code @Autowired}：容器装配阶段注入初始快照；缺了注解 feat-cloud 不会生成
+     * setConfig 注入，启动时这里的值是 null。
      */
     @Autowired
     private volatile FerryConfig config;
@@ -74,18 +78,6 @@ public final class ProviderRegistry {
 
     public void setConfig(FerryConfig config) {
         this.config = config;
-    }
-
-    /**
-     * 当前生效的配置快照（reload 换代后立即是新值）。管理面视图与鉴权从这里读，
-     * 不各自持有可变引用。
-     */
-    public FerryConfig config() {
-        FerryConfig current = config;
-        if (current == null) {
-            throw new IllegalStateException("配置尚未装载");
-        }
-        return current;
     }
 
     /**

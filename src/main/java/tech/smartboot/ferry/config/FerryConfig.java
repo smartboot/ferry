@@ -24,15 +24,15 @@ import java.util.Map;
  * 可见的调用入口（路由 URL + 模型路由），每个模型名可关联多个服务变体。
  * <p>
  * <b>纯快照、纯内存、可裸测</b>：本类不依赖持久层，装载编排（DB 种子导入 /
- * 首次装填 / 单价快照注入）在 {@code controller.dataplane.ConfigBootstrap}
+ * 首次装填 / 单价快照注入）在 {@code controller.dataplane.ConfigCenter}
  * （order=1）里完成。<b>实例化只有一条路</b>：无参构造（feat-cloud-aot 生成代码与
  * {@link ConfigLoader} 共用），数据装填有三种——{@link ConfigLoader} 解析完调
  * {@link #populate(Map, List)}（包内可见）、{@link #load(Map, List, AdminConfig)}
- * （跨包装填入口，ConfigBootstrap 调用）、运行期热更新则是整份新快照替换。
+ * （跨包装填入口，ConfigCenter 调用）、运行期热更新则是整份新快照替换。
  * <p>
  * <b>顺序契约</b>：容器的 {@code @Autowired} 在 postConstruct 之前执行；装载发生在
- * {@code ConfigBootstrap}（order=1）的 {@code @PostConstruct}，一切会读配置的 Bean
- * （Forwarder order=50、ProviderRegistry order=100、RouterTable order=120）都晚于它
+ * {@code ConfigCenter}（order=1）的 {@code @PostConstruct}，一切会读配置的 Bean
+ * （Forwarder order=50、ProviderRegistry order=100）都晚于它
  * ——order 乱了不会静默读空，getter 的未装载守卫会直接抛异常让启动失败。
  */
 @Bean(value = "config", order = 0)
@@ -67,7 +67,7 @@ public final class FerryConfig {
     }
 
     /**
-     * 跨包装填入口（{@code ConfigBootstrap} 启动装配时调用）。
+     * 跨包装填入口（{@code ConfigCenter} 启动装配时调用）。
      * 与 {@link #populate(Map, List, AdminConfig)} 等价但 public。
      */
     public void load(Map<String, UpstreamConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
@@ -82,7 +82,7 @@ public final class FerryConfig {
      */
     public Map<String, UpstreamConfig> services() {
         if (services == null) {
-            throw new IllegalStateException("配置尚未装载（装载由 ConfigBootstrap 在 order=1 完成）");
+            throw new IllegalStateException("配置尚未装载（装载由 ConfigCenter 在 order=1 完成）");
         }
         return services;
     }
@@ -93,7 +93,7 @@ public final class FerryConfig {
 
     public List<ModelApiConfig> modelApis() {
         if (modelApis == null) {
-            throw new IllegalStateException("配置尚未装载（装载由 ConfigBootstrap 在 order=1 完成）");
+            throw new IllegalStateException("配置尚未装载（装载由 ConfigCenter 在 order=1 完成）");
         }
         return modelApis;
     }
@@ -103,7 +103,7 @@ public final class FerryConfig {
      */
     public AdminConfig admin() {
         if (admin == null) {
-            throw new IllegalStateException("配置尚未装载（装载由 ConfigBootstrap 在 order=1 完成）");
+            throw new IllegalStateException("配置尚未装载（装载由 ConfigCenter 在 order=1 完成）");
         }
         return admin;
     }

@@ -47,9 +47,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 优先认 {@code Authorization: Bearer <admin-key>}（与被纳管网关自身的管理面密钥
  * 同一把），无需会话。
  * <p>
- * 做成独立 {@code @Bean} 的原因与 {@code ConfigRefresher} 相同：后台轮询需要生命周期
+ * 做成独立 {@code @Bean} 的原因与 {@code ConfigCenter} 相同：后台轮询需要生命周期
  * （{@code @PostConstruct} 起调度线程、{@code @PreDestroy} 收尾），而 Controller 实例
- * 不进 Bean 容器。order=140：晚于 ConfigRefresher(130)，装配时 Mapper 已就位。
+ * 不进 Bean 容器。order=140：晚于 ConfigCenter(1)，装配时 Mapper 已就位。
  * <p>
  * 定时任务：Feat 无内置调度器（官方文档口径），用 JDK {@link ScheduledExecutorService}
  * 每 30s 全量轮询一遍全部登记实例（管理面低频路径可接受）。轮询线程与 IO 线程组

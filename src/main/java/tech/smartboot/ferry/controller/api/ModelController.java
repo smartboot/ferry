@@ -11,7 +11,7 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
-import tech.smartboot.ferry.controller.dataplane.ConfigRefresher;
+import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.persistence.entity.ModelDO;
 import tech.smartboot.ferry.persistence.entity.ModelPriceDO;
 import tech.smartboot.ferry.persistence.entity.ProviderDO;
@@ -44,7 +44,7 @@ public class ModelController {
 
     /** 模型变更影响路由变体的上游模型名映射，落库后热更新运行时快照 */
     @Autowired
-    private ConfigRefresher configRefresher;
+    private ConfigCenter configCenter;
 
     /**
      * {@code GET /api/v1/models?providerId=&status=}：模型列表。
@@ -387,8 +387,8 @@ public class ModelController {
         this.providerMapper = providerMapper;
     }
 
-    public void setConfigRefresher(ConfigRefresher configRefresher) {
-        this.configRefresher = configRefresher;
+    public void setConfigCenter(ConfigCenter configCenter) {
+        this.configCenter = configCenter;
     }
 
 
@@ -399,7 +399,7 @@ public class ModelController {
      */
     private void triggerReload() {
         try {
-            configRefresher.reloadFromDb();
+            configCenter.reloadFromDb();
         } catch (RuntimeException e) {
             throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "模型已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());

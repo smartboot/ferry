@@ -288,7 +288,7 @@ public final class ConfigBridge {
 
     /**
      * 配置表指纹：六张配置表的行数 + 各行 created_at/updated_at 最大值拼接。
-     * 供 {@code ConfigRefresher} 的定时轮询做变更检测（多实例共享 DB 时，
+     * 供 {@code ConfigCenter} 的定时轮询做变更检测（多实例共享 DB 时，
      * 任何实例的写操作都会改变指纹，其余实例据此感知）。api_keys / gateway_instances
      * 不在内——消费者鉴权逐请求查库天然实时，实例纳管数据不参与数据面路由；
      * model_prices 也不在内——单价是费用聚合的原料，不影响数据面运行时。

@@ -62,7 +62,7 @@ final class ModelApiHandler implements RouterHandler {
     private final Forwarder forwarder;
     private final ModelApiConfig api;
     /**
-     * 消费者鉴权（RouterTable 注入的 mapper bean）：逐请求查 api_keys 表——
+     * 消费者鉴权（DataPlaneController 注入的 mapper bean）：逐请求查 api_keys 表——
      * 创建/禁用/吊销/过期实时生效，无需热更新配合。代价是每次鉴权两次 DB 查询
      * （身份 + 授权），换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
      */
@@ -273,7 +273,7 @@ final class ModelApiHandler implements RouterHandler {
      * 再追加去重后的显式 fallback。不触碰网络与运行时 Provider 资源
      * （{@code ModelApiConfig} 与 {@code RouteStrategy} 均为不可变快照值对象）。
      * <p>
-     * 与两个"路由"概念区分：feat 的 {@code Router} 是 HTTP 路径表，{@link RouterTable}
+     * 与两个"路由"概念区分：feat 的 {@code Router} 是 HTTP 路径表，DataPlaneController
      * 负责持有与换代那张表；这里做的是模型 → 候选链的规划。
      */
     private List<RouteStrategy> planCandidates(String requestModel) {
