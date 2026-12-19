@@ -10,7 +10,7 @@ import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.ferry.config.FerryConfig;
-import tech.smartboot.ferry.config.ServiceConfig;
+import tech.smartboot.ferry.config.UpstreamConfig;
 
 import java.io.IOException;
 import java.nio.channels.AsynchronousChannelGroup;
@@ -178,7 +178,7 @@ public final class ProviderRegistry {
 
     private Map<String, ProviderConnection> build(FerryConfig source) {
         Map<String, ProviderConnection> built = new LinkedHashMap<String, ProviderConnection>();
-        for (ServiceConfig service : source.services().values()) {
+        for (UpstreamConfig service : source.services().values()) {
             built.put(service.name(), new ProviderConnection(service, channelGroup));
         }
         return built;

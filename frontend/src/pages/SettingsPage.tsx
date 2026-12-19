@@ -90,11 +90,6 @@ export function SettingsPage() {
               公开面（五类资源/status/reload/metrics）：会话或 Bearer；管理台专属（usage/config/logs/gateway-instances）：仅会话
             </Row>
             <Row label="有效期">空闲超时（feat.yaml server.session.timeout）</Row>
-            <Row label="接口契约">
-              <a href="/openapi.json" target="_blank" rel="noreferrer" className="text-[#4F46E5] hover:underline">
-                GET /openapi.json
-              </a>
-            </Row>
             <div className="pt-1">
               <Button variant="outline" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
                 <LogOut className="w-3.5 h-3.5" /> 退出登录

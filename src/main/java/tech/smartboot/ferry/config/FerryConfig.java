@@ -62,7 +62,7 @@ public final class FerryConfig {
     @Autowired
     private tech.smartboot.ferry.metrics.ModelPrices modelPrices;
 
-    private Map<String, ServiceConfig> services;
+    private Map<String, UpstreamConfig> services;
     private List<ModelApiConfig> modelApis;
     private AdminConfig admin;
     private boolean dbMode;
@@ -78,15 +78,15 @@ public final class FerryConfig {
     /**
      * {@link ConfigLoader} 的装填入口（包内可见）。装填即封口：unmodifiable 包装后不可再变。
      */
-    void populate(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis) {
-        this.services = Collections.unmodifiableMap(new LinkedHashMap<String, ServiceConfig>(loadedServices));
+    void populate(Map<String, UpstreamConfig> loadedServices, List<ModelApiConfig> loadedModelApis) {
+        this.services = Collections.unmodifiableMap(new LinkedHashMap<String, UpstreamConfig>(loadedServices));
         this.modelApis = Collections.unmodifiableList(new ArrayList<ModelApiConfig>(loadedModelApis));
     }
 
     /**
      * 带 admin 段的装填入口（包内可见）。
      */
-    void populate(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
+    void populate(Map<String, UpstreamConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
                   AdminConfig loadedAdmin) {
         populate(loadedServices, loadedModelApis);
         this.admin = loadedAdmin;
@@ -96,9 +96,9 @@ public final class FerryConfig {
      * 跨包装填入口（{@code ConfigBridge} 等持久层调用）。
      * 与 {@link #populate(Map, List, AdminConfig)} 等价但 public。
      */
-    public void load(Map<String, ServiceConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
+    public void load(Map<String, UpstreamConfig> loadedServices, List<ModelApiConfig> loadedModelApis,
                      AdminConfig loadedAdmin) {
-        this.services = Collections.unmodifiableMap(new LinkedHashMap<String, ServiceConfig>(loadedServices));
+        this.services = Collections.unmodifiableMap(new LinkedHashMap<String, UpstreamConfig>(loadedServices));
         this.modelApis = Collections.unmodifiableList(new ArrayList<ModelApiConfig>(loadedModelApis));
         this.admin = loadedAdmin;
     }
@@ -192,14 +192,14 @@ public final class FerryConfig {
     /**
      * 按配置文件顺序返回。名称 -> 服务。
      */
-    public Map<String, ServiceConfig> services() {
+    public Map<String, UpstreamConfig> services() {
         if (services == null) {
             throw new IllegalStateException("配置尚未装载（容器装配路径靠 setConfigPath 触发装载）");
         }
         return services;
     }
 
-    public ServiceConfig service(String name) {
+    public UpstreamConfig service(String name) {
         return services().get(name);
     }
 
@@ -230,7 +230,7 @@ public final class FerryConfig {
         System.out.println("  Ferry 0.1.0  (data plane, feat-cloud " + featVersion() + ")");
         System.out.println("  config   : " + Paths.get(path).toAbsolutePath());
         System.out.println("  services : " + services.size());
-        for (ServiceConfig service : services.values()) {
+        for (UpstreamConfig service : services.values()) {
             System.out.println("    " + service.name() + "  " + service.baseUrl());
         }
         System.out.println("  model-apis: " + modelApis.size());

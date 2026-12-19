@@ -23,7 +23,7 @@ import java.util.Set;
  * 模型 API（阿里云"路径唯一性"），base-path 在配置加载时去重校验。
  * <p>
  * {@code protocol} 是<b>客户端入口协议</b>（openai / anthropic），决定端点集合与响应形状；
- * 与上游协议（{@link ServiceConfig#protocol()}）是两个维度：同协议字节透传，
+ * 与上游协议（{@link UpstreamConfig#protocol()}）是两个维度：同协议字节透传，
  * 跨协议由网关做语义转换。
  * <p>
  * 路由逻辑只有一条：请求体 {@code model} 与 {@code models[].name} 精确匹配，

@@ -39,9 +39,9 @@ import java.util.concurrent.CompletableFuture;
  * <ul>
  *   <li><b>公开面</b>（契约稳定，供脚本/Prometheus/其他管理台）：五类资源
  *       {@code /api/v1/*}（含 {@code ?gatewayId=} 转发协议）、{@code /admin/status}、
- *       {@code /admin/reload}、{@code /admin/metrics}、{@code GET /openapi.json}、
+ *       {@code /admin/reload}、{@code /admin/metrics}、
  *       healthz/readyz——Bearer 管理密钥或会话双通道。</li>
- *   <li><b>管理台专属面</b>（浏览器专用，可随管理台演化自由调整，不进 OpenAPI 文档）：
+ *   <li><b>管理台专属面</b>（浏览器专用，可随管理台演化自由调整，不进公开契约）：
  *       {@code /login}、{@code /logout}、{@code /admin/usage|config|logs}、
  *       {@code /admin/gateway-instances*}——<b>仅会话</b>，Bearer 不放行（泄漏的
  *       管理密钥换不到这些页面数据）。</li>
@@ -63,13 +63,12 @@ import java.util.concurrent.CompletableFuture;
  * <p>
  * 守卫不拦截：{@code /login}、{@code /logout}（模式不覆盖）、{@code /healthz}、
  * {@code /readyz}、数据面（model-apis 的 base-path）与静态资源（登录页可加载）。
- * {@code GET /openapi.json} 由守卫直出（见 {@link #guardAssets}）。
  * <p>
  * 会话存进程内存：重启后失效需重新登录（多实例不共享；需要时 feat 提供 Redis
  * session）。登录无速率限制（限流能力已整体移除，与管理面现状一致）。
  */
 @Controller
-public class AccessController {
+public class AuthController {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /** 会话里的登录标记（会话存在即视为已登录，标记为将来非管理员会话预留判别）。 */
@@ -81,10 +80,6 @@ public class AccessController {
     private static final String[] SESSION_ONLY_PREFIXES = {
             "/admin/usage", "/admin/config", "/admin/logs", "/admin/gateway-instances",
     };
-    /** 在线 OpenAPI 文档（公开面，双通道）。 */
-    private static final String OPENAPI_PATH = "/openapi.json";
-    /** classpath 文档资源（源文件 src/main/resources/openapi.json，唯一真源）。 */
-    private static final String OPENAPI_RESOURCE = "/openapi.json";
 
     @Autowired
     private ProviderRegistry providerRegistry;
@@ -126,96 +121,18 @@ public class AccessController {
         return json;
     }
 
-    /**
-     * {@code GET /openapi.json}（公开面契约文档，双通道鉴权）——<b>由守卫直接写出，
-     * 不 proceed</b>。
-     * <p>
-     * 框架约束（feat Router 的拦截器包装器只透传 {@code handle}，不透传
-     * {@code onHeaderComplete}）：RouterHandler 形态的端点一旦路径被拦截器模式
-     * 覆盖，头阶段的写出逻辑不会执行、拿到空响应。这个 GET 资产在守卫内完成
-     * 鉴权与输出。
-     *
-     * @return 是否已命中并完成响应（true = 拦截器到此为止）
-     */
-    private boolean guardAssets(Context context, HttpRequest request) throws IOException {
-        if ("GET".equalsIgnoreCase(request.getMethod()) && OPENAPI_PATH.equals(request.getRequestURI())) {
-            if (authorized(request) || context.session().get(SESSION_ADMIN) != null) {
-                writeBody(context, HttpStatus.OK, "OK", "application/json", openApiBytes());
-            } else {
-                unauthorized(context);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * 守卫内写响应（与转发拦截器同款：set 状态/头 + write，future 由 Router 在
-     * 拦截器返回后完成——不手动 complete）。
-     */
-    private static void writeBody(Context context, HttpStatus status, String reason,
-                                  String contentType, byte[] bytes) throws IOException {
-        context.Response.setHttpStatus(status.value(), reason);
-        context.Response.setHeader("Content-Type", contentType);
-        context.Response.setContentLength(bytes.length);
-        context.Response.write(bytes);
-    }
-
-    /**
-     * 装载并缓存 openapi.json（首请求时装载；资源缺失返回占位提示——发布形态不带
-     * 文档时如实告知而非 500）。
-     */
-    private static byte[] openApiBytes() {
-        byte[] cached = OPENAPI_CACHE;
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            java.io.InputStream in = AccessController.class.getResourceAsStream(OPENAPI_RESOURCE);
-            if (in == null) {
-                byte[] missing = "{\"message\":\"openapi.json 未打包\"}".getBytes(UTF8);
-                OPENAPI_CACHE = missing;
-                return missing;
-            }
-            try {
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
-                }
-                cached = out.toByteArray();
-            } finally {
-                in.close();
-            }
-            OPENAPI_CACHE = cached;
-            return cached;
-        } catch (IOException e) {
-            byte[] failed = "{\"message\":\"openapi.json 读取失败\"}".getBytes(UTF8);
-            OPENAPI_CACHE = failed;
-            return failed;
-        }
-    }
-
-    private static volatile byte[] OPENAPI_CACHE;
-
     // ------------------------------------------------------------------ 路由级拦截器（声明顺序即链序）
 
     /**
-     * 管理台会话守卫：{@code /admin/*}、{@code /api/v1/*} 与 {@code /openapi.json}。
-     * 放行顺序：公开静态页 → 管理台专属端点（仅会话）→ 公开面（Bearer 或会话）；
-     * 其余 401。
+     * 管理台会话守卫：{@code /admin/*} 与 {@code /api/v1/*}。
+     * 放行顺序：管理台专属端点（仅会话）→ 公开面（Bearer 或会话）；其余 401。
      * <p>
      * 必须声明在 {@link #gatewayRelay()} 之前（链序契约见类注释）。
      */
-    @InterceptorMapping({"/admin", "/admin/*", "/api/v1", "/api/v1/*", "/openapi.json"})
+    @InterceptorMapping({"/admin", "/admin/*", "/api/v1", "/api/v1/*"})
     public Interceptor sessionGuard() {
         return (context, future, chain) -> {
             HttpRequest request = context.Request;
-            // 守卫直出的 GET 资产（openapi.json，双通道）——命中即完成响应
-            if (guardAssets(context, request)) {
-                return;
-            }
             if (sessionOnly(request.getRequestURI())) {
                 if (context.session().get(SESSION_ADMIN) != null) {
                     chain.proceed(context, future);

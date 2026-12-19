@@ -39,7 +39,7 @@ import java.util.concurrent.CompletableFuture;
  * {@code AdminController} 之间没有相互引用，共同依赖 {@code RouterTable} 等 @Bean。
  */
 @Controller
-public class GatewayController {
+public class DataPlaneController {
 
     @Autowired
     private RouterTable routerTable;

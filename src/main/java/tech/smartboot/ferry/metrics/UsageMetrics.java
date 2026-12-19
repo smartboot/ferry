@@ -11,7 +11,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
-import tech.smartboot.ferry.config.ServiceConfig;
+import tech.smartboot.ferry.config.UpstreamConfig;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -55,7 +55,7 @@ public final class UsageMetrics {
     @Autowired
     private ModelPrices modelPrices;
     /** 网关级行的 service 名（"一个候选都没连上"的归处）。ConfigLoader 禁止服务用它命名。 */
-    public static final String GATEWAY_ROW = ServiceConfig.RESERVED_NAME;
+    public static final String GATEWAY_ROW = UpstreamConfig.RESERVED_NAME;
     /** 不可见分隔符：api/model/service 名都不含它，拼接 key 不会歧义。 */
     private static final String SEP = "\u0001";
 

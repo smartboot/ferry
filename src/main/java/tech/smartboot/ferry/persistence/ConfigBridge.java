@@ -8,7 +8,7 @@ import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.config.ServiceConfig;
+import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.security.KeyHasher;
 import tech.smartboot.ferry.persistence.entity.*;
@@ -47,7 +47,7 @@ public final class ConfigBridge {
 
     /**
      * 从 DB 读取全部配置，组装为 FerryConfig 快照。
-     * provider 的 api_key 从加密字段解密后放入 ServiceConfig。
+     * provider 的 api_key 从加密字段解密后放入 UpstreamConfig。
      * <p>
      * admin 段不在 DB——管理面密钥永远来自 ferry.yaml（运维凭证不入业务库），
      * 由调用方解析后传入（启动与 reload 各自读一次，改 yaml 里 admin.api-keys
@@ -62,7 +62,7 @@ public final class ConfigBridge {
             FallbackRouteMapper fallbackMapper = session.getMapper(FallbackRouteMapper.class);
 
             // providers
-            Map<String, ServiceConfig> services = new LinkedHashMap<String, ServiceConfig>();
+            Map<String, UpstreamConfig> services = new LinkedHashMap<String, UpstreamConfig>();
             Map<Long, ProviderDO> providerById = new HashMap<Long, ProviderDO>();
             for (ProviderDO provider : providerMapper.selectAll()) {
                 if (!"active".equals(provider.getStatus())) {
@@ -71,7 +71,7 @@ public final class ConfigBridge {
                 providerById.put(provider.getId(), provider);
                 String apiKey = provider.getApiKeyEncrypted() != null
                         ? Crypto.decrypt(provider.getApiKeyEncrypted()) : "";
-                services.put(provider.getName(), new ServiceConfig(
+                services.put(provider.getName(), new UpstreamConfig(
                         provider.getName(), provider.getProtocol(), provider.getBaseUrl(),
                         apiKey == null ? "" : apiKey,
                         provider.getTimeoutMs() != null ? provider.getTimeoutMs() : 120000,
@@ -185,7 +185,7 @@ public final class ConfigBridge {
 
                 // 1. services → providers
                 Map<String, Long> providerIdByName = new HashMap<String, Long>();
-                for (ServiceConfig service : yamlConfig.services().values()) {
+                for (UpstreamConfig service : yamlConfig.services().values()) {
                     ProviderDO existing = providerMapper.selectByName(service.name());
                     if (existing != null) {
                         providerIdByName.put(service.name(), existing.getId());

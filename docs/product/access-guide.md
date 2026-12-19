@@ -196,9 +196,9 @@ client = anthropic.Anthropic(
 ## 7. 管理面
 
 配置 `admin.api-keys` 后启用；**未配置时无法登录，管理面请求一律 401**（fail-closed）。
-接口分两个面（在线契约 `GET /openapi.json`，Bearer 或会话均可获取）：
+接口分两个面：
 
-- **公开 OpenAPI 面**（契约稳定，供脚本/Prometheus/其他管理台纳管）：五类资源
+- **公开面**（契约稳定，供脚本/Prometheus/其他管理台纳管）：五类资源
   `/api/v1/{providers,models,model-apis,api-keys,model-prices}`（查询串带 `gatewayId`
   时整请求转发到被纳管网关）、`/admin/status`（纳管探活）、`POST /admin/reload`（远程
   热更新）、`GET /admin/metrics`（Prometheus）、`/healthz`、`/readyz`。
@@ -224,7 +224,6 @@ client = anthropic.Anthropic(
 | `GET /admin/status` | 公开 | ready / inFlight / uptime / 配置规模（纳管探活消费） |
 | `POST /admin/reload` | 公开 | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
 | `GET /admin/metrics` | 公开 | Prometheus 文本格式，可直接抓取 |
-| `GET /openapi.json` | 公开 | 公开面 OpenAPI 3 在线规范 |
 
 Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段或 SSE usage 帧）；`withUsage` 字段反映覆盖率。单进程内存计数，重启归零，不承诺精确计费。
 

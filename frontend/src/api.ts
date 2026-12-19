@@ -154,7 +154,7 @@ export function isYamlModeError(e: unknown): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 登录会话端点（后端 AccessController：守卫拦截 /admin/* 与 /api/v1/*）
+// 登录会话端点（后端 AuthController：守卫拦截 /admin/* 与 /api/v1/*）
 // ---------------------------------------------------------------------------
 
 export const loginApi = {

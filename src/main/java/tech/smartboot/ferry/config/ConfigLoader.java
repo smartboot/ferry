@@ -88,7 +88,7 @@ public final class ConfigLoader {
         List<String> errors = new ArrayList<String>();
         rejectLegacySections(root, errors);
 
-        Map<String, ServiceConfig> services = new LinkedHashMap<String, ServiceConfig>();
+        Map<String, UpstreamConfig> services = new LinkedHashMap<String, UpstreamConfig>();
         List<Object> serviceList = asList(root.get("services"));
         if (serviceList.isEmpty()) {
             errors.add("services 不能为空");
@@ -106,8 +106,8 @@ public final class ConfigLoader {
                 errors.add(at + ".name 不能为空");
                 continue;
             }
-            if (ServiceConfig.RESERVED_NAME.equals(name)) {
-                errors.add(at + ".name 不能叫 \"" + ServiceConfig.RESERVED_NAME + "\"（用量统计的网关级保留行）");
+            if (UpstreamConfig.RESERVED_NAME.equals(name)) {
+                errors.add(at + ".name 不能叫 \"" + UpstreamConfig.RESERVED_NAME + "\"（用量统计的网关级保留行）");
                 continue;
             }
             if (services.containsKey(name)) {
@@ -134,7 +134,7 @@ public final class ConfigLoader {
             if (timeoutMs <= 0 || maxConcurrency <= 0) {
                 continue;
             }
-            services.put(name, new ServiceConfig(
+            services.put(name, new UpstreamConfig(
                     name, protocol, baseUrl, str(node.get("api-key"), ""),
                     timeoutMs, maxConcurrency));
         }
@@ -200,7 +200,7 @@ public final class ConfigLoader {
     // ------------------------------------------------------------------ 模型 API
 
     private static ModelApiConfig parseModelApi(Map<String, Object> node, String at,
-                                                Map<String, ServiceConfig> services, List<String> errors,
+                                                Map<String, UpstreamConfig> services, List<String> errors,
                                                 List<String> apiNames, List<String> basePaths) {
         checkKeys(node, at, errors, "name", "protocol", "base-path", "api-keys", "models", "fallback");
         String name = str(node.get("name"), "");
@@ -289,7 +289,7 @@ public final class ConfigLoader {
                 }
                 checkKeys(vnode, vat, errors, "service", "model", "weight");
                 String serviceName = str(vnode.get("service"), "");
-                ServiceConfig service = services.get(serviceName);
+                UpstreamConfig service = services.get(serviceName);
                 if (service == null) {
                     errors.add(vat + ".service 未定义: " + serviceName);
                     continue;
@@ -327,7 +327,7 @@ public final class ConfigLoader {
             }
             checkKeys(fnode, fat, errors, "service", "model");
             String serviceName = str(fnode.get("service"), "");
-            ServiceConfig service = services.get(serviceName);
+            UpstreamConfig service = services.get(serviceName);
             if (service == null) {
                 errors.add(fat + ".service 未定义: " + serviceName);
                 continue;

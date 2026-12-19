@@ -8,7 +8,7 @@ package tech.smartboot.ferry.provider;
 import tech.smartboot.feat.core.client.HttpClient;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.common.FeatUtils;
-import tech.smartboot.ferry.config.ServiceConfig;
+import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.protocol.Protocol;
 
 import java.nio.channels.AsynchronousChannelGroup;
@@ -32,13 +32,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * close（close 幂等）。这样换配置不会切断在途流式响应。
  */
 public final class ProviderConnection {
-    private final ServiceConfig service;
+    private final UpstreamConfig service;
     private final Map<String, HttpClient> clients;
     private final AtomicInteger inflight = new AtomicInteger();
     private final AtomicBoolean retired = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    ProviderConnection(ServiceConfig service, AsynchronousChannelGroup group) {
+    ProviderConnection(UpstreamConfig service, AsynchronousChannelGroup group) {
         this.service = service;
         Map<String, HttpClient> created = new LinkedHashMap<String, HttpClient>();
         if (Protocol.isAnthropic(service.protocol())) {
@@ -51,7 +51,7 @@ public final class ProviderConnection {
         this.clients = Collections.unmodifiableMap(created);
     }
 
-    private static HttpClient newClient(ServiceConfig service, String endpoint, AsynchronousChannelGroup group) {
+    private static HttpClient newClient(UpstreamConfig service, String endpoint, AsynchronousChannelGroup group) {
         HttpClient client = new HttpClient(service.baseUrl() + endpoint);
         client.options().group(group);
         client.options().connectTimeout(Math.min(service.timeoutMs(), 5000));
@@ -81,7 +81,7 @@ public final class ProviderConnection {
         });
     }
 
-    public ServiceConfig service() {
+    public UpstreamConfig service() {
         return service;
     }
 

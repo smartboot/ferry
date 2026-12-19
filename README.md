@@ -103,7 +103,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
 | 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`；fail-closed（未配 key = 整体关闭） |
 | 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 换 Cookie，未登录 401 退出到登录页） |
-| 管理 REST API | 公开 OpenAPI 面：`/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/status|reload|metrics`（纳管通道），`GET /openapi.json` 在线规范；登录会话 Cookie 或 `Authorization: Bearer` 管理密钥（未授权 401）；管理台专属端点（usage/config/logs/gateway-instances）仅会话鉴权、不进公开契约 |
+| 管理 REST API | 公开面：`/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/status|reload|metrics`（纳管通道）；登录会话 Cookie 或 `Authorization: Bearer` 管理密钥（未授权 401）；管理台专属端点（usage/config/logs/gateway-instances）仅会话鉴权、不进公开契约 |
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
 | 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
@@ -179,13 +179,13 @@ curl http://localhost:8080/ant/v1/messages \
 ## 管理面
 
 在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则无法登录，管理面请求 401）。
-接口分两个面——**公开 OpenAPI 面**（契约稳定，供脚本/Prometheus/其他管理台纳管）与
+接口分两个面——**公开面**（契约稳定，供脚本/Prometheus/其他管理台纳管）与
 **管理台专属面**（浏览器专用，可随管理台演化，不进公开契约）。鉴权两种形态：管理台
 浏览器登录会话（`POST /login` 用管理密钥换取 `FEAT_SESSION` Cookie，空闲超时
 feat.yaml `server.session.timeout`，默认 30 分钟）或请求头
 `Authorization: Bearer <管理密钥>`（服务间调用/脚本，管理台专属面不接受 Bearer）：
 
-**公开 OpenAPI 面**（`GET /openapi.json` 提供在线规范）：
+**公开面**：
 
 | 端点 | 说明 |
 |---|---|
