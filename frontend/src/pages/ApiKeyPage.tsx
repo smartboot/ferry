@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, KeyRound, Copy, Check, ShieldCheck, Trash2 } from 'lucide-react'
+import { Plus, KeyRound, Copy, Check, ShieldCheck, Trash2, Search } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, apiKeysApi, modelApisApi } from '../api'
 import type { ApiKey, CreateApiKeyResponse, ModelApi, ListResponse } from '../api'
 import { Button } from '../components/ui/Button'
@@ -190,11 +190,13 @@ export function ApiKeyPage() {
       <ListCard
         toolbar={
           <>
-            <div className="max-w-xs">
+            <div className="relative max-w-xs">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <Input
                 placeholder="搜索密钥名称…"
                 value={search}
                 onChange={e => { setSearch(e.target.value); setPage(1) }}
+                className="pl-9"
               />
             </div>
             <div className="w-[180px]">

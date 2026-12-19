@@ -4,22 +4,24 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-body font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 gap-1.5",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-body font-medium transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-55 disabled:cursor-not-allowed gap-1.5",
   {
     variants: {
       variant: {
-        default: "bg-[#4F46E5] text-white hover:bg-[#2b65d9] shadow-sm",
-        destructive: "bg-[#EF5350] text-white hover:bg-[#e53e3e] shadow-sm",
-        outline: "border border-[#E8EDF5] bg-white hover:bg-slate-50 hover:text-slate-800 text-slate-700",
+        // 原型 .btn-primary：hover 变深 primary-d(#4338ca)
+        default: "bg-[#4F46E5] text-white hover:bg-[#4338ca] shadow-sm",
+        destructive: "bg-[#EF4444] text-white hover:bg-[#dc2626] shadow-sm",
+        // 原型 .btn-outline：边 #dfe5ef 字 #43506b
+        outline: "border border-[#dfe5ef] bg-white hover:bg-slate-50 hover:border-slate-300 text-[#43506b]",
         secondary: "bg-slate-100 text-slate-700 hover:bg-slate-200",
         ghost: "hover:bg-slate-100 hover:text-slate-800 text-slate-600",
         link: "text-[#4F46E5] underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-8 px-3 py-1.5",
+        default: "h-[34px] px-3.5 py-1.5",
         sm: "h-7 px-2.5 text-body",
         lg: "h-9 px-5 text-title",
-        icon: "h-8 w-8",
+        icon: "h-[34px] w-[34px]",
       },
     },
     defaultVariants: {

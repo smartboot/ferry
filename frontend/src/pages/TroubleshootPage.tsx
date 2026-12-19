@@ -20,6 +20,7 @@ const MODEL_CANDS: Record<string, string[]> = {
   'qwen-max':      ['qwen-main', 'qwen-backup'],
 }
 const KEYS = ['crm-prod', 'risk-engine', 'search-rag', '内部联调']
+const APIS = ['chat', 'ant', 'embedding', 'internal']
 const PRICES: Record<string, number> = {
   'gpt-4o': 0.011, 'claude-sonnet': 0.012, 'deepseek-v3': 0.002, 'qwen-max': 0.006,
 }
@@ -44,6 +45,7 @@ interface Attempt {
 interface ReqRow {
   id: number
   ts: number
+  api: string
   model: string
   key: string
   attempts: Attempt[]
@@ -112,6 +114,7 @@ function finishRow(row: ReqRow) {
 function makeRow(id: number, ts: number): ReqRow {
   const model = pick(Object.keys(MODEL_CANDS))
   const services = MODEL_CANDS[model]
+  const api = pick(APIS)
   const roll = Math.random()
   const attempts: Attempt[] = []
   if (roll < 0.92) attempts.push(okAttempt(services))
@@ -121,7 +124,7 @@ function makeRow(id: number, ts: number): ReqRow {
     if (services.length > 1) attempts.push(failAttempt(services[1]))
     else attempts.push(failAttempt(services[0]))
   }
-  const row: ReqRow = { id, ts, model, key: pick(KEYS), attempts, status: 0, ok: false, durationMs: 0, firstByteMs: null, retries: 0, prompt: null, completion: null, cacheRead: 0, cost: null, cls: null }
+  const row: ReqRow = { id, ts, api, model, key: pick(KEYS), attempts, status: 0, ok: false, durationMs: 0, firstByteMs: null, retries: 0, prompt: null, completion: null, cacheRead: 0, cost: null, cls: null }
   finishRow(row)
   return row
 }
@@ -140,6 +143,7 @@ function seed(): ReqRow[] {
   }
   for (let i = 0; i < 6; i++) {
     const row = makeRow(id++, now - 90e3 + i * 12e3)
+    row.api = 'chat'
     row.model = 'qwen-max'
     row.key = pick(KEYS)
     if (i < 4) {
@@ -392,13 +396,14 @@ export function TroubleshootPage() {
             <thead>
               <tr className="text-left text-slate-400">
                 <th className="font-medium py-2 px-2">时间</th>
+                <th className="font-medium py-2 px-2">入口</th>
                 <th className="font-medium py-2 px-2">模型</th>
                 <th className="font-medium py-2 px-2">上游</th>
                 <th className="font-medium py-2 px-2">Key</th>
                 <th className="font-medium py-2 px-2 text-right">状态</th>
-                <th className="font-medium py-2 px-2">失败分类</th>
                 <th className="font-medium py-2 px-2 text-right">耗时</th>
-                <th className="font-medium py-2 px-2 text-right">首字</th>
+                <th className="font-medium py-2 px-2 text-right">重试</th>
+                <th className="font-medium py-2 px-2">失败分类</th>
                 <th className="font-medium py-2 px-2 text-right">Tokens</th>
                 <th className="font-medium py-2 px-2 text-right">成本</th>
               </tr>
@@ -409,10 +414,10 @@ export function TroubleshootPage() {
                   <tr key={r.id} onClick={() => setExpanded(expanded === r.id ? null : r.id)}
                     className={`border-t border-[#F1F5F9] cursor-pointer hover:bg-[#F7FAFF] transition-colors ${r.fresh ? 'row-fresh' : ''}`}>
                     <td className="py-1.5 px-2 text-slate-500">{fmtClock(r.ts)}</td>
+                    <td className="py-1.5 px-2">{r.api}</td>
                     <td className="py-1.5 px-2">{r.model}</td>
                     <td className="py-1.5 px-2 text-slate-500">
                       {r.attempts[r.attempts.length - 1].service}
-                      {r.retries ? <span className="text-amber-500 ml-1">+{r.retries}</span> : null}
                     </td>
                     <td className="py-1.5 px-2 text-slate-500">{r.key}</td>
                     <td className="py-1.5 px-2 text-right">
@@ -423,6 +428,8 @@ export function TroubleshootPage() {
                         : 'text-red-700 bg-red-50'
                       }`}>{r.status === 0 ? '网络' : r.status}</span>
                     </td>
+                    <td className="py-1.5 px-2 text-right text-slate-500">{fmtNum(r.durationMs)} ms</td>
+                    <td className="py-1.5 px-2 text-right text-slate-500">{r.retries}</td>
                     <td className="py-1.5 px-2">
                       {r.cls ? (
                         <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded-full"
@@ -430,10 +437,6 @@ export function TroubleshootPage() {
                           {CLASSES.find(c => c.id === r.cls)!.name}
                         </span>
                       ) : <span className="text-slate-300">—</span>}
-                    </td>
-                    <td className="py-1.5 px-2 text-right text-slate-500">{fmtNum(r.durationMs)} ms</td>
-                    <td className="py-1.5 px-2 text-right text-slate-500">
-                      {r.firstByteMs != null ? `${fmtNum(r.firstByteMs)} ms` : '—'}
                     </td>
                     <td className="py-1.5 px-2 text-right text-slate-500">
                       {r.prompt != null ? `${r.prompt}/${r.completion}${r.cacheRead ? ' ⚡' : ''}` : '—'}
@@ -444,7 +447,7 @@ export function TroubleshootPage() {
                   </tr>
                   {expanded === r.id && (
                     <tr key={`d-${r.id}`} className="border-t border-[#E8EDF5]">
-                      <td colSpan={10} className="p-0">
+                      <td colSpan={11} className="p-0">
                         <RowDetail row={r} />
                       </td>
                     </tr>

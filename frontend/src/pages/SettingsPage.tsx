@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Lock, RefreshCw, Activity, Server, KeyRound, Database, FileCode, LogOut } from 'lucide-react'
+import { Lock, RefreshCw, Activity, Server, KeyRound, Database, LogOut } from 'lucide-react'
 import { adminApi, errorMessage, loginApi, providersApi } from '../api'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
-import { PageHeader, EmptyState, InfoNotice } from '../components/list'
+import { PageHeader, EmptyState } from '../components/list'
 import { useToast } from '../components/ui/Toast'
 
 function Card({ title, icon, children, action }: {
@@ -43,7 +43,6 @@ export function SettingsPage() {
   const queryClient = useQueryClient()
 
   const status = useQuery({ queryKey: ['status'], queryFn: adminApi.status })
-  const usage = useQuery({ queryKey: ['usage'], queryFn: adminApi.usage })
   // providers 列表带 mode 字段：判断 DB / YAML 模式
   const providers = useQuery({
     queryKey: ['providers'],
@@ -90,12 +89,11 @@ export function SettingsPage() {
             <Row label="鉴权范围">
               公开面（五类资源/status/reload/metrics）：会话或 Bearer；管理台专属（usage/config/logs/gateway-instances）：仅会话
             </Row>
-            <Row label="有效期">空闲超时（feat.yaml server.session.timeout，进程重启后需重新登录）</Row>
+            <Row label="有效期">空闲超时（feat.yaml server.session.timeout）</Row>
             <Row label="接口契约">
               <a href="/openapi.json" target="_blank" rel="noreferrer" className="text-[#4F46E5] hover:underline">
                 GET /openapi.json
               </a>
-              （公开面 OpenAPI 3 规范）
             </Row>
             <div className="pt-1">
               <Button variant="outline" size="sm" loading={logout.isPending} onClick={() => logout.mutate()}>
@@ -119,57 +117,59 @@ export function SettingsPage() {
                   {status.data.adminEnabled ? '已启用' : '未启用'}
                 </Badge>
               </Row>
-              <Row label="配置模式">
-                <span className="inline-flex items-center gap-1.5">
-                  {dbMode ? <Database className="w-3.5 h-3.5 text-[#9875F5]" /> : <FileCode className="w-3.5 h-3.5 text-[#9875F5]" />}
-                  {dbMode ? '数据库（CRUD + 热更新）' : 'YAML 文件（只读快照）'}
-                </span>
-              </Row>
-              <Row label="服务 / 入口">{status.data.services} / {status.data.modelApis}</Row>
-              <Row label="在途请求">{status.data.inFlight}</Row>
               <Row label="运行时长">{formatUptime(status.data.uptimeSeconds)}</Row>
-              <Row label="统计起点">{usage.data ? new Date(usage.data.since).toLocaleString() : '—'}</Row>
+              <Row label="在途请求">{status.data.inFlight}</Row>
+              <Row label="配置模式">
+                <Badge variant="info">
+                  {dbMode ? '数据库模式（DB）' : 'YAML 模式'}
+                </Badge>
+              </Row>
+              <Row label="就绪检查">
+                <a href="/readyz" target="_blank" rel="noreferrer" className="text-[#4F46E5] hover:underline">
+                  GET /readyz
+                </a>
+              </Row>
             </div>
           ) : (
             <EmptyState icon={Server} title="状态加载中…" />
           )}
         </Card>
-      </div>
 
-      {/* 配置热更新 */}
-      <Card title="配置热更新" icon={<RefreshCw className="w-4 h-4" />}>
-        {dbMode ? (
-          <div className="space-y-3">
-            <InfoNotice>
-              数据库模式下，各管理页的写操作保存后<b>即时热更新</b>（连接池与路由表整体换代，在途请求持旧引用收尾），无需手动 reload。
-              本按钮仅在手动改动 ferry.yaml 的 admin 段等场景需要。
-            </InfoNotice>
-            <Button
-              variant="outline" size="sm"
-              loading={reload.isPending}
-              onClick={() => reload.mutate()}
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> 重新加载配置
-            </Button>
+        {/* 配置热更新 */}
+        <Card title="配置热更新" icon={<RefreshCw className="w-4 h-4" />} action={
+          <Button
+            variant="default" size="sm"
+            loading={reload.isPending}
+            onClick={() => reload.mutate()}
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> 立即热更新
+          </Button>
+        }>
+          <div className="space-y-2">
+            {dbMode ? (
+              <div className="text-body text-slate-500 leading-relaxed">
+                数据库模式下，各管理页的写操作保存后<b>即时热更新</b>（连接池与路由表整体换代，在途请求持旧引用收尾），无需手动 reload。
+                本按钮仅在手动改动 ferry.yaml 的 admin 段等场景需要。
+              </div>
+            ) : (
+              <div className="text-body text-slate-500 leading-relaxed">
+                YAML 模式下 ferry.yaml 是唯一真源。修改文件后点击右上按钮<b>不重启热更新</b>：
+                重新读取并校验配置，校验失败返回 400 且运行时保持原状。
+              </div>
+            )}
             {reloadChanges.length > 0 && <ChangeSummary lines={reloadChanges} />}
           </div>
-        ) : (
-          <div className="space-y-3">
-            <InfoNotice>
-              YAML 模式下 ferry.yaml 是唯一真源。修改文件后点击下方按钮<b>不重启热更新</b>：
-              重新读取并校验配置，校验失败返回 400 且运行时保持原状。
-            </InfoNotice>
-            <Button
-              variant="default" size="sm"
-              loading={reload.isPending}
-              onClick={() => reload.mutate()}
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> 热更新配置
-            </Button>
-            {reloadChanges.length > 0 && <ChangeSummary lines={reloadChanges} />}
-          </div>
-        )}
-      </Card>
+        </Card>
+
+        {/* 数据与存储 */}
+        <Card title="数据与存储" icon={<Database className="w-4 h-4" />}>
+          <Row label="消费者密钥">SHA-256 不可逆存储</Row>
+          <Row label="供应商密钥">AES-256-GCM 加密存储</Row>
+          <Row label="请求日志">进程内 ring buffer（最近 200 条）</Row>
+          <Row label="用量统计">按 api × model × service × keyHash 归集</Row>
+          <Row label="成本估算">按请求时刻单价区间估算，进程内累计</Row>
+        </Card>
+      </div>
     </div>
   )
 }

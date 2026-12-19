@@ -250,8 +250,8 @@ export function Shell() {
           </button>
         </header>
 
-        <main className="flex-1 overflow-y-auto px-8 py-6">
-          <div className="w-full">
+        <main className="flex-1 overflow-y-auto px-8 py-6 pb-10">
+          <div className="w-full max-w-[1440px] mx-auto">
             <Outlet />
           </div>
         </main>

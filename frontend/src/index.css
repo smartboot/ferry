@@ -1,42 +1,46 @@
 @import "tailwindcss";
 
 @theme {
-  /* ---- 字号阶梯（6 档，相邻差 ≥2px，每档配匹配行高；rem 基准可随浏览器缩放） ----
-     caption 12 徽章/时间戳/辅助 | body 14 正文/表格/表单 | title 16 导航/卡片标题
-     section 18 区块标题 | heading 24 页面标题 | display 28 大数字/概览 */
+  /* ---- 原型对齐 :root（ferry-hifi-prototype.html） ----
+     颜色 + 字号单一来源；组件不再硬编码 hex。
+     原型：primary:#4F46E5, purple:#9875F5, teal:#35C9C1, success:#24B47E,
+            warning:#F5A623, danger:#EF5350, danger2:#EF4444,
+            border:#E8EDF5, border-soft:#F1F5F9,
+            ink:#18243B, sub:#71809A, muted:#9AA8BD,
+            bg:#f6f8fc, card:#ffffff,
+            shadow:0 1px 3px rgba(16,24,40,.04),0 1px 2px rgba(16,24,40,.03) */
+  --color-primary: #4F46E5;
+  --color-primary-d: #4338ca;
+  --color-purple: #9875F5;
+  --color-teal: #35C9C1;
+  --color-success: #24B47E;
+  --color-warning: #F5A623;
+  --color-danger: #EF5350;
+  --color-danger2: #EF4444;
+  --color-border: #E8EDF5;
+  --color-border-soft: #F1F5F9;
+  --color-ink: #18243B;
+  --color-sub: #71809A;
+  --color-muted: #9AA8BD;
+  --color-bg: #f6f8fc;
+  --color-card: #ffffff;
+  --shadow-sm: 0 1px 3px rgba(16,24,40,.04), 0 1px 2px rgba(16,24,40,.03);
+
+  /* ---- 字号阶梯（原型：caption 12, body 13, title 15, section 17, heading 24, display 26） ----
+     caption 徽章/时间戳/辅助 | body 正文/表格/表单 | title 导航/卡片标题
+     section 区块标题 | heading 页面标题 | display 大数字/概览 */
   --text-caption: 0.75rem;
   --text-caption--line-height: 1.5;
-  --text-body: 0.875rem;
+  --text-body: 0.8125rem;
   --text-body--line-height: 1.6;
-  --text-title: 1rem;
+  --text-title: 0.9375rem;
   --text-title--line-height: 1.5;
-  --text-section: 1.125rem;
+  --text-section: 1.0625rem;
   --text-section--line-height: 1.4;
   --text-heading: 1.5rem;
   --text-heading--line-height: 1.3;
-  --text-display: 1.75rem;
+  --text-display: 1.625rem;
   --text-display--line-height: 1.2;
-
-  /* ---- 颜色（GitLab/Stripe/Linear 克制风） ---- */
-  --color-sidebar: #333238;
-  --color-sidebar-hover: #403f45;
-  --color-sidebar-active: #4b4a50;
-  --color-bg: #f6f6f7;
-  --color-card: #ffffff;
-  --color-ink: #212124;
-  --color-sub: #6b6e76;
-  --color-muted: #999ca3;
-  --color-line: #dcdcdf;
-  --color-line-soft: #eeeff1;
-  --color-accent: #1068bf;
-  --color-accent-soft: #e1f0ff;
-  --color-accent-hover: #0a4f99;
-  --color-ok: #1f883d;
-  --color-ok-soft: #d6f2dc;
-  --color-warn: #bf8700;
-  --color-warn-soft: #fdf1ce;
-  --color-bad: #d1293d;
-  --color-bad-soft: #fce4e9;
 }
 
 html, body, #root { height: 100%; }
@@ -44,17 +48,17 @@ body {
   margin: 0;
   background: var(--color-bg);
   color: var(--color-ink);
-  font: 13px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 /* ---- 滚动条克制 ---- */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: #d8dfeb; border-radius: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* ---- 基础按钮/输入覆盖 ----
-   放进 @layer base 确保 Tailwind utilities（如 .bg-[#4F46E5]）能覆盖它。
+   放进 @layer base 确保 Tailwind utilities 能覆盖它。
    此前裸写 button{background:none} 是 unlayered，层叠优先级高于所有 @layer 内的类，
    导致 ToggleGroup 选中态 / Switch 轨道颜色全部被吃掉。 */
 @layer base {
@@ -63,7 +67,18 @@ body {
 }
 
 /* ---- Mono ---- */
-.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.875rem; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+
+/* ---- 状态点（徽章/卡片共用，参考原型 .dot） ---- */
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dot-green { background: var(--color-success); }
+.dot-red { background: var(--color-danger2); }
+.dot-gray { background: #cbd5e1; }
+.dot-amber { background: var(--color-warning); }
+
+/* ---- 内联 code 底色（参考原型 code.inl） ---- */
+code.inl { background: rgba(0,0,0,.05); padding: 1px 5px; border-radius: 4px;
+  font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; }
 
 /* ---- 抽屉滑入/滑出（右侧）----
    用 CSS transition + Radix 的 data-state 属性驱动：
@@ -84,4 +99,13 @@ body {
 }
 .drawer-overlay[data-state="open"] {
   opacity: 1;
+}
+
+/* ---- Toast 滑入（右上角通知，参考原型 .toast/.tin） ---- */
+.toast-in {
+  animation: toast-in 0.2s ease-out;
+}
+@keyframes toast-in {
+  from { transform: translateX(20px); opacity: 0; }
+  to   { transform: none; opacity: 1; }
 }

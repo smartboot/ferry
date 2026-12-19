@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Globe, ArrowRight, Pencil, Trash2 } from 'lucide-react'
+import { Plus, Globe, ArrowRight, Pencil, Trash2, Search } from 'lucide-react'
 import { RequestError, errorMessage, isYamlModeError, gatewayInstancesApi, adminApi } from '../api'
 import type { GatewayInstance, RemoteGatewayStatus, AdminStatus } from '../api'
 import { Button } from '../components/ui/Button'
@@ -124,11 +124,13 @@ export function GatewayInstancePage() {
       ) : (
         <ListCard
           toolbar={
-            <div className="max-w-xs">
+            <div className="relative max-w-xs">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <Input
                 placeholder="搜索名称 / 地址 / 环境…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
+                className="pl-9"
               />
             </div>
           }

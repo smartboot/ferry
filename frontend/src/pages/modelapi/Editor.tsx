@@ -31,8 +31,8 @@ export function normalizeBasePath(value: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// 模型 API 编辑器（抽屉内整页表单）：唯一编辑入口——保存语义是整体提交
-// （PUT 整体替换 models + fallbacks），所有校验集中在这里。
+// 模型 API 编辑器（右侧工作区原地编辑的整页表单）：唯一编辑入口——保存语义是
+// 整体提交（PUT 整体替换 models + fallbacks），所有校验集中在这里。
 // ---------------------------------------------------------------------------
 
 interface EditableRoute {
@@ -53,7 +53,12 @@ interface EditableFallback {
   model: string
 }
 
-export function ModelApiEditor({ source, onClose }: { source: ModelApi | null; onClose: () => void }) {
+export function ModelApiEditor({ source, onClose, onCreated }: {
+  source: ModelApi | null
+  onClose: () => void
+  /** 创建成功后回传新条目（宿主据此选中并落到详情工作区）；编辑成功仍走 onClose */
+  onCreated?: (created: ModelApi) => void
+}) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const isEdit = source != null
@@ -147,10 +152,11 @@ export function ModelApiEditor({ source, onClose }: { source: ModelApi | null; o
   const mutation = useMutation({
     mutationFn: (body: ModelApiInput) =>
       isEdit && source ? modelApisApi.update(source.id, body) : modelApisApi.create(body),
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast.success(isEdit ? `模型 API 已更新：${base.name.trim()}` : `模型 API 创建成功：${base.name.trim()}`)
       queryClient.invalidateQueries({ queryKey: ['model-apis'] })
-      onClose()
+      if (isEdit || !onCreated) onClose()
+      else onCreated(result)
     },
   })
 
@@ -270,6 +276,18 @@ export function ModelApiEditor({ source, onClose }: { source: ModelApi | null; o
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
+      {/* 标题行：X 关闭同样走 requestClose（dirty 守卫生效） */}
+      <div className="shrink-0 flex items-center justify-between gap-4 px-5 py-4 border-b border-[#E8EDF5]">
+        <h2 className="text-title font-semibold text-slate-800">
+          {isEdit && source ? `编辑模型 API · ${source.name}` : '创建模型 API'}
+        </h2>
+        <button type="button"
+          className="shrink-0 rounded-md p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/40 transition-colors"
+          onClick={requestClose} title="关闭" disabled={mutation.isPending}>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
       {/* 滚动内容区 */}
       <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
         {(serverError || submitErrors.length > 0) && (
@@ -288,10 +306,12 @@ export function ModelApiEditor({ source, onClose }: { source: ModelApi | null; o
         <h2 className="text-title font-semibold text-slate-700 mb-4">基本信息</h2>
         <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">
           <Input label="API 名称（全局唯一）" placeholder="如：chat" value={base.name}
-            onChange={e => setBase(b => ({ ...b, name: e.target.value }))} error={baseErrors.name}
-            hint="英文、数字、下划线、中划线" />
+            onChange={isEdit ? undefined : e => setBase(b => ({ ...b, name: e.target.value }))}
+            disabled={isEdit} error={baseErrors.name}
+            hint={isEdit ? '创建后不可更改' : '英文、数字、下划线、中划线'} />
           <ToggleGroup label="对外协议" value={base.protocol}
-            onChange={v => setBase(b => ({ ...b, protocol: v }))}
+            onChange={isEdit ? undefined : v => setBase(b => ({ ...b, protocol: v }))}
+            disabled={isEdit}
             options={[
               { value: 'openai', label: 'OpenAI 兼容' },
               { value: 'anthropic', label: 'Anthropic Messages' },
@@ -519,7 +539,7 @@ export function ModelApiEditor({ source, onClose }: { source: ModelApi | null; o
       </section>
       </div>
 
-      {/* 吸底操作栏：在抽屉内滚动区下方固定 */}
+      {/* 吸底操作栏：工作区滚动区下方固定 */}
       <div className="shrink-0 border-t border-[#E8EDF5] bg-white px-6 py-3 flex justify-end gap-2">
         <Button variant="outline" onClick={requestClose} disabled={mutation.isPending}>取消</Button>
         <Button onClick={submit} loading={mutation.isPending}>

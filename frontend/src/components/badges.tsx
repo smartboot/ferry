@@ -1,17 +1,17 @@
 import { Badge } from './ui/Badge'
 import { expiryInfo } from '../lib/format'
 
-/** 资源状态徽章（active / disabled / revoked 及兜底展示原始值） */
+/** 资源状态徽章（带 7px 状态点，文案与原型一致） */
 export function StatusBadge({ status }: { status: string }) {
-  if (status === 'active') return <Badge variant="success">启用</Badge>
-  if (status === 'disabled') return <Badge variant="warning">停用</Badge>
-  if (status === 'revoked') return <Badge variant="destructive">已吊销</Badge>
-  return <Badge variant="secondary">{status}</Badge>
+  if (status === 'active') return <Badge variant="success"><span className="dot dot-green" />启用中</Badge>
+  if (status === 'disabled') return <Badge variant="warning"><span className="dot dot-gray" />已停用</Badge>
+  if (status === 'revoked') return <Badge variant="destructive"><span className="dot dot-red" />已吊销</Badge>
+  return <Badge variant="default">{status}</Badge>
 }
 
-/** 协议徽章 */
+/** 协议徽章（文案与原型一致） */
 export function ProtocolBadge({ protocol }: { protocol: string }) {
-  if (protocol === 'openai') return <Badge variant="info">OpenAI 兼容</Badge>
+  if (protocol === 'openai') return <Badge variant="info">OpenAI / v1</Badge>
   if (protocol === 'anthropic') return <Badge variant="secondary">Anthropic</Badge>
   return <Badge variant="default">{protocol}</Badge>
 }

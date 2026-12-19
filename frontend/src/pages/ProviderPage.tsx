@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus, Server, Globe } from 'lucide-react'
+import { Plus, Server, Globe, Search } from 'lucide-react'
 import { RequestError, errorMessage, providersApi } from '../api'
 import type { Provider } from '../api'
 import { Button } from '../components/ui/Button'
@@ -104,14 +104,16 @@ export function ProviderPage() {
       <ListCard
         toolbar={
           <>
-            <div className="max-w-xs">
+            <div className="relative max-w-xs">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <Input
                 placeholder="搜索名称或地址…"
                 value={search}
                 onChange={e => { setSearch(e.target.value); setPage(1) }}
+                className="pl-9"
               />
             </div>
-            <div className="w-[140px]">
+            <div className="w-[170px]">
               <Select
                 placeholder="全部状态"
                 value={statusFilter}

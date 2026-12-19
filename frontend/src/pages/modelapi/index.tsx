@@ -15,7 +15,6 @@ import {
   AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle,
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '../../components/ui/AlertDialog'
-import { Drawer, DrawerContent } from '../../components/ui/Drawer'
 import { ModelApiEditor } from './Editor'
 import { ApiDetail } from './Detail'
 
@@ -23,14 +22,16 @@ import { ApiDetail } from './Detail'
 // 页面外壳：Master-Detail 工作区
 // 左：API 列表（可搜索/筛选/选中）；右：选中 API 的详情工作区（由 Detail 组件承担，
 //   含 5 个 tab：概览 / 模型路由 / 消费者 / 调试测试 / 日志）。
-// 选中态由 URL search param `?api=<id>` 驱动（可分享/浏览器前进后退）。
+// 选中态与编辑态都由 URL search param 驱动（可分享/浏览器前进后退）：
+//   ?api=<id>           选中
+//   ?api=<id>&edit=1    右侧原地编辑该 API（编辑器替代详情工作区）
+//   ?edit=new           右侧渲染创建表单
 // ---------------------------------------------------------------------------
 
 export function ModelApiPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [editing, setEditing] = useState<ModelApi | 'new' | null>(null)
   const [deleting, setDeleting] = useState<ModelApi | null>(null)
   const [confirmName, setConfirmName] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -55,9 +56,10 @@ export function ModelApiPage() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['model-apis'] })
 
-  // ---- 选中态：URL ?api=<id> ----
+  // ---- 选中态 + 编辑态：URL ?api=<id> / ?edit=1|new ----
   const rawSelectedId = searchParams.get('api')
   const selectedId = rawSelectedId ? Number(rawSelectedId) : null
+  const editParam = searchParams.get('edit')
   const items = (data?.items ?? [])
     .filter(a => !statusFilter || a.status === statusFilter)
     .filter(a => {
@@ -70,15 +72,43 @@ export function ModelApiPage() {
   // 只在过滤后列表里查找（URL 指向的 id 即使不在过滤结果里也仍然高亮选中）
   const allItems = data?.items ?? []
   const selected = selectedId != null ? allItems.find(a => a.id === selectedId) ?? null : null
+  // 编辑视图的 source：?edit=new 创建（null）；?edit=1 编辑选中项（选中项无效则忽略）
+  const editingSource: ModelApi | null =
+    editParam === 'new' ? null
+    : editParam != null && selected != null ? selected
+    : null
+  const isEditing = editParam != null && (editParam === 'new' || editingSource != null)
+
+  const openCreate = () => {
+    const next = new URLSearchParams(searchParams)
+    next.set('edit', 'new')
+    next.delete('api')
+    setSearchParams(next, { replace: true })
+  }
+  const openEdit = (api: ModelApi) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('api', String(api.id))
+    next.set('edit', '1')
+    setSearchParams(next, { replace: true })
+  }
+  const closeEdit = (created?: ModelApi) => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('edit')
+    // 创建成功后选中新建的条目，直接落到详情工作区
+    if (created?.id != null) next.set('api', String(created.id))
+    setSearchParams(next, { replace: true })
+  }
 
   useEffect(() => {
-    // 数据回来后：如果 URL 指向一个不存在的 id，清掉
-    if (selectedId != null && data && !allItems.some(a => a.id === selectedId)) {
+    // 数据回来后：URL 指向不存在的 id（或 edit=1 但没有有效选中项）时清掉
+    if (selectedId != null && data && !allItems.some(a => a.id === selectedId)
+      || editParam === '1' && data && selectedId == null) {
       const next = new URLSearchParams(searchParams)
       next.delete('api')
+      next.delete('edit')
       setSearchParams(next, { replace: true })
     }
-  }, [selectedId, data])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedId, editParam, data])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- 状态 / 删除 mutation ----
   const statusMutation = useMutation({
@@ -111,6 +141,8 @@ export function ModelApiPage() {
 
   const select = (id: number) => {
     const next = new URLSearchParams(searchParams)
+    // 编辑表单初值只在挂载时构造——切选中项必须退出编辑态（丢弃语义与旧抽屉点外部关闭一致）
+    next.delete('edit')
     next.set('api', String(id))
     setSearchParams(next, { replace: true })
   }
@@ -137,7 +169,7 @@ export function ModelApiPage() {
         title="模型 API"
         desc="管理模型 API 入口，配置模型路由和访问策略"
         actions={!yamlMode && (
-          <Button onClick={() => setEditing('new')}>
+          <Button onClick={openCreate}>
             <Plus className="w-3.5 h-3.5" /> 创建模型 API
           </Button>
         )}
@@ -197,37 +229,48 @@ export function ModelApiPage() {
               onSearch={setSearch}
               onStatusFilter={setStatusFilter}
               onSelect={select}
-              onCreate={() => setEditing('new')}
+              onCreate={openCreate}
               onDelete={confirmDelete}
-              onEdit={setEditing}
+              onEdit={openEdit}
               onTest={(api) => {
                 select(api.id)
                 setDebugTargetId(api.id)
               }}
             />
 
-            {/* 右侧工作区 */}
-            <div className="flex-1 min-w-0 overflow-y-auto">
-              {selected ? (
-                <ApiDetail
-                  api={selected}
-                  onEdit={() => setEditing(selected)}
-                  onToggleStatus={() => statusMutation.mutate(selected)}
-                  onDelete={() => confirmDelete(selected)}
-                  debugTargetId={debugTargetId}
-                  onDebugConsumed={() => setDebugTargetId(null)}
+            {/* 右侧工作区：编辑态渲染编辑器，否则渲染详情（或空态） */}
+            {isEditing ? (
+              <div className="flex-1 min-w-0 rounded-xl border border-[#E8EDF5] bg-white shadow-sm flex flex-col min-h-0 overflow-hidden">
+                <ModelApiEditor
+                  key={editParam === 'new' ? 'new' : editingSource?.id ?? 'null'}
+                  source={editingSource}
+                  onClose={() => closeEdit()}
+                  onCreated={(created) => closeEdit(created)}
                 />
-              ) : (
-                <div className="rounded-xl border border-dashed border-[#E8EDF5] bg-white/50 h-full flex flex-col items-center justify-center text-center py-16">
-                  <Network className="w-10 h-10 text-slate-200 mb-3" />
-                  <div className="text-title text-slate-400">选择一个模型 API</div>
-                  <div className="text-body text-slate-300 mt-1 mb-4">从左侧列表点击一个入口查看详情，或创建新的</div>
-                  <Button size="sm" onClick={() => setEditing('new')}>
-                    <Plus className="w-3 h-3" /> 创建模型 API
-                  </Button>
-                </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-w-0 overflow-y-auto">
+                {selected ? (
+                  <ApiDetail
+                    api={selected}
+                    onEdit={() => openEdit(selected)}
+                    onToggleStatus={() => statusMutation.mutate(selected)}
+                    onDelete={() => confirmDelete(selected)}
+                    debugTargetId={debugTargetId}
+                    onDebugConsumed={() => setDebugTargetId(null)}
+                  />
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[#E8EDF5] bg-white/50 h-full flex flex-col items-center justify-center text-center py-16">
+                    <Network className="w-10 h-10 text-slate-200 mb-3" />
+                    <div className="text-title text-slate-400">选择一个模型 API</div>
+                    <div className="text-body text-slate-300 mt-1 mb-4">从左侧列表点击一个入口查看详情，或创建新的</div>
+                    <Button size="sm" onClick={openCreate}>
+                      <Plus className="w-3 h-3" /> 创建模型 API
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -261,19 +304,6 @@ export function ModelApiPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* 编辑器抽屉 */}
-      {editing && (
-        <Drawer open={true} onOpenChange={open => !open && setEditing(null)}>
-          <DrawerContent title={editing === 'new' ? '创建模型 API' : `编辑模型 API · ${editing.name}`}
-            widthClassName="w-[min(76vw,680px)]">
-            <ModelApiEditor
-              source={editing === 'new' ? null : editing}
-              onClose={() => setEditing(null)}
-            />
-          </DrawerContent>
-        </Drawer>
-      )}
     </div>
   )
 }
@@ -319,7 +349,7 @@ function ApiListCard({ items, allItems, isLoading, error, selectedId,
   onSelect: (id: number) => void
   onCreate: () => void
   onDelete: (a: ModelApi) => void
-  onEdit: (a: ModelApi | 'new') => void
+  onEdit: (a: ModelApi) => void
   onTest: (api: ModelApi) => void
 }) {
   const [menuOpenId, setMenuOpenId] = useState<number | null>(null)

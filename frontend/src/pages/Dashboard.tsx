@@ -8,6 +8,7 @@ import {
 } from '../api'
 import { formatDateTime } from '../lib/format'
 import { EmptyState } from '../components/list'
+import { ProtocolBadge } from '../components/badges'
 
 /** 5 槽类别色（固定顺序，不随数量循环）——浅底低饱和、足够区分 */
 const SERIES = ['#4F46E5', '#9875F5', '#35C9C1', '#F5A623', '#F472B6']
@@ -60,8 +61,8 @@ export function DashboardRoute() {
 function PageHeader() {
   return (
     <div>
-      <h1 className="text-display font-bold m-0 tracking-tight" style={{ color: C.ink }}>概览</h1>
-      <p className="text-title mt-1.5" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
+      <h1 className="text-heading font-bold m-0 tracking-tight" style={{ color: C.ink }}>概览</h1>
+      <p className="text-body mt-1" style={{ color: C.sub }}>Ferry 网关运行状态、用量与最近请求（进程内存视角，重启归零）</p>
     </div>
   )
 }
@@ -93,7 +94,7 @@ function KpiCard({ icon, bg, label, value, sub }: {
       <div className="w-10 h-10 rounded-full flex items-center justify-center mb-3" style={{ background: bg }}>{icon}</div>
       <div className="text-title" style={{ color: C.sub }}>{label}</div>
       <div className="text-display font-semibold mt-1 tracking-tight tabular-nums" style={{ color: C.ink }}>{value}</div>
-      {sub && <div className="mt-1.5 h-4 text-body" style={{ color: C.sub }}>{sub}</div>}
+      {sub && <div className="mt-1.5 text-caption tabular-nums" style={{ color: C.sub }}>{sub}</div>}
     </Card>
   )
 }
@@ -133,11 +134,11 @@ function RecentWindow({ usage }: { usage?: AdminUsage }) {
           <span className="flex items-center gap-2 flex-wrap">
             {shown.map(([code, n]) => (
               <span key={code} className="rounded px-1.5 py-0.5 text-caption tabular-nums"
-                style={{ background: '#FDECEC', color: C.danger }}>{code}×{fmtNum(n)}</span>
+                style={{ background: '#FEF2F2', color: '#b91c1c', border: '1px solid #FECACA' }}>{code}×{fmtNum(n)}</span>
             ))}
             {rest > 0 && (
               <span className="rounded px-1.5 py-0.5 text-caption tabular-nums"
-                style={{ background: '#FDECEC', color: C.danger }}>其他×{fmtNum(rest)}</span>
+                style={{ background: '#FEF2F2', color: '#b91c1c', border: '1px solid #FECACA' }}>其他×{fmtNum(rest)}</span>
             )}
           </span>
         )}
@@ -332,14 +333,7 @@ export function Dashboard({ status, usage, config, logs, loading }: {
                 <div key={api.name} className="p-3.5 rounded-xl border" style={{ borderColor: '#F1F5F9' }}>
                   <div className="flex items-center justify-between">
                     <span className="text-title font-medium" style={{ color: C.ink }}>{api.name}</span>
-                    <span className="text-caption px-2 py-0.5 rounded font-medium"
-                      style={{
-                        background: status?.ready ? '#ECFDF5' : '#FFF7ED',
-                        color: status?.ready ? C.success : C.warning,
-                        border: `1px solid ${status?.ready ? '#D1FAE5' : '#FED7AA'}`,
-                      }}>
-                      {api.protocol}
-                    </span>
+                    <ProtocolBadge protocol={api.protocol} />
                   </div>
                   <div className="text-body mt-1.5" style={{ color: C.sub }}>
                     {api.basePath === '/' ? '根路径' : api.basePath} · {api.models.length} 个模型 · 调用 {fmtNum(req)} 次
