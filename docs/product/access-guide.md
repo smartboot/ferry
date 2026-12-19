@@ -14,7 +14,7 @@
 - 主上游 408 / 429 / 5xx 时自动切换候选；混合协议候选池可用
 - 消费者用 API Key 访问入口（可选），审计维度只留 key 哈希
 - Token 用量与延迟统计、每请求一行访问日志
-- 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图 / 热更新
+- 管理端点：用量 / Prometheus 指标 / 状态 / 配置视图（热更新由数据面自动轮询）
 
 Ferry **不** 替代 Ingress / Higress；它只做模型调用层。
 
@@ -221,8 +221,11 @@ client = anthropic.Anthropic(
 | `GET /admin/logs?limit=` | /admin | 最近请求明细（进程内 ring buffer，重启归零） |
 | `GET/POST /admin/gateway-instances`（+`/{id}`、`probe`、`reload`） | /admin | 网关实例纳管登记（DB 模式） |
 | `GET /admin/status` | /admin | ready / inFlight / uptime / 配置规模（纳管探活消费，探活方先远程登录换会话） |
-| `POST /admin/reload` | /admin | 热更新 `conf/ferry.yaml`：先校验后替换；失败返回 400 且**运行时不变**；成功后连接池与路由表原子换代，在途请求（含流式）持旧引用收尾 |
 | `GET /api/v1/metrics` | /api/v1 | Prometheus 文本格式（Authorization 优先，可 Bearer 抓取） |
+
+配置热更新：数据面每 30s 轮询配置源（DB 模式查配置表指纹，YAML 模式看文件 mtime），
+变更即原子换代（连接池换代退役 + 路由表重建，在途请求持旧引用收尾）；校验失败保持
+原快照、下轮重试。无需任何管理端点或手动操作。
 
 Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段或 SSE usage 帧）；`withUsage` 字段反映覆盖率。单进程内存计数，重启归零，不承诺精确计费。
 
@@ -234,7 +237,7 @@ Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段
 - 容器：只读挂载配置，不把真实 Key 打进镜像
 - 监听地址在 `src/main/resources/feat.yaml` 的 `server` 段（改后需重新编译）
 - 业务配置路径可用系统属性 / 环境变量覆盖，无需重编译
-- 配置变更用 `POST /admin/reload`，不必重启进程
+- 配置变更自动热更新：数据面每 30s 轮询配置源（DB 指纹 / 文件 mtime），不必重启进程
 
 ---
 
@@ -248,7 +251,7 @@ Token 统计口径：只在上游响应带 usage 时可得（JSON `usage` 字段
 - [ ] （跨协议）带 tools 的请求确认 400 报错符合预期，或候选池里有同协议候选接住
 - [ ] 故意让主 Provider 返 429/断开，确认 fallback 生效（若已配）
 - [ ] `admin/usage` 能看到请求与 token 统计
-- [ ] 改配置后 `POST /admin/reload`，验证新路由生效且在途请求不受影响
+- [ ] 改配置（DB 写或 ferry.yaml 编辑）后 ≤30s 自动热更新，验证新路由生效且在途请求不受影响
 - [ ] 生产 Key 未提交到 Git
 
 ---

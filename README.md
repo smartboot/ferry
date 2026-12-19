@@ -4,7 +4,7 @@
 
 Ferry 是面向 **Java 中台** 的 AI 网关，用于**统一收口企业所有业务的模型调用**。基于 [Feat](https://gitee.com/smartboot/feat) 构建，不依赖 Envoy、Istio 或 Kubernetes，目标交付形态是一个 JVM、一个可执行 JAR。
 
-当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、访问日志、管理端点（用量 / 指标 / 状态 / 配置 / 热更新）**。
+当前版本已交付：**OpenAI / Anthropic 双协议入口、模型路由、上游转发、JSON/SSE 响应回写、失败降级、Token 用量统计、访问日志、管理端点（用量 / 指标 / 状态 / 配置视图；热更新由数据面自动轮询）**。
 
 [产品定义与路线图](docs/product/definition-and-roadmap.md) · [中台接入指南](docs/product/access-guide.md) · [架构文档](docs/architecture/)
 
@@ -80,7 +80,7 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
     OpenAI-compatible / Anthropic 上游服务
     （云模型或自建推理服务）
 
-旁路：metrics / admin（用量、指标、状态、热更新）
+旁路：metrics / admin（用量、状态、配置视图）
 ```
 
 单 Maven 模块、单 JVM。API Protocol、Protocol Adapter、Provider Driver 和执行层有明确边界，但不会为了“插件化”提前把内部每个类都开放成 SPI。
@@ -101,11 +101,11 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
 | Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
-| 管理面 | `/admin/usage`、`/admin/metrics`（Prometheus）、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）、`/admin/reload`；fail-closed（未配 key = 整体关闭） |
+| 管理面 | `/admin/usage`、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）；fail-closed（未配 key = 整体关闭） |
 | 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 换 Cookie，未登录 401 退出到登录页） |
 | 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/*` 治理端点；鉴权：`/admin` 仅登录会话，`/api/v1` 优先 `Authorization: Bearer`（未传回落会话）（未授权 401） |
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
-| 配置热更新 | YAML 模式 `POST /admin/reload`；DB 模式每次 CRUD 保存即热更新（连接池与路由表原子换代，在途请求不受影响） |
+| 配置热更新 | 数据面每 30s 轮询配置源（DB 指纹 / ferry.yaml mtime）自动换代；本网关 CRUD 写完即时生效（连接池与路由表原子换代，在途请求不受影响）；多实例共享 DB 时下一轮自动收敛 |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
 | 模型单价与成本估算 | 管理台维护上游模型每百万 token 单价（输入/输出/币种）；终态请求按 供应商 × 上游模型 × usage tokens 估算金额（首页总消费、最近请求成本列、`/admin/usage` 的 upstreams/estimatedCosts）；估算为旁路，未定价即跳过，改价即时生效 |
 
@@ -203,7 +203,6 @@ curl http://localhost:8080/ant/v1/messages \
 | 端点 | 说明 |
 |---|---|
 | `GET /admin/status` | 运行状态（纳管探活消费，探活方先远程登录换会话） |
-| `POST /admin/reload` | 热更新配置（响应带变更摘要） |
 | `GET /admin/usage`、`/admin/config`、`/admin/logs` | 管理台页面数据 |
 | `GET/POST /admin/gateway-instances`（+`/{id}`、`probe`、`reload`） | 网关实例纳管登记 |
 | `GET /healthz`、`GET /readyz` | 健康检查（无鉴权） |
@@ -215,8 +214,7 @@ curl -c cookies.txt -X POST -H 'Content-Type: application/json' \
   -d '{"key": "sk-ferry-admin-0001"}' http://localhost:8080/login
 # 用量（凭 Cookie）
 curl -b cookies.txt http://localhost:8080/admin/usage
-# 热更新（改完 conf/ferry.yaml 之后）
-curl -b cookies.txt -X POST http://localhost:8080/admin/reload
+# 改 conf/ferry.yaml 后自动热更新（≤30s 轮询 mtime，无需任何调用）
 # /api/v1 资源接口可用 Bearer（优先看 Authorization）
 curl -H "Authorization: Bearer sk-ferry-admin-0001" http://localhost:8080/api/v1/providers
 ```

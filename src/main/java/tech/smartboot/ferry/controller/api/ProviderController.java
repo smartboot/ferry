@@ -12,7 +12,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.config.FerryConfig;
-import tech.smartboot.ferry.admin.DbConfigReloader;
+import tech.smartboot.ferry.controller.dataplane.ConfigRefresher;
 import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.persistence.entity.ProviderDO;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -45,7 +45,7 @@ public class ProviderController {
 
     /** 供应商变更影响连接池与路由变体池，落库后热更新运行时快照 */
     @Autowired
-    private DbConfigReloader dbConfigReloader;
+    private ConfigRefresher configRefresher;
 
     // ------------------------------------------------------------------ GET
 
@@ -262,7 +262,7 @@ public class ProviderController {
      */
     private void triggerReload() {
         try {
-            dbConfigReloader.reloadFromDb();
+            configRefresher.reloadFromDb();
         } catch (RuntimeException e) {
             throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "供应商已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
@@ -358,8 +358,8 @@ public class ProviderController {
         this.config = config;
     }
 
-    public void setDbConfigReloader(DbConfigReloader dbConfigReloader) {
-        this.dbConfigReloader = dbConfigReloader;
+    public void setConfigRefresher(ConfigRefresher configRefresher) {
+        this.configRefresher = configRefresher;
     }
 
 }

@@ -14,7 +14,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.config.ModelApiConfig;
-import tech.smartboot.ferry.admin.DbConfigReloader;
+import tech.smartboot.ferry.controller.dataplane.ConfigRefresher;
 import tech.smartboot.ferry.persistence.entity.*;
 import tech.smartboot.ferry.persistence.mapper.*;
 
@@ -62,7 +62,7 @@ public class ModelApiController {
     private SqlSessionFactory sessionFactory;
 
     @Autowired
-    private DbConfigReloader dbConfigReloader;
+    private ConfigRefresher configRefresher;
 
     // ------------------------------------------------------------------ GET
 
@@ -497,7 +497,7 @@ public class ModelApiController {
      */
     private void triggerReload() {
         try {
-            dbConfigReloader.reloadFromDb();
+            configRefresher.reloadFromDb();
         } catch (RuntimeException e) {
             throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                     "配置已保存，但运行时热更新失败（当前仍是旧配置，重启后生效）: " + e.getMessage());
@@ -512,6 +512,6 @@ public class ModelApiController {
     public void setProviderMapper(ProviderMapper providerMapper) { this.providerMapper = providerMapper; }
     public void setModelMapper(ModelMapper modelMapper) { this.modelMapper = modelMapper; }
     public void setSessionFactory(SqlSessionFactory sessionFactory) { this.sessionFactory = sessionFactory; }
-    public void setDbConfigReloader(DbConfigReloader dbConfigReloader) { this.dbConfigReloader = dbConfigReloader; }
+    public void setConfigRefresher(ConfigRefresher configRefresher) { this.configRefresher = configRefresher; }
 
 }

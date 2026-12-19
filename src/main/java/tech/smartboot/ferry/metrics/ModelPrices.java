@@ -23,7 +23,7 @@ import java.util.Map;
  * <p>
  * 成本估算是<b>旁路</b>：数据面终态记账时按快照查询，查不到（未定价/无覆盖区间）
  * 就跳过，绝不影响转发。快照整体替换（volatile 引用）——价格变更保存后经
- * DbConfigReloader 触发刷新；YAML 模式为空快照（无估算）。
+ * ConfigRefresher 触发刷新；YAML 模式为空快照（无估算）。
  * <p>
  * 价格表由 {@code ConfigBridge} 从 model_prices 表构建，本类不接触持久层——
  * metrics 包保持零 DB 依赖。

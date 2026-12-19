@@ -345,6 +345,53 @@ public final class ConfigBridge {
     }
 
     /**
+     * 配置表指纹：七张配置表的行数 + 各行 created_at/updated_at 最大值拼接。
+     * 供 {@code ConfigRefresher} 的定时轮询做变更检测（多实例共享 DB 时，
+     * 任何实例的写操作都会改变指纹，其余实例据此感知）。api_keys / gateway_instances
+     * 不在内——消费者鉴权逐请求查库天然实时，实例纳管数据不参与数据面路由。
+     * <p>
+     * 查询失败抛 RuntimeException（调用方跳过本轮轮询，下轮重试）。
+     */
+    public String configFingerprint() {
+        // 表名 + 该表可用的变更时间列（子表只有 created_at：整体提交语义下重写子树 = 新行）
+        String[][] tables = {
+                {"providers", "created_at", "updated_at"},
+                {"models", "created_at", "updated_at"},
+                {"model_prices", "created_at", null},
+                {"model_apis", "created_at", "updated_at"},
+                {"api_models", "created_at", "updated_at"},
+                {"route_strategies", "created_at", null},
+                {"fallback_routes", "created_at", null},
+        };
+        StringBuilder fingerprint = new StringBuilder();
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            java.sql.Connection connection = session.getConnection();
+            for (String[] table : tables) {
+                StringBuilder sql = new StringBuilder("SELECT COUNT(*), COALESCE(MAX(")
+                        .append(table[1]).append("), '0')");
+                if (table[2] != null) {
+                    sql.append(", COALESCE(MAX(").append(table[2]).append("), '0')");
+                }
+                sql.append(" FROM ").append(table[0]);
+                fingerprint.append(table[0]).append(':');
+                try (java.sql.Statement statement = connection.createStatement();
+                     java.sql.ResultSet rs = statement.executeQuery(sql.toString())) {
+                    if (rs.next()) {
+                        for (int i = 1; i <= rs.getMetaData().getColumnCount(); i++) {
+                            fingerprint.append(rs.getObject(i)).append('/');
+                        }
+                    }
+                } catch (java.sql.SQLException e) {
+                    // 指纹是变更检测的旁路：单表失败让整轮作废（抛出），下轮重试
+                    throw new IllegalStateException("配置指纹查询失败: " + table[0], e);
+                }
+                fingerprint.append('|');
+            }
+        }
+        return fingerprint.toString();
+    }
+
+    /**
      * 旧口径一次性迁移：models.input_price 等列（前一版本写入的）转成
      * model_prices 的开放区间行。幂等：model_prices 已有该模型的行即跳过。
      * 迁移后旧列不再读取（保留列本身，便于回滚查看）。

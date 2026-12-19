@@ -28,12 +28,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * 数据面路由表：model-apis 的 base-path + 协议端点 -> {@link ModelApiHandler}，尾挂 {@code /*}
  * 兜底 404。
  * <p>
- * 做成独立 {@code @Bean}（而不是 DataPlaneController 的内部状态）的原因：热更新时
- * {@code AdminController}（/admin/reload）需要重建它，而 Feat Cloud 的 Controller
- * 实例不进 Bean 容器（无法被 @Autowired 注入）——Controller 之间不能互相引用，
+ * 做成独立 {@code @Bean}（而不是 DataPlaneController 的内部状态）的原因：配置换代
+ * 时 {@link ConfigRefresher} 需要重建它，而 Feat Cloud 的 Controller 实例不进
+ * Bean 容器（无法被 @Autowired 注入）——Controller 与 Bean 之间不能互相引用，
  * 只能共同依赖本 Bean。
  * <p>
- * {@code router} 是 volatile：热更新时重新 build 一个 Router 整体替换，在途请求持旧
+ * {@code router} 是 volatile：换代时重新 build 一个 Router 整体替换，在途请求持旧
  * 引用收尾。装配顺序契约：order=120 在 config(0)/forwarder(50)/registry(100) 之后，
  * postConstruct 里读到的配置必然已装载；框架的 router 注册阶段先于 postConstruct，
  * 数据面入口（{@code DataPlaneController.dataPlane()}）每次回调读 {@link #router()}，
@@ -86,8 +86,9 @@ public final class RouterTable {
     }
 
     /**
-     * 热更新：整体替换配置快照并重建路由表。调用方（AdminController.reload）负责
-     * 先完成 ProviderRegistry 的连接池替换——路由表指向的服务必须先就位。
+     * 配置换代：整体替换配置快照并重建路由表。调用方（{@link ConfigRefresher}，含
+     * 30s 轮询与 CRUD 即时触发）负责先完成 ProviderRegistry 的连接池替换——
+     * 路由表指向的服务必须先就位。
      */
     public void applyConfig(FerryConfig fresh) {
         this.config = fresh;

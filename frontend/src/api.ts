@@ -274,20 +274,11 @@ export interface AdminConfigView {
   }[]
 }
 
-/** reload 响应的变更摘要（服务/入口的增删改；字段级只报名不报值） */
-export interface ReloadChanges {
-  changed: boolean
-  services?: { added?: string[]; removed?: string[]; changed?: string[] }
-  modelApis?: { added?: string[]; removed?: string[]; changed?: string[] }
-}
-
 export const adminApi = {
   status: () => api.get<AdminStatus>('/admin/status'),
   usage: () => api.get<AdminUsage>('/admin/usage'),
   logs: (limit = 50) => api.get<AdminRequestLog>(`/admin/logs?limit=${limit}`),
   config: () => api.get<AdminConfigView>('/admin/config'),
-  /** YAML 模式热更新（校验失败 400 且运行时不变）；响应带变更摘要 */
-  reload: () => api.post<{ success: boolean; message: string; changes?: ReloadChanges }>('/admin/reload'),
 }
 
 // ---------------------------------------------------------------------------

@@ -20,10 +20,11 @@ import tech.smartboot.feat.core.server.HttpServer;
  *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
  * 数据面核心：{@code forward.*} 转发执行、{@code route.*} 纯内存选路、
- * {@code config.*} 配置快照与装载校验（纯内存、可裸测）、
- * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、
- * {@code provider.*} 上游连接与转发。
- * 其余：{@code admin.*} 管理面运行时 Bean（热更新与实例探活）、
+ * {@code controller.dataplane} 的 {@code ConfigRefresher} 每 30s 自轮询配置源
+ * （DB 指纹 / 文件 mtime）驱动配置换代、{@code config.*} 配置快照与装载校验
+ * （纯内存、可裸测）、{@code protocol.*} 入口/上游协议标识与跨协议转换
+ * （OpenAI ↔ Anthropic）、{@code provider.*} 上游连接与转发。
+ * 其余：{@code admin.*} 实例探活与纳管转发、
  * {@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、
  * {@code metrics.*} 用量与单价快照。
  * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、

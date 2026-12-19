@@ -13,57 +13,37 @@ import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.cloud.annotation.Param;
-import tech.smartboot.feat.core.common.HttpStatus;
-import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.core.common.logging.Logger;
-import tech.smartboot.feat.core.common.logging.LoggerFactory;
-import tech.smartboot.feat.router.Context;
-import tech.smartboot.ferry.controller.dataplane.RouterTable;
-import tech.smartboot.ferry.config.ConfigException;
-import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
-import java.nio.charset.Charset;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.ArrayList;
 
 /**
- * 管理面端点：用量、状态、配置视图、热更新。只读旁路——不参与数据面转发。
+ * 管理面端点：用量、状态、配置视图。只读旁路——不参与数据面转发，也不持有任何
+ * 变更通道（配置换代由数据面自轮询的 {@code ConfigRefresher} 负责）。
  * <p>
- * 纯 200+值的端点（usage/status/config/reload）直接用 {@code @RequestMapping}
- * 方法返回值表达——值由 Feat Cloud 序列化写出；非 200 语义（reload 校验失败）
- * 通过 {@link HttpException} 表达（框架渲染为带状态码的错误响应）。
+ * 纯 200+值的端点（usage/status/config）直接用 {@code @RequestMapping}
+ * 方法返回值表达——值由 Feat Cloud 序列化写出。
  * 鉴权统一在路由级拦截器 {@link tech.smartboot.ferry.controller.admin.AdminInterceptor}
  * （必须登录会话，Bearer 不放行，无凭证 401）——本类不持有任何鉴权逻辑。
- * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）；原 RouterHandler
- * 形态的 console 静态页已随 console.html 一并移除（React 管理台取代）。
+ * 本类全部为"方法返回值"形态的端点（body 阶段经拦截器链正常执行）。
  * <p>
- * 配置快照从 {@link ProviderRegistry#config()} 读——热更新换代后视图立即跟随新
- * 配置。Controller 实例不进 Bean 容器，本类与 DataPlaneController 互不引用，共同依赖
- * {@code RouterTable} 等 @Bean。类不可声明 final（AOT 为拦截器生成子类）。
+ * 配置快照从 {@link ProviderRegistry#config()} 读——配置换代后视图立即跟随新
+ * 快照。Controller 实例不进 Bean 容器，本类不引用任何数据面 Controller/Bean。
+ * 类不可声明 final（AOT 为拦截器生成子类）。
  */
 @Controller("admin")
 public class AdminController {
-    private static final Logger LOGGER = LoggerFactory.getLogger(AdminController.class);
-    private static final Charset UTF8 = Charset.forName("UTF-8");
 
     @Autowired
     private UsageMetrics usageMetrics;
     @Autowired
     private ProviderRegistry providerRegistry;
-    @Autowired
-    private RouterTable routerTable;
 
     /**
      * {@code GET /admin/usage}：用量与延迟的 JSON 视图。
@@ -107,52 +87,11 @@ public class AdminController {
         return configJson(config());
     }
 
-    /**
-     * {@code POST /admin/reload}：重新加载并校验 ferry.yaml，成功则原子替换运行快照
-     * （连接池换代退役 + 路由表重建；在途请求持旧引用收尾）。失败抛 400（框架错误响应），
-     * 运行时保持原状。路径解析与启动一致（sysprop / env / feat.yaml 兜底）。
-     * 响应带变更摘要（services / model-apis 的增删改口径，密钥只报"已更换"不回显值）。
-     */
-    @RequestMapping(value = "/reload", method = RequestMethod.POST)
-    public JSONObject reload() {
-        final FerryConfig fresh;
-        try {
-            fresh = ConfigLoader.loadFile(java.nio.file.Paths.get(config().resolvedConfigPath()));
-        } catch (ConfigException e) {
-            throw new HttpException(HttpStatus.BAD_REQUEST,
-                    "配置校验失败，运行时未变更: " + e.getMessage());
-        }
-        JSONObject changes = configDiff(config(), fresh);
-        swapRuntime(fresh);
-        JSONObject json = new JSONObject();
-        json.put("success", true);
-        json.put("message", "已生效: services=" + fresh.services().size()
-                + ", modelApis=" + fresh.modelApis().size()
-                + (fresh.admin().enabled() ? ", admin=on" : ", admin=off"));
-        json.put("changes", changes);
-        return json;
-    }
+    // ------------------------------------------------------------------ 配置快照（视图用）
 
     /**
-     * 运行时换代。synchronized：并发 reload 必须串行，否则"换连接池"与"换路由表"
-     * 两个动作可能交错成"路由表 A + 连接池 B"的分裂态。注意不能把 synchronized 放在
-     * reload() 方法本身——AOT 为拦截器生成的子类覆盖方法，锁会失效。
-     */
-    private synchronized void swapRuntime(FerryConfig fresh) {
-        // 编排顺序是契约：先换连接池，再换路由表——新路由表引用的服务必须先就位
-        try {
-            providerRegistry.reload(fresh);
-            routerTable.applyConfig(fresh);
-        } catch (RuntimeException e) {
-            LOGGER.warn("reload failed: " + e);
-            throw new HttpException(HttpStatus.BAD_REQUEST, "运行时替换失败: " + e.getMessage());
-        }
-    }
-
-    // ------------------------------------------------------------------ 鉴权（拦截器入口）
-
-    /**
-     * 当前生效配置快照：从 Registry 读（reload 换代后立即新鲜）。
+     * 当前生效配置快照：从 Registry 读（配置换代后立即新鲜——reload 由数据面
+     * 自轮询的 ConfigRefresher 负责，本类纯只读视图）。
      */
     private FerryConfig config() {
         return providerRegistry.config();
@@ -205,100 +144,6 @@ public class AdminController {
         return root;
     }
 
-    /**
-     * 新旧快照的变更摘要（reload 响应用）：services / model-apis 的增删改口径。
-     * 值级变化只报字段名不报值（密钥类尤其不回显）；model-apis 的模型集合变化
-     * 报模型名增删，路由变体（weight/上游模型）不逐条展开——要看值去 /admin/config。
-     */
-    private static JSONObject configDiff(FerryConfig oldConfig, FerryConfig fresh) {
-        JSONObject root = new JSONObject();
-
-        // services：按名称对齐
-        JSONObject services = new JSONObject();
-        List<String> svcAdded = new ArrayList<String>();
-        List<String> svcRemoved = new ArrayList<String>();
-        List<String> svcChanged = new ArrayList<String>();
-        for (String name : fresh.services().keySet()) {
-            UpstreamConfig svc = fresh.services().get(name);
-            UpstreamConfig prev = oldConfig.services().get(name);
-            if (prev == null) {
-                svcAdded.add(name);
-            } else {
-                List<String> fields = new ArrayList<String>();
-                if (!prev.protocol().equals(svc.protocol())) fields.add("protocol");
-                if (!prev.baseUrl().equals(svc.baseUrl())) fields.add("baseUrl");
-                if (!Objects.equals(prev.apiKey(), svc.apiKey())) fields.add("apiKey");
-                if (prev.timeoutMs() != svc.timeoutMs()) fields.add("timeout");
-                if (prev.maxConcurrency() != svc.maxConcurrency()) fields.add("maxConcurrency");
-                if (!fields.isEmpty()) {
-                    svcChanged.add(name + ": " + String.join(", ", fields));
-                }
-            }
-        }
-        for (String name : oldConfig.services().keySet()) {
-            if (!fresh.services().containsKey(name)) {
-                svcRemoved.add(name);
-            }
-        }
-        services.put("added", svcAdded);
-        services.put("removed", svcRemoved);
-        services.put("changed", svcChanged);
-        root.put("services", services);
-
-        // model-apis：按名称对齐
-        JSONObject apis = new JSONObject();
-        List<String> apiAdded = new ArrayList<String>();
-        List<String> apiRemoved = new ArrayList<String>();
-        List<String> apiChanged = new ArrayList<String>();
-        Map<String, ModelApiConfig> freshApis = new LinkedHashMap<String, ModelApiConfig>();
-        for (ModelApiConfig api : fresh.modelApis()) {
-            freshApis.put(api.name(), api);
-        }
-        Map<String, ModelApiConfig> oldApis = new LinkedHashMap<String, ModelApiConfig>();
-        for (ModelApiConfig api : oldConfig.modelApis()) {
-            oldApis.put(api.name(), api);
-        }
-        for (Map.Entry<String, ModelApiConfig> entry : freshApis.entrySet()) {
-            ModelApiConfig api = entry.getValue();
-            ModelApiConfig prev = oldApis.get(entry.getKey());
-            if (prev == null) {
-                apiAdded.add(entry.getKey());
-                continue;
-            }
-            List<String> fields = new ArrayList<String>();
-            if (!prev.protocol().equals(api.protocol())) fields.add("protocol");
-            if (!prev.basePath().equals(api.basePath())) fields.add("basePath");
-            if (prev.authEnabled() != api.authEnabled()) fields.add("authEnabled");
-            // 模型集合增删（公开模型名的增删；变体权重不展开）
-            Set<String> freshModels = api.exposedModels();
-            Set<String> oldModels = prev.exposedModels();
-            List<String> modelsAdded = new ArrayList<String>(freshModels);
-            modelsAdded.removeAll(oldModels);
-            List<String> modelsRemoved = new ArrayList<String>(oldModels);
-            modelsRemoved.removeAll(freshModels);
-            if (!modelsAdded.isEmpty()) fields.add("+models: " + String.join(", ", modelsAdded));
-            if (!modelsRemoved.isEmpty()) fields.add("-models: " + String.join(", ", modelsRemoved));
-            if (!fields.isEmpty()) {
-                apiChanged.add(entry.getKey() + ": " + String.join(", ", fields));
-            }
-        }
-        for (String name : oldApis.keySet()) {
-            if (!freshApis.containsKey(name)) {
-                apiRemoved.add(name);
-            }
-        }
-        apis.put("added", apiAdded);
-        apis.put("removed", apiRemoved);
-        apis.put("changed", apiChanged);
-        root.put("modelApis", apis);
-
-        // 无任何变化时给一个显式标记，前端可以区分"重载成功且无变化"
-        boolean any = !svcAdded.isEmpty() || !svcRemoved.isEmpty() || !svcChanged.isEmpty()
-                || !apiAdded.isEmpty() || !apiRemoved.isEmpty() || !apiChanged.isEmpty();
-        root.put("changed", any);
-        return root;
-    }
-
     private static String mask(String key) {
         if (key == null || key.isEmpty()) {
             return "";
@@ -314,9 +159,5 @@ public class AdminController {
 
     public void setProviderRegistry(ProviderRegistry providerRegistry) {
         this.providerRegistry = providerRegistry;
-    }
-
-    public void setRouterTable(RouterTable routerTable) {
-        this.routerTable = routerTable;
     }
 }
