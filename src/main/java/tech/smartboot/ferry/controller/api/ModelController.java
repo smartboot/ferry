@@ -12,9 +12,9 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
 import tech.smartboot.ferry.admin.DbConfigReloader;
-import tech.smartboot.ferry.persistence.entity.Model;
-import tech.smartboot.ferry.persistence.entity.ModelPrice;
-import tech.smartboot.ferry.persistence.entity.Provider;
+import tech.smartboot.ferry.persistence.entity.ModelDO;
+import tech.smartboot.ferry.persistence.entity.ModelPriceDO;
+import tech.smartboot.ferry.persistence.entity.ProviderDO;
 import tech.smartboot.ferry.persistence.mapper.ModelMapper;
 import tech.smartboot.ferry.persistence.mapper.ModelPriceMapper;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
@@ -56,7 +56,7 @@ public class ModelController {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
         }
 
-        List<Model> models;
+        List<ModelDO> models;
         if (providerId != null) {
             models = modelMapper.selectByProvider(providerId);
         } else {
@@ -64,8 +64,8 @@ public class ModelController {
         }
 
         if (status != null && !status.trim().isEmpty()) {
-            List<Model> filtered = new ArrayList<Model>();
-            for (Model m : models) {
+            List<ModelDO> filtered = new ArrayList<ModelDO>();
+            for (ModelDO m : models) {
                 if (status.trim().equalsIgnoreCase(m.getStatus())) {
                     filtered.add(m);
                 }
@@ -77,7 +77,7 @@ public class ModelController {
         response.put("total", models.size());
 
         JSONArray items = new JSONArray();
-        for (Model m : models) {
+        for (ModelDO m : models) {
             items.add(toJson(m));
         }
         response.put("items", items);
@@ -92,7 +92,7 @@ public class ModelController {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        Model m = modelMapper.selectById(id);
+        ModelDO m = modelMapper.selectById(id);
         if (m == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
@@ -123,7 +123,7 @@ public class ModelController {
             throw new HttpException(HttpStatus.BAD_REQUEST, String.join("; ", errors));
         }
 
-        Model model = new Model(providerId, name.trim(),
+        ModelDO model = new ModelDO(providerId, name.trim(),
                 body.getString("displayName"), body.getString("modelType"),
                 body.getInteger("contextLength"));
         modelMapper.insert(model);
@@ -142,7 +142,7 @@ public class ModelController {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        Model existing = modelMapper.selectById(id);
+        ModelDO existing = modelMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
@@ -168,7 +168,7 @@ public class ModelController {
         if (modelMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        Model existing = modelMapper.selectById(id);
+        ModelDO existing = modelMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
@@ -200,11 +200,11 @@ public class ModelController {
         if (modelMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
-        List<ModelPrice> prices = modelPriceMapper.selectByModel(id);
+        List<ModelPriceDO> prices = modelPriceMapper.selectByModel(id);
         JSONObject response = new JSONObject();
         response.put("total", prices.size());
         JSONArray items = new JSONArray();
-        for (ModelPrice price : prices) {
+        for (ModelPriceDO price : prices) {
             items.add(priceJson(price));
         }
         response.put("items", items);
@@ -232,7 +232,7 @@ public class ModelController {
         if (modelMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
-        ModelPrice price = parsePriceBody(id, null, body);
+        ModelPriceDO price = parsePriceBody(id, null, body);
         assertNoOverlap(id, null, price);
         modelPriceMapper.insert(price);
         triggerReload();
@@ -250,11 +250,11 @@ public class ModelController {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ModelPrice existing = modelPriceMapper.selectById(priceId);
+        ModelPriceDO existing = modelPriceMapper.selectById(priceId);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
         }
-        ModelPrice price = parsePriceBody(existing.getModelId(), priceId, body);
+        ModelPriceDO price = parsePriceBody(existing.getModelId(), priceId, body);
         assertNoOverlap(existing.getModelId(), priceId, price);
         modelPriceMapper.update(price);
         triggerReload();
@@ -272,7 +272,7 @@ public class ModelController {
         if (modelPriceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ModelPrice existing = modelPriceMapper.selectById(priceId);
+        ModelPriceDO existing = modelPriceMapper.selectById(priceId);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
         }
@@ -283,7 +283,7 @@ public class ModelController {
         return response;
     }
 
-    private static JSONObject priceJson(ModelPrice price) {
+    private static JSONObject priceJson(ModelPriceDO price) {
         JSONObject json = new JSONObject();
         json.put("id", price.getId());
         json.put("modelId", price.getModelId());
@@ -300,7 +300,7 @@ public class ModelController {
     /**
      * body → ModelPrice。价格非负校验；from 必填且早于 to；币种缺省 CNY。
      */
-    private static ModelPrice parsePriceBody(Long modelId, Long priceId, JSONObject body) {
+    private static ModelPriceDO parsePriceBody(Long modelId, Long priceId, JSONObject body) {
         java.math.BigDecimal input = body.getBigDecimal("inputPrice");
         java.math.BigDecimal output = body.getBigDecimal("outputPrice");
         java.math.BigDecimal cacheWrite = body.getBigDecimal("cacheWritePrice");
@@ -332,7 +332,7 @@ public class ModelController {
             }
         }
         String currency = body.getString("currency");
-        ModelPrice price = new ModelPrice(modelId, input, output, cacheWrite, cacheRead,
+        ModelPriceDO price = new ModelPriceDO(modelId, input, output, cacheWrite, cacheRead,
                 currency == null || currency.trim().isEmpty() ? "CNY" : currency.trim().toUpperCase(java.util.Locale.ROOT),
                 from, to);
         if (priceId != null) {
@@ -348,8 +348,8 @@ public class ModelController {
     /**
      * 区间重叠校验：与同模型其他区间 [from, to) 不相交（to 为 null 视作 +∞）。
      */
-    private void assertNoOverlap(Long modelId, Long excludeId, ModelPrice candidate) {
-        for (ModelPrice other : modelPriceMapper.selectByModel(modelId)) {
+    private void assertNoOverlap(Long modelId, Long excludeId, ModelPriceDO candidate) {
+        for (ModelPriceDO other : modelPriceMapper.selectByModel(modelId)) {
             if (excludeId != null && excludeId.equals(other.getId())) {
                 continue;
             }
@@ -367,9 +367,9 @@ public class ModelController {
     }
 
     /** 当前时刻生效的价格区间（无 = null）。 */
-    private ModelPrice currentPriceOf(Long modelId) {
+    private ModelPriceDO currentPriceOf(Long modelId) {
         java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
-        for (ModelPrice price : modelPriceMapper.selectByModel(modelId)) {
+        for (ModelPriceDO price : modelPriceMapper.selectByModel(modelId)) {
             if (!price.getEffectiveFrom().isAfter(now)
                     && (price.getEffectiveTo() == null || price.getEffectiveTo().isAfter(now))) {
                 return price;
@@ -377,13 +377,13 @@ public class ModelController {
         }
         return null;
     }
-    private JSONObject toJson(Model m) {
+    private JSONObject toJson(ModelDO m) {
         JSONObject json = new JSONObject();
         json.put("id", m.getId());
         json.put("providerId", m.getProviderId());
         // 补充供应商名称（前端展示用）
         if (providerMapper != null && m.getProviderId() != null) {
-            Provider p = providerMapper.selectById(m.getProviderId());
+            ProviderDO p = providerMapper.selectById(m.getProviderId());
             if (p != null) json.put("providerName", p.getName());
         }
         json.put("name", m.getName());
@@ -392,7 +392,7 @@ public class ModelController {
         json.put("contextLength", m.getContextLength());
         // 回显"当前时刻"生效区间的价格（全部区间在 /models/{id}/prices 查看）
         if (modelPriceMapper != null) {
-            ModelPrice current = currentPriceOf(m.getId());
+            ModelPriceDO current = currentPriceOf(m.getId());
             if (current != null) {
                 json.put("inputPrice", current.getInputPrice());
                 json.put("outputPrice", current.getOutputPrice());

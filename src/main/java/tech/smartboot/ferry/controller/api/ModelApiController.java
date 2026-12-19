@@ -74,12 +74,12 @@ public class ModelApiController {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        List<ModelApi> apis = modelApiMapper.selectAll();
+        List<ModelApiDO> apis = modelApiMapper.selectAll();
         JSONObject response = new JSONObject();
         response.put("total", apis.size());
 
         JSONArray items = new JSONArray();
-        for (ModelApi api : apis) {
+        for (ModelApiDO api : apis) {
             items.add(toJson(api, true));
         }
         response.put("items", items);
@@ -94,7 +94,7 @@ public class ModelApiController {
         if (modelApiMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ModelApi api = modelApiMapper.selectById(id);
+        ModelApiDO api = modelApiMapper.selectById(id);
         if (api == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型 API 入口不存在: " + id);
         }
@@ -147,7 +147,7 @@ public class ModelApiController {
                 FallbackRouteMapper fbMapper = session.getMapper(FallbackRouteMapper.class);
                 ModelMapper modelDirMapper = session.getMapper(ModelMapper.class);
 
-                ModelApi api = new ModelApi(
+                ModelApiDO api = new ModelApiDO(
                         body.getString("name"),
                         body.getString("protocol"),
                         // 与 YAML 侧同一规范化口径："/" 与 null 归一为根路径空串，去尾斜杠
@@ -161,7 +161,7 @@ public class ModelApiController {
                 if (modelsJson != null) {
                     for (int i = 0; i < modelsJson.size(); i++) {
                         JSONObject mj = modelsJson.getJSONObject(i);
-                        ApiModel am = new ApiModel(api.getId(), mj.getString("publicName"), i);
+                        ApiModelDO am = new ApiModelDO(api.getId(), mj.getString("publicName"), i);
                         am.setDescription(mj.getString("description"));
                         amMapper.insert(am);
 
@@ -169,7 +169,7 @@ public class ModelApiController {
                         if (routesJson != null) {
                             for (int j = 0; j < routesJson.size(); j++) {
                                 JSONObject rj = routesJson.getJSONObject(j);
-                                RouteStrategyEntity rs = new RouteStrategyEntity(
+                                RouteStrategyDO rs = new RouteStrategyDO(
                                         am.getId(),
                                         rj.getLong("providerId"),
                                         routeModelId(modelDirMapper, rj),
@@ -186,7 +186,7 @@ public class ModelApiController {
                 if (fallbacksJson != null) {
                     for (int i = 0; i < fallbacksJson.size(); i++) {
                         JSONObject fj = fallbacksJson.getJSONObject(i);
-                        FallbackRoute fb = new FallbackRoute(
+                        FallbackRouteDO fb = new FallbackRouteDO(
                                 api.getId(), fj.getLong("providerId"), fj.getLong("modelId"), i);
                         fbMapper.insert(fb);
                     }
@@ -202,7 +202,7 @@ public class ModelApiController {
         // 触发 reload（让新配置在数据面生效）
         triggerReload();
 
-        ModelApi created = modelApiMapper.selectByName(body.getString("name"));
+        ModelApiDO created = modelApiMapper.selectByName(body.getString("name"));
         return toJson(created, true);
     }
 
@@ -215,13 +215,13 @@ public class ModelApiController {
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
 
-        ModelApi existing = modelApiMapper.selectById(id);
+        ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型 API 入口不存在: " + id);
         }
 
         if (body.getString("name") != null) {
-            ModelApi conflict = modelApiMapper.selectByName(body.getString("name"));
+            ModelApiDO conflict = modelApiMapper.selectByName(body.getString("name"));
             if (conflict != null && !conflict.getId().equals(id)) {
                 throw new HttpException(HttpStatus.CONFLICT, "名称已被占用: " + body.getString("name"));
             }
@@ -257,14 +257,14 @@ public class ModelApiController {
                 if (modelsJson != null) {
                     for (int i = 0; i < modelsJson.size(); i++) {
                         JSONObject mj = modelsJson.getJSONObject(i);
-                        ApiModel am = new ApiModel(id, mj.getString("publicName"), i);
+                        ApiModelDO am = new ApiModelDO(id, mj.getString("publicName"), i);
                         amMapper.insert(am);
 
                         JSONArray routesJson = mj.getJSONArray("routes");
                         if (routesJson != null) {
                             for (int j = 0; j < routesJson.size(); j++) {
                                 JSONObject rj = routesJson.getJSONObject(j);
-                                RouteStrategyEntity rs = new RouteStrategyEntity(
+                                RouteStrategyDO rs = new RouteStrategyDO(
                                         am.getId(),
                                         rj.getLong("providerId"),
                                         routeModelId(modelDirMapper, rj),
@@ -282,7 +282,7 @@ public class ModelApiController {
                 if (fallbacksJson != null) {
                     for (int i = 0; i < fallbacksJson.size(); i++) {
                         JSONObject fj = fallbacksJson.getJSONObject(i);
-                        FallbackRoute fb = new FallbackRoute(
+                        FallbackRouteDO fb = new FallbackRouteDO(
                                 id, fj.getLong("providerId"), fj.getLong("modelId"), i);
                         fbMapper.insert(fb);
                     }
@@ -307,7 +307,7 @@ public class ModelApiController {
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
-        ModelApi existing = modelApiMapper.selectById(id);
+        ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型 API 入口不存在: " + id);
         }
@@ -324,7 +324,7 @@ public class ModelApiController {
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
     public JSONObject enable(@PathParam("id") Long id) {
         requireDbMode();
-        ModelApi existing = modelApiMapper.selectById(id);
+        ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
         modelApiMapper.updateStatus(id, "active");
         triggerReload();
@@ -336,7 +336,7 @@ public class ModelApiController {
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
     public JSONObject disable(@PathParam("id") Long id) {
         requireDbMode();
-        ModelApi existing = modelApiMapper.selectById(id);
+        ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
         modelApiMapper.updateStatus(id, "disabled");
         triggerReload();
@@ -357,7 +357,7 @@ public class ModelApiController {
      * 路径唯一性校验：normalized basePath 不能与其他入口重复（excludeId 为更新场景排除自身）。
      */
     private void assertPathAvailable(String basePath, Long excludeId) {
-        for (ModelApi other : modelApiMapper.selectAll()) {
+        for (ModelApiDO other : modelApiMapper.selectAll()) {
             if (excludeId != null && excludeId.equals(other.getId())) {
                 continue;
             }
@@ -430,7 +430,7 @@ public class ModelApiController {
         return entry.getLong("modelId");
     }
 
-    private JSONObject toJson(ModelApi api, boolean includeChildren) {
+    private JSONObject toJson(ModelApiDO api, boolean includeChildren) {
         JSONObject json = new JSONObject();
         json.put("id", api.getId());
         json.put("name", api.getName());
@@ -444,18 +444,18 @@ public class ModelApiController {
 
         if (includeChildren) {
             // models + routes
-            List<ApiModel> models = apiModelMapper.selectByApi(api.getId());
+            List<ApiModelDO> models = apiModelMapper.selectByApi(api.getId());
             JSONArray modelsJson = new JSONArray();
-            for (ApiModel am : models) {
+            for (ApiModelDO am : models) {
                 JSONObject mj = new JSONObject();
                 mj.put("id", am.getId());
                 mj.put("publicName", am.getPublicName());
                 mj.put("description", am.getDescription());
                 mj.put("position", am.getPosition());
 
-                List<RouteStrategyEntity> routes = routeStrategyMapper.selectByApiModel(am.getId());
+                List<RouteStrategyDO> routes = routeStrategyMapper.selectByApiModel(am.getId());
                 JSONArray routesJson = new JSONArray();
-                for (RouteStrategyEntity rs : routes) {
+                for (RouteStrategyDO rs : routes) {
                     JSONObject rj = new JSONObject();
                     rj.put("id", rs.getId());
                     rj.put("providerId", rs.getProviderId());
@@ -472,9 +472,9 @@ public class ModelApiController {
             json.put("models", modelsJson);
 
             // fallbacks
-            List<FallbackRoute> fallbacks = fallbackRouteMapper.selectByApi(api.getId());
+            List<FallbackRouteDO> fallbacks = fallbackRouteMapper.selectByApi(api.getId());
             JSONArray fallbacksJson = new JSONArray();
-            for (FallbackRoute fb : fallbacks) {
+            for (FallbackRouteDO fb : fallbacks) {
                 JSONObject fj = new JSONObject();
                 fj.put("id", fb.getId());
                 fj.put("providerId", fb.getProviderId());

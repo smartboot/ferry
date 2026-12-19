@@ -22,7 +22,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.ferry.security.Crypto;
-import tech.smartboot.ferry.persistence.entity.GatewayInstance;
+import tech.smartboot.ferry.persistence.entity.GatewayInstanceDO;
 import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
 
 import java.io.IOException;
@@ -140,7 +140,7 @@ public final class GatewayProber {
             if (gatewayInstanceMapper == null) {
                 return;
             }
-            for (GatewayInstance instance : gatewayInstanceMapper.selectAll()) {
+            for (GatewayInstanceDO instance : gatewayInstanceMapper.selectAll()) {
                 try {
                     probe(instance);
                 } catch (Throwable e) {
@@ -159,7 +159,7 @@ public final class GatewayProber {
      * 同步阻塞至多 {@value #PROBE_TIMEOUT_SECONDS}s（后台轮询与登记后的即时探测都是
      * 低频路径，可接受）。
      */
-    public void probe(GatewayInstance instance) {
+    public void probe(GatewayInstanceDO instance) {
         String adminKey = Crypto.decrypt(instance.getAdminKeyEncrypted());
         ProbeOutcome outcome = call(instance.getBaseUrl(), adminKey, "/admin/status", PROBE_TIMEOUT_SECONDS);
         if (outcome.ok) {
@@ -187,7 +187,7 @@ public final class GatewayProber {
      * <p>
      * 路径白名单在 Controller 层（本方法不重复校验——它是同包内部入口）。
      */
-    public String relay(GatewayInstance instance, String method, String path, JSONObject body) {
+    public String relay(GatewayInstanceDO instance, String method, String path, JSONObject body) {
         String adminKey = Crypto.decrypt(instance.getAdminKeyEncrypted());
         HttpClient client = new HttpClient(instance.getBaseUrl());
         client.options().group(channelGroup);
@@ -268,7 +268,7 @@ public final class GatewayProber {
         if (gatewayInstanceMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        GatewayInstance instance = gatewayInstanceMapper.selectById(gatewayId);
+        GatewayInstanceDO instance = gatewayInstanceMapper.selectById(gatewayId);
         if (instance == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "网关实例不存在: " + gatewayId);
         }
@@ -370,7 +370,7 @@ public final class GatewayProber {
         }
     }
 
-    private void persistProbe(GatewayInstance instance) {
+    private void persistProbe(GatewayInstanceDO instance) {
         if (gatewayInstanceMapper == null) {
             return;
         }

@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.ApiKey;
+import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
 
 import java.util.List;
 
@@ -37,21 +37,21 @@ public interface ApiKeyMapper {
     @Insert("INSERT INTO api_keys (name, key_hash, key_prefix, key_encrypted, api_id, status, created_by, expires_at) " +
             "VALUES (#{name}, #{keyHash}, #{keyPrefix}, #{keyEncrypted}, #{apiId}, #{status}, #{createdBy}, #{expiresAt})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(ApiKey key);
+    int insert(ApiKeyDO key);
 
     @Select("SELECT " + COLS + " FROM api_keys WHERE id = #{id}")
-    ApiKey selectById(@Param("id") Long id);
+    ApiKeyDO selectById(@Param("id") Long id);
 
     /**
      * 鉴权路径：按 hash 精确查找（status = active 才算有效）。
      */
     @Select("SELECT " + COLS + " FROM api_keys WHERE key_hash = #{keyHash} AND status = 'active' LIMIT 1")
-    ApiKey selectActiveByHash(@Param("keyHash") String keyHash);
+    ApiKeyDO selectActiveByHash(@Param("keyHash") String keyHash);
 
     /** 分页列表（created_at DESC, id DESC 保证批量导入的同秒记录稳定有序） */
     @Select("<script>SELECT " + COLS + " FROM api_keys" + FILTER
             + " ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}</script>")
-    List<ApiKey> selectPage(@Param("apiId") Long apiId, @Param("excludeApiId") Long excludeApiId,
+    List<ApiKeyDO> selectPage(@Param("apiId") Long apiId, @Param("excludeApiId") Long excludeApiId,
                              @Param("status") String status, @Param("name") String name,
                              @Param("offset") int offset, @Param("limit") int limit);
 

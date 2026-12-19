@@ -3,7 +3,7 @@ package tech.smartboot.ferry.persistence.entity;
 import java.time.OffsetDateTime;
 
 /** model_apis 表实体 —— 客户端 API 入口（base-path + 协议 + 鉴权） */
-public final class ModelApi {
+public final class ModelApiDO {
     private Long id;
     private String name;
     private String protocol;       // openai | anthropic
@@ -14,9 +14,9 @@ public final class ModelApi {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
-    public ModelApi() {}
+    public ModelApiDO() {}
 
-    public ModelApi(String name, String protocol, String basePath, Boolean authEnabled) {
+    public ModelApiDO(String name, String protocol, String basePath, Boolean authEnabled) {
         this.name = name;
         this.protocol = protocol;
         this.basePath = basePath;

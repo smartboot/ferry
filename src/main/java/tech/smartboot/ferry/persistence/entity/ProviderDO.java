@@ -13,7 +13,7 @@ import java.time.OffsetDateTime;
  * <p>
  * api_key 字段数据库中加密存储（AES-256-GCM），接口层永不回显。
  */
-public final class Provider {
+public final class ProviderDO {
     private Long id;
     private String name;
     private String protocol;           // openai | anthropic
@@ -28,10 +28,10 @@ public final class Provider {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
-    public Provider() {
+    public ProviderDO() {
     }
 
-    public Provider(String name, String protocol, String baseUrl, String apiKeyEncrypted,
+    public ProviderDO(String name, String protocol, String baseUrl, String apiKeyEncrypted,
                     Integer timeoutMs, Integer maxConcurrency) {
         this.name = name;
         this.protocol = protocol;

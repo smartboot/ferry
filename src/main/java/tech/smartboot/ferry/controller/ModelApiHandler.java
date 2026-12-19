@@ -19,7 +19,7 @@ import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.security.KeyHasher;
-import tech.smartboot.ferry.persistence.entity.ApiKey;
+import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.route.RoutePlanner;
@@ -120,7 +120,7 @@ final class ModelApiHandler implements RouterHandler {
             Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
             return false;
         }
-        ApiKey key;
+        ApiKeyDO key;
         List<String> grantedApiNames;
         try {
             key = apiKeyMapper.selectActiveByHash(hash);
@@ -151,7 +151,7 @@ final class ModelApiHandler implements RouterHandler {
         return true;
     }
 
-    private static boolean isExpired(ApiKey key) {
+    private static boolean isExpired(ApiKeyDO key) {
         return key.getExpiresAt() != null && key.getExpiresAt().isBefore(OffsetDateTime.now());
     }
 

@@ -63,8 +63,8 @@ public final class ConfigBridge {
 
             // providers
             Map<String, ServiceConfig> services = new LinkedHashMap<String, ServiceConfig>();
-            Map<Long, Provider> providerById = new HashMap<Long, Provider>();
-            for (Provider provider : providerMapper.selectAll()) {
+            Map<Long, ProviderDO> providerById = new HashMap<Long, ProviderDO>();
+            for (ProviderDO provider : providerMapper.selectAll()) {
                 if (!"active".equals(provider.getStatus())) {
                     continue;
                 }
@@ -80,43 +80,43 @@ public final class ConfigBridge {
 
             // model_apis + api_models + route_strategies + fallback_routes
             List<ModelApiConfig> modelApis = new ArrayList<ModelApiConfig>();
-            List<ApiModel> allApiModels = apiModelMapper.selectAll();
-            List<RouteStrategyEntity> allRoutes = routeMapper.selectAll();
+            List<ApiModelDO> allApiModels = apiModelMapper.selectAll();
+            List<RouteStrategyDO> allRoutes = routeMapper.selectAll();
 
-            Map<Long, List<ApiModel>> modelsByApi = new HashMap<Long, List<ApiModel>>();
-            for (ApiModel m : allApiModels) {
-                List<ApiModel> list = modelsByApi.get(m.getApiId());
+            Map<Long, List<ApiModelDO>> modelsByApi = new HashMap<Long, List<ApiModelDO>>();
+            for (ApiModelDO m : allApiModels) {
+                List<ApiModelDO> list = modelsByApi.get(m.getApiId());
                 if (list == null) {
-                    list = new ArrayList<ApiModel>();
+                    list = new ArrayList<ApiModelDO>();
                     modelsByApi.put(m.getApiId(), list);
                 }
                 list.add(m);
             }
 
-            Map<Long, List<RouteStrategyEntity>> routesByModel = new HashMap<Long, List<RouteStrategyEntity>>();
-            for (RouteStrategyEntity r : allRoutes) {
-                List<RouteStrategyEntity> list = routesByModel.get(r.getApiModelId());
+            Map<Long, List<RouteStrategyDO>> routesByModel = new HashMap<Long, List<RouteStrategyDO>>();
+            for (RouteStrategyDO r : allRoutes) {
+                List<RouteStrategyDO> list = routesByModel.get(r.getApiModelId());
                 if (list == null) {
-                    list = new ArrayList<RouteStrategyEntity>();
+                    list = new ArrayList<RouteStrategyDO>();
                     routesByModel.put(r.getApiModelId(), list);
                 }
                 list.add(r);
             }
 
-            for (ModelApi api : modelApiMapper.selectAll()) {
+            for (ModelApiDO api : modelApiMapper.selectAll()) {
                 if (!"active".equals(api.getStatus())) {
                     continue;
                 }
 
                 List<ModelConfig> models = new ArrayList<ModelConfig>();
-                List<ApiModel> apiModels = modelsByApi.get(api.getId());
+                List<ApiModelDO> apiModels = modelsByApi.get(api.getId());
                 if (apiModels != null) {
-                    for (ApiModel am : apiModels) {
+                    for (ApiModelDO am : apiModels) {
                         List<RouteStrategy> variants = new ArrayList<RouteStrategy>();
-                        List<RouteStrategyEntity> routes = routesByModel.get(am.getId());
+                        List<RouteStrategyDO> routes = routesByModel.get(am.getId());
                         if (routes != null) {
-                            for (RouteStrategyEntity r : routes) {
-                                Provider provider = providerById.get(r.getProviderId());
+                            for (RouteStrategyDO r : routes) {
+                                ProviderDO provider = providerById.get(r.getProviderId());
                                 if (provider == null) {
                                     continue;
                                 }
@@ -136,8 +136,8 @@ public final class ConfigBridge {
                 }
 
                 List<FallbackConfig> fallback = new ArrayList<FallbackConfig>();
-                for (FallbackRoute fr : fallbackMapper.selectByApi(api.getId())) {
-                    Provider provider = providerById.get(fr.getProviderId());
+                for (FallbackRouteDO fr : fallbackMapper.selectByApi(api.getId())) {
+                    ProviderDO provider = providerById.get(fr.getProviderId());
                     if (provider == null) {
                         continue;
                     }
@@ -186,12 +186,12 @@ public final class ConfigBridge {
                 // 1. services → providers
                 Map<String, Long> providerIdByName = new HashMap<String, Long>();
                 for (ServiceConfig service : yamlConfig.services().values()) {
-                    Provider existing = providerMapper.selectByName(service.name());
+                    ProviderDO existing = providerMapper.selectByName(service.name());
                     if (existing != null) {
                         providerIdByName.put(service.name(), existing.getId());
                         continue;
                     }
-                    Provider provider = new Provider(
+                    ProviderDO provider = new ProviderDO(
                             service.name(), service.protocol(), service.baseUrl(),
                             Crypto.encrypt(service.apiKey()),
                             service.timeoutMs(), service.maxConcurrency());
@@ -202,17 +202,17 @@ public final class ConfigBridge {
 
                 // 2. model-apis → model_apis + api_models + route_strategies + fallback_routes
                 for (ModelApiConfig api : yamlConfig.modelApis()) {
-                    ModelApi existing = modelApiMapper.selectByName(api.name());
+                    ModelApiDO existing = modelApiMapper.selectByName(api.name());
                     if (existing != null) {
                         continue;
                     }
-                    ModelApi modelApi = new ModelApi(api.name(), api.protocol(),
+                    ModelApiDO modelApi = new ModelApiDO(api.name(), api.protocol(),
                             api.basePath(), api.authEnabled());
                     modelApiMapper.insert(modelApi);
                     imported++;
 
                     for (ModelConfig model : api.models()) {
-                        ApiModel am = new ApiModel(modelApi.getId(), model.name(), 0);
+                        ApiModelDO am = new ApiModelDO(modelApi.getId(), model.name(), 0);
                         apiModelMapper.insert(am);
 
                         for (RouteStrategy route : model.variants()) {
@@ -220,7 +220,7 @@ public final class ConfigBridge {
                             if (providerId == null) {
                                 continue;
                             }
-                            RouteStrategyEntity r = new RouteStrategyEntity(
+                            RouteStrategyDO r = new RouteStrategyDO(
                                     am.getId(), providerId,
                                     upstreamModelId(modelMapper, providerId, route.upstreamModel()),
                                     route.weight(), 0);
@@ -233,7 +233,7 @@ public final class ConfigBridge {
                         if (providerId == null) {
                             continue;
                         }
-                        FallbackRoute route = new FallbackRoute(
+                        FallbackRouteDO route = new FallbackRouteDO(
                                 modelApi.getId(), providerId,
                                 upstreamModelId(modelMapper, providerId, fb.model()),
                                 0);
@@ -243,7 +243,7 @@ public final class ConfigBridge {
                     // 3. api-keys → api_keys（哈希做鉴权；另存加密副本供管理台回显）
                     for (String rawKey : api.apiKeys()) {
                         String hash = KeyHasher.sha256Hex(rawKey);
-                        ApiKey key = new ApiKey("imported", hash,
+                        ApiKeyDO key = new ApiKeyDO("imported", hash,
                                 rawKey.substring(0, Math.min(8, rawKey.length())), modelApi.getId());
                         key.setKeyEncrypted(Crypto.encrypt(rawKey));
                         apiKeyMapper.insert(key);
@@ -269,12 +269,12 @@ public final class ConfigBridge {
         if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
             return null;
         }
-        for (Model m : modelMapper.selectByProvider(providerId)) {
+        for (ModelDO m : modelMapper.selectByProvider(providerId)) {
             if (upstreamModel.equals(m.getName())) {
                 return m.getId();
             }
         }
-        Model created = new Model(providerId, upstreamModel, null, null, null);
+        ModelDO created = new ModelDO(providerId, upstreamModel, null, null, null);
         modelMapper.insert(created);
         return created.getId();
     }
@@ -303,17 +303,17 @@ public final class ConfigBridge {
             ModelMapper modelMapper = session.getMapper(ModelMapper.class);
             ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
             Map<Long, String> providerNameById = new HashMap<Long, String>();
-            for (ModelPrice p : priceMapper.selectAll()) {
+            for (ModelPriceDO p : priceMapper.selectAll()) {
                 if (p.getInputPrice() == null || p.getOutputPrice() == null) {
                     continue; // 输入/输出价缺一 = 该区间未定价
                 }
-                Model model = modelMapper.selectById(p.getModelId());
+                ModelDO model = modelMapper.selectById(p.getModelId());
                 if (model == null || !"active".equals(model.getStatus())) {
                     continue;
                 }
                 String providerName = providerNameById.get(model.getProviderId());
                 if (providerName == null) {
-                    Provider provider = providerMapper.selectById(model.getProviderId());
+                    ProviderDO provider = providerMapper.selectById(model.getProviderId());
                     if (provider == null) {
                         continue;
                     }
@@ -362,14 +362,14 @@ public final class ConfigBridge {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             ModelMapper modelMapper = session.getMapper(ModelMapper.class);
             ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
-            for (Model m : modelMapper.selectAll()) {
+            for (ModelDO m : modelMapper.selectAll()) {
                 if (m.getInputPrice() == null || m.getOutputPrice() == null) {
                     continue;
                 }
                 if (priceMapper.countByModel(m.getId()) > 0) {
                     continue;
                 }
-                priceMapper.insert(new ModelPrice(m.getId(), m.getInputPrice(), m.getOutputPrice(),
+                priceMapper.insert(new ModelPriceDO(m.getId(), m.getInputPrice(), m.getOutputPrice(),
                         null, null,
                         m.getCurrency() == null || m.getCurrency().trim().isEmpty() ? "CNY" : m.getCurrency().trim(),
                         // epoch 起点作为"自古生效"的哨兵（OffsetDateTime.MIN 转 millis 会溢出）

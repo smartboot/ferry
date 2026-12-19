@@ -12,7 +12,7 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.admin.GatewayProber;
 import tech.smartboot.ferry.security.Crypto;
-import tech.smartboot.ferry.persistence.entity.GatewayInstance;
+import tech.smartboot.ferry.persistence.entity.GatewayInstanceDO;
 import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
 
 import java.util.List;
@@ -57,7 +57,7 @@ public class GatewayInstanceController {
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.GET)
     public JSONObject list(@Param("name") String name, @Param("environment") String environment) {
         requireDbMode();
-        List<GatewayInstance> instances = gatewayInstanceMapper.selectAll();
+        List<GatewayInstanceDO> instances = gatewayInstanceMapper.selectAll();
         if (environment != null && !environment.isEmpty()) {
             instances = filter(instances, i -> environment.equals(i.getEnvironment()));
         }
@@ -70,7 +70,7 @@ public class GatewayInstanceController {
         JSONObject response = new JSONObject();
         response.put("total", instances.size());
         JSONArray items = new JSONArray();
-        for (GatewayInstance instance : instances) {
+        for (GatewayInstanceDO instance : instances) {
             items.add(toJson(instance));
         }
         response.put("items", items);
@@ -116,7 +116,7 @@ public class GatewayInstanceController {
             throw new HttpException(HttpStatus.CONFLICT, "名称已被占用: " + trimmedName);
         }
 
-        GatewayInstance instance = new GatewayInstance(
+        GatewayInstanceDO instance = new GatewayInstanceDO(
                 trimmedName,
                 baseUrl.trim(),
                 Crypto.encrypt(adminKey.trim()),
@@ -136,13 +136,13 @@ public class GatewayInstanceController {
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
         requireDbMode();
-        GatewayInstance existing = requireInstance(id);
+        GatewayInstanceDO existing = requireInstance(id);
         if (body.getString("name") != null) {
             String name = body.getString("name").trim();
             if (name.isEmpty()) {
                 throw new HttpException(HttpStatus.BAD_REQUEST, "name: 实例名称不能为空");
             }
-            GatewayInstance conflict = gatewayInstanceMapper.selectByName(name);
+            GatewayInstanceDO conflict = gatewayInstanceMapper.selectByName(name);
             if (conflict != null && !conflict.getId().equals(id)) {
                 throw new HttpException(HttpStatus.CONFLICT, "名称已被占用: " + name);
             }
@@ -168,7 +168,7 @@ public class GatewayInstanceController {
         }
         gatewayInstanceMapper.update(existing);
 
-        GatewayInstance fresh = gatewayInstanceMapper.selectById(id);
+        GatewayInstanceDO fresh = gatewayInstanceMapper.selectById(id);
         // 地址/密钥可能变了：更新后重新探测，让列表立即反映真实可达性
         if (fresh != null) {
             probeQuietly(fresh);
@@ -182,7 +182,7 @@ public class GatewayInstanceController {
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
-        GatewayInstance existing = requireInstance(id);
+        GatewayInstanceDO existing = requireInstance(id);
         gatewayInstanceMapper.deleteById(id);
         JSONObject response = new JSONObject();
         response.put("message", "已解除纳管: " + existing.getName());
@@ -197,8 +197,8 @@ public class GatewayInstanceController {
         }
     }
 
-    private GatewayInstance requireInstance(Long id) {
-        GatewayInstance instance = gatewayInstanceMapper.selectById(id);
+    private GatewayInstanceDO requireInstance(Long id) {
+        GatewayInstanceDO instance = gatewayInstanceMapper.selectById(id);
         if (instance == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "网关实例不存在: " + id);
         }
@@ -206,7 +206,7 @@ public class GatewayInstanceController {
     }
 
     /** 探测失败不当创建/更新失败——登记本身有效，离线结果如实展示在响应里 */
-    private void probeQuietly(GatewayInstance instance) {
+    private void probeQuietly(GatewayInstanceDO instance) {
         try {
             gatewayProber.probe(instance);
         } catch (RuntimeException ignored) {
@@ -214,10 +214,10 @@ public class GatewayInstanceController {
         }
     }
 
-    private static java.util.List<GatewayInstance> filter(java.util.List<GatewayInstance> source,
-                                                          java.util.function.Predicate<GatewayInstance> predicate) {
-        java.util.List<GatewayInstance> result = new java.util.ArrayList<GatewayInstance>();
-        for (GatewayInstance instance : source) {
+    private static java.util.List<GatewayInstanceDO> filter(java.util.List<GatewayInstanceDO> source,
+                                                          java.util.function.Predicate<GatewayInstanceDO> predicate) {
+        java.util.List<GatewayInstanceDO> result = new java.util.ArrayList<GatewayInstanceDO>();
+        for (GatewayInstanceDO instance : source) {
             if (predicate.test(instance)) {
                 result.add(instance);
             }
@@ -233,7 +233,7 @@ public class GatewayInstanceController {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private JSONObject toJson(GatewayInstance instance) {
+    private JSONObject toJson(GatewayInstanceDO instance) {
         JSONObject json = new JSONObject();
         json.put("id", instance.getId());
         json.put("name", instance.getName());

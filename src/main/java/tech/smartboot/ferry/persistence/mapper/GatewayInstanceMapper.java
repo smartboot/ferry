@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.GatewayInstance;
+import tech.smartboot.ferry.persistence.entity.GatewayInstanceDO;
 
 import java.util.List;
 
@@ -20,25 +20,25 @@ public interface GatewayInstanceMapper {
     @Insert("INSERT INTO gateway_instances (name, base_url, admin_key_encrypted, environment, description) "
             + "VALUES (#{name}, #{baseUrl}, #{adminKeyEncrypted}, #{environment}, #{description})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(GatewayInstance instance);
+    int insert(GatewayInstanceDO instance);
 
     @Select("SELECT " + COLS + " FROM gateway_instances WHERE id = #{id}")
-    GatewayInstance selectById(@Param("id") Long id);
+    GatewayInstanceDO selectById(@Param("id") Long id);
 
     @Select("SELECT " + COLS + " FROM gateway_instances WHERE name = #{name}")
-    GatewayInstance selectByName(@Param("name") String name);
+    GatewayInstanceDO selectByName(@Param("name") String name);
 
     @Select("SELECT " + COLS + " FROM gateway_instances ORDER BY id")
-    List<GatewayInstance> selectAll();
+    List<GatewayInstanceDO> selectAll();
 
     @Update("UPDATE gateway_instances SET name = #{name}, base_url = #{baseUrl}, "
             + "admin_key_encrypted = COALESCE(#{adminKeyEncrypted}, admin_key_encrypted), "
             + "environment = #{environment}, description = #{description}, updated_at = now() WHERE id = #{id}")
-    int update(GatewayInstance instance);
+    int update(GatewayInstanceDO instance);
 
     @Update("UPDATE gateway_instances SET last_probe_at = #{lastProbeAt}, last_probe_ok = #{lastProbeOk}, "
             + "last_probe_error = #{lastProbeError}, remote_status = #{remoteStatus} WHERE id = #{id}")
-    int updateProbe(GatewayInstance instance);
+    int updateProbe(GatewayInstanceDO instance);
 
     @Delete("DELETE FROM gateway_instances WHERE id = #{id}")
     int deleteById(@Param("id") Long id);

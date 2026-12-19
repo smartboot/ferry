@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.ModelPrice;
+import tech.smartboot.ferry.persistence.entity.ModelPriceDO;
 
 import java.util.List;
 
@@ -16,23 +16,23 @@ public interface ModelPriceMapper {
             + "VALUES (#{modelId}, #{inputPrice}, #{outputPrice}, #{cacheWritePrice}, "
             + "#{cacheReadPrice}, #{currency}, #{effectiveFrom}, #{effectiveTo})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(ModelPrice price);
+    int insert(ModelPriceDO price);
 
     @Select("SELECT " + COLS + " FROM model_prices WHERE id = #{id}")
-    ModelPrice selectById(@Param("id") Long id);
+    ModelPriceDO selectById(@Param("id") Long id);
 
     @Select("SELECT " + COLS + " FROM model_prices WHERE model_id = #{modelId} "
             + "ORDER BY effective_from DESC")
-    List<ModelPrice> selectByModel(@Param("modelId") Long modelId);
+    List<ModelPriceDO> selectByModel(@Param("modelId") Long modelId);
 
     @Select("SELECT " + COLS + " FROM model_prices ORDER BY model_id, effective_from")
-    List<ModelPrice> selectAll();
+    List<ModelPriceDO> selectAll();
 
     @Update("UPDATE model_prices SET input_price = #{inputPrice}, output_price = #{outputPrice}, "
             + "cache_write_price = #{cacheWritePrice}, cache_read_price = #{cacheReadPrice}, "
             + "currency = #{currency}, effective_from = #{effectiveFrom}, effective_to = #{effectiveTo} "
             + "WHERE id = #{id}")
-    int update(ModelPrice price);
+    int update(ModelPriceDO price);
 
     @Delete("DELETE FROM model_prices WHERE id = #{id}")
     int deleteById(@Param("id") Long id);

@@ -3,7 +3,7 @@ package tech.smartboot.ferry.persistence.entity;
 import java.time.OffsetDateTime;
 
 /** api_models 表实体 —— model-apis 下的公开模型 */
-public final class ApiModel {
+public final class ApiModelDO {
     private Long id;
     private Long apiId;
     private String publicName;
@@ -13,9 +13,9 @@ public final class ApiModel {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
-    public ApiModel() {}
+    public ApiModelDO() {}
 
-    public ApiModel(Long apiId, String publicName, Integer position) {
+    public ApiModelDO(Long apiId, String publicName, Integer position) {
         this.apiId = apiId;
         this.publicName = publicName;
         this.position = position;

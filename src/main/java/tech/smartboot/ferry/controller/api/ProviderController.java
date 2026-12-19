@@ -14,7 +14,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.admin.DbConfigReloader;
 import tech.smartboot.ferry.security.Crypto;
-import tech.smartboot.ferry.persistence.entity.Provider;
+import tech.smartboot.ferry.persistence.entity.ProviderDO;
 import tech.smartboot.ferry.persistence.mapper.ProviderMapper;
 
 import java.util.ArrayList;
@@ -60,14 +60,14 @@ public class ProviderController {
             return yamlSnapshotAsProviders();
         }
 
-        List<Provider> providers;
+        List<ProviderDO> providers;
         if (name != null && !name.trim().isEmpty()) {
-            Provider p = providerMapper.selectByName(name.trim());
-            providers = p != null ? Collections.singletonList(p) : Collections.<Provider>emptyList();
+            ProviderDO p = providerMapper.selectByName(name.trim());
+            providers = p != null ? Collections.singletonList(p) : Collections.<ProviderDO>emptyList();
         } else if (status != null && !status.trim().isEmpty()) {
-            List<Provider> all = providerMapper.selectAll();
-            List<Provider> filtered = new ArrayList<Provider>();
-            for (Provider p : all) {
+            List<ProviderDO> all = providerMapper.selectAll();
+            List<ProviderDO> filtered = new ArrayList<ProviderDO>();
+            for (ProviderDO p : all) {
                 if (status.trim().equalsIgnoreCase(p.getStatus())) {
                     filtered.add(p);
                 }
@@ -82,7 +82,7 @@ public class ProviderController {
         response.put("total", providers.size());
 
         JSONArray items = new JSONArray();
-        for (Provider p : providers) {
+        for (ProviderDO p : providers) {
             items.add(toJson(p));
         }
         response.put("items", items);
@@ -97,7 +97,7 @@ public class ProviderController {
         if (providerMapper == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "YAML 模式不支持按 ID 查询供应商");
         }
-        Provider p = providerMapper.selectById(id);
+        ProviderDO p = providerMapper.selectById(id);
         if (p == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
@@ -114,7 +114,7 @@ public class ProviderController {
         requireDbMode();
         validateCreate(body);
 
-        Provider provider = new Provider();
+        ProviderDO provider = new ProviderDO();
         provider.setName(body.getString("name"));
         provider.setProtocol(body.getString("protocol"));
         provider.setBaseUrl(body.getString("baseUrl"));
@@ -149,12 +149,12 @@ public class ProviderController {
         requireDbMode();
         validateUpdate(body);
 
-        Provider existing = providerMapper.selectById(id);
+        ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
         if (body.getString("name") != null) {
-            Provider conflict = providerMapper.selectByName(body.getString("name"));
+            ProviderDO conflict = providerMapper.selectByName(body.getString("name"));
             if (conflict != null && !conflict.getId().equals(id)) {
                 throw new HttpException(HttpStatus.CONFLICT, "供应商名称已被占用: " + body.getString("name"));
             }
@@ -191,7 +191,7 @@ public class ProviderController {
     public JSONObject delete(@PathParam("id") Long id) {
         requireDbMode();
 
-        Provider existing = providerMapper.selectById(id);
+        ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
@@ -217,7 +217,7 @@ public class ProviderController {
     @RequestMapping(value = "/providers/{id}/enable", method = RequestMethod.POST)
     public JSONObject enable(@PathParam("id") Long id) {
         requireDbMode();
-        Provider existing = providerMapper.selectById(id);
+        ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
@@ -235,7 +235,7 @@ public class ProviderController {
     @RequestMapping(value = "/providers/{id}/disable", method = RequestMethod.POST)
     public JSONObject disable(@PathParam("id") Long id) {
         requireDbMode();
-        Provider existing = providerMapper.selectById(id);
+        ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
         }
@@ -269,7 +269,7 @@ public class ProviderController {
         }
     }
 
-    private JSONObject toJson(Provider p) {
+    private JSONObject toJson(ProviderDO p) {
         JSONObject json = new JSONObject();
         json.put("id", p.getId());
         json.put("name", p.getName());

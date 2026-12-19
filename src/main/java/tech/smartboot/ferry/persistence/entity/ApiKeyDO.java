@@ -3,7 +3,7 @@ package tech.smartboot.ferry.persistence.entity;
 import java.time.OffsetDateTime;
 
 /** api_keys 表实体 —— 消费者鉴权 Key */
-public final class ApiKey {
+public final class ApiKeyDO {
     private Long id;
     private String name;
     private String keyHash;
@@ -19,9 +19,9 @@ public final class ApiKey {
     // 创建响应专用
     private transient String rawKey; // 仅创建时返回一次
 
-    public ApiKey() {}
+    public ApiKeyDO() {}
 
-    public ApiKey(String name, String keyHash, String keyPrefix, Long apiId) {
+    public ApiKeyDO(String name, String keyHash, String keyPrefix, Long apiId) {
         this.name = name;
         this.keyHash = keyHash;
         this.keyPrefix = keyPrefix;

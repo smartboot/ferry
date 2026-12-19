@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /** model_prices 表实体 —— 模型单价的生效区间版本 */
-public final class ModelPrice {
+public final class ModelPriceDO {
     private Long id;
     private Long modelId;
     /** 每百万 prompt tokens（非缓存部分）单价；null = 未定价（整行退出估算） */
@@ -22,9 +22,9 @@ public final class ModelPrice {
     private OffsetDateTime effectiveTo;
     private OffsetDateTime createdAt;
 
-    public ModelPrice() {}
+    public ModelPriceDO() {}
 
-    public ModelPrice(Long modelId, BigDecimal inputPrice, BigDecimal outputPrice,
+    public ModelPriceDO(Long modelId, BigDecimal inputPrice, BigDecimal outputPrice,
                       BigDecimal cacheWritePrice, BigDecimal cacheReadPrice, String currency,
                       OffsetDateTime effectiveFrom, OffsetDateTime effectiveTo) {
         this.modelId = modelId;

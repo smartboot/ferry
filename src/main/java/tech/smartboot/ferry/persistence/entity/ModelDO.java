@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 
 /** models 表实体 */
-public final class Model {
+public final class ModelDO {
     private Long id;
     private Long providerId;
     private String name;
@@ -21,9 +21,9 @@ public final class Model {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
-    public Model() {}
+    public ModelDO() {}
 
-    public Model(Long providerId, String name, String displayName, String modelType, Integer contextLength) {
+    public ModelDO(Long providerId, String name, String displayName, String modelType, Integer contextLength) {
         this.providerId = providerId;
         this.name = name;
         this.displayName = displayName;

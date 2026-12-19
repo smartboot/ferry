@@ -14,8 +14,8 @@ import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.ferry.security.KeyHasher;
 import tech.smartboot.ferry.security.Crypto;
-import tech.smartboot.ferry.persistence.entity.ApiKey;
-import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
+import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
+import tech.smartboot.ferry.persistence.entity.ApiKeyGrantDO;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.persistence.mapper.ModelApiMapper;
@@ -83,8 +83,8 @@ public class ApiKeyController {
         String nameFilter = name == null || name.trim().isEmpty() ? null : name.trim();
 
         long total = apiKeyMapper.countKeys(apiId, excludeApiId, statusFilter, nameFilter);
-        List<ApiKey> keys = total == 0
-                ? java.util.Collections.<ApiKey>emptyList()
+        List<ApiKeyDO> keys = total == 0
+                ? java.util.Collections.<ApiKeyDO>emptyList()
                 : apiKeyMapper.selectPage(apiId, excludeApiId, statusFilter, nameFilter,
                         (pageNo - 1) * size, size);
 
@@ -96,7 +96,7 @@ public class ApiKeyController {
         Map<Long, List<String>> grantedBykey = selectGrantsBatch(keys);
 
         JSONArray items = new JSONArray();
-        for (ApiKey k : keys) {
+        for (ApiKeyDO k : keys) {
             items.add(toJson(k, grantedBykey.get(k.getId())));
         }
         response.put("items", items);
@@ -106,7 +106,7 @@ public class ApiKeyController {
     /**
      * 批量预取页内 key 的授权集合：{keyId -> [api 名, ...]}（主授权 ∪ 多选授权，去重）。
      */
-    private Map<Long, List<String>> selectGrantsBatch(List<ApiKey> keys) {
+    private Map<Long, List<String>> selectGrantsBatch(List<ApiKeyDO> keys) {
         Map<Long, List<String>> result = new java.util.HashMap<Long, List<String>>();
         if (keys.isEmpty()) {
             return result;
@@ -114,12 +114,12 @@ public class ApiKeyController {
 
         // 主授权名：model_apis 是个位数行的小表，一次取全量做 id -> name
         Map<Long, String> apiNames = new java.util.HashMap<Long, String>();
-        for (tech.smartboot.ferry.persistence.entity.ModelApi api : modelApiMapper.selectAll()) {
+        for (tech.smartboot.ferry.persistence.entity.ModelApiDO api : modelApiMapper.selectAll()) {
             apiNames.put(api.getId(), api.getName());
         }
 
         List<Long> keyIds = new ArrayList<Long>(keys.size());
-        for (ApiKey k : keys) {
+        for (ApiKeyDO k : keys) {
             keyIds.add(k.getId());
             // 主授权先落位（保持原有展示顺序：主授权在前）
             List<String> granted = new ArrayList<String>();
@@ -133,7 +133,7 @@ public class ApiKeyController {
         }
 
         // 多选授权一条 IN 批查（走 api_key_grants(api_key_id) 首列索引）
-        for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKeys(keyIds)) {
+        for (ApiKeyGrantDO g : apiKeyGrantMapper.selectByApiKeys(keyIds)) {
             List<String> granted = result.get(g.getApiKeyId());
             if (granted != null && g.getApiName() != null && !granted.contains(g.getApiName())) {
                 granted.add(g.getApiName());
@@ -153,7 +153,7 @@ public class ApiKeyController {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ApiKey key = apiKeyMapper.selectById(id);
+        ApiKeyDO key = apiKeyMapper.selectById(id);
         if (key == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -181,11 +181,11 @@ public class ApiKeyController {
         if (apiKeyMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
-        List<ApiKeyGrant> grants = apiKeyGrantMapper.selectByApiKey(id);
+        List<ApiKeyGrantDO> grants = apiKeyGrantMapper.selectByApiKey(id);
         JSONObject response = new JSONObject();
         response.put("total", grants.size());
         JSONArray items = new JSONArray();
-        for (ApiKeyGrant g : grants) {
+        for (ApiKeyGrantDO g : grants) {
             JSONObject j = new JSONObject();
             j.put("id", g.getId());
             j.put("apiId", g.getApiId());
@@ -231,7 +231,7 @@ public class ApiKeyController {
         String keyHash = KeyHasher.sha256Hex(rawKey);
         String keyPrefix = rawKey.substring(0, 8);
 
-        ApiKey key = new ApiKey(name.trim(), keyHash, keyPrefix, apiIds.get(0));
+        ApiKeyDO key = new ApiKeyDO(name.trim(), keyHash, keyPrefix, apiIds.get(0));
         key.setKeyEncrypted(Crypto.encrypt(rawKey));
         key.setExpiresAt(body.getString("expiresAt") != null
                 ? java.time.OffsetDateTime.parse(body.getString("expiresAt")) : null);
@@ -239,7 +239,7 @@ public class ApiKeyController {
 
         // 授权关系（N:M）：鉴权 = api_keys.api_id 单选 ∪ api_key_grants 多选的并集
         for (Long apiId : apiIds) {
-            apiKeyGrantMapper.insert(new ApiKeyGrant(key.getId(), apiId));
+            apiKeyGrantMapper.insert(new ApiKeyGrantDO(key.getId(), apiId));
         }
 
         // 返回完整密钥（唯一一次）
@@ -279,7 +279,7 @@ public class ApiKeyController {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ApiKey existing = apiKeyMapper.selectById(id);
+        ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -300,7 +300,7 @@ public class ApiKeyController {
                 ApiKeyGrantMapper grantMapper = session.getMapper(ApiKeyGrantMapper.class);
                 grantMapper.deleteByApiKey(id);
                 for (Long apiId : apiIds) {
-                    grantMapper.insert(new ApiKeyGrant(id, apiId));
+                    grantMapper.insert(new ApiKeyGrantDO(id, apiId));
                 }
                 ApiKeyMapper keyMapper = session.getMapper(ApiKeyMapper.class);
                 keyMapper.updateApiId(id, apiIds.isEmpty() ? null : apiIds.get(0));
@@ -311,11 +311,11 @@ public class ApiKeyController {
             }
         }
 
-        List<ApiKeyGrant> grants = apiKeyGrantMapper.selectByApiKey(id);
+        List<ApiKeyGrantDO> grants = apiKeyGrantMapper.selectByApiKey(id);
         JSONObject response = new JSONObject();
         response.put("total", grants.size());
         JSONArray items = new JSONArray();
-        for (ApiKeyGrant g : grants) {
+        for (ApiKeyGrantDO g : grants) {
             items.add(g.getApiId());
         }
         response.put("apiIds", items);
@@ -332,7 +332,7 @@ public class ApiKeyController {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ApiKey existing = apiKeyMapper.selectById(id);
+        ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -383,7 +383,7 @@ public class ApiKeyController {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ApiKey existing = apiKeyMapper.selectById(id);
+        ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -426,7 +426,7 @@ public class ApiKeyController {
         }
         int deleted = 0;
         for (Long id : ids) {
-            ApiKey existing = apiKeyMapper.selectById(id);
+            ApiKeyDO existing = apiKeyMapper.selectById(id);
             if (existing != null) {
                 apiKeyMapper.deleteById(id);
                 deleted++;
@@ -448,7 +448,7 @@ public class ApiKeyController {
         }
         int updated = 0;
         for (Long id : ids) {
-            ApiKey existing = apiKeyMapper.selectById(id);
+            ApiKeyDO existing = apiKeyMapper.selectById(id);
             if (existing != null) {
                 apiKeyMapper.updateStatus(id, status);
                 updated++;
@@ -480,7 +480,7 @@ public class ApiKeyController {
         if (apiKeyMapper == null) {
             throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
         }
-        ApiKey existing = apiKeyMapper.selectById(id);
+        ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -502,7 +502,7 @@ public class ApiKeyController {
     }
 
     /** 单实体序列化（创建响应等单条场景）：授权集合逐条查 */
-    private JSONObject toJson(ApiKey k) {
+    private JSONObject toJson(ApiKeyDO k) {
         return toJson(k, null);
     }
 
@@ -510,7 +510,7 @@ public class ApiKeyController {
      * 序列化：grantedApis 预取集合非空时直接使用（列表页批查路径），
      * 为 null 时单条回查（与历史行为一致）。
      */
-    private JSONObject toJson(ApiKey k, List<String> granted) {
+    private JSONObject toJson(ApiKeyDO k, List<String> granted) {
         JSONObject json = new JSONObject();
         json.put("id", k.getId());
         json.put("name", k.getName());
@@ -524,12 +524,12 @@ public class ApiKeyController {
         if (granted == null) {
             granted = new ArrayList<String>();
             if (k.getApiId() != null) {
-                tech.smartboot.ferry.persistence.entity.ModelApi primary = modelApiMapper.selectById(k.getApiId());
+                tech.smartboot.ferry.persistence.entity.ModelApiDO primary = modelApiMapper.selectById(k.getApiId());
                 if (primary != null) {
                     granted.add(primary.getName());
                 }
             }
-            for (ApiKeyGrant g : apiKeyGrantMapper.selectByApiKey(k.getId())) {
+            for (ApiKeyGrantDO g : apiKeyGrantMapper.selectByApiKey(k.getId())) {
                 if (g.getApiName() != null && !granted.contains(g.getApiName())) {
                     granted.add(g.getApiName());
                 }

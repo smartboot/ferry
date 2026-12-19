@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.ModelApi;
+import tech.smartboot.ferry.persistence.entity.ModelApiDO;
 
 import java.util.List;
 
@@ -13,21 +13,21 @@ public interface ModelApiMapper {
     @Insert("INSERT INTO model_apis (name, protocol, base_path, auth_enabled, description, status) " +
             "VALUES (#{name}, #{protocol}, #{basePath}, #{authEnabled}, #{description}, #{status})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(ModelApi api);
+    int insert(ModelApiDO api);
 
     @Select("SELECT " + COLS + " FROM model_apis WHERE id = #{id}")
-    ModelApi selectById(@Param("id") Long id);
+    ModelApiDO selectById(@Param("id") Long id);
 
     @Select("SELECT " + COLS + " FROM model_apis WHERE name = #{name}")
-    ModelApi selectByName(@Param("name") String name);
+    ModelApiDO selectByName(@Param("name") String name);
 
     @Select("SELECT " + COLS + " FROM model_apis ORDER BY id")
-    List<ModelApi> selectAll();
+    List<ModelApiDO> selectAll();
 
     @Update("UPDATE model_apis SET name = #{name}, protocol = #{protocol}, base_path = #{basePath}, " +
             "auth_enabled = #{authEnabled}, description = #{description}, status = #{status}, " +
             "updated_at = now() WHERE id = #{id}")
-    int update(ModelApi api);
+    int update(ModelApiDO api);
 
     @Update("UPDATE model_apis SET status = #{status}, updated_at = now() WHERE id = #{id}")
     int updateStatus(@Param("id") Long id, @Param("status") String status);

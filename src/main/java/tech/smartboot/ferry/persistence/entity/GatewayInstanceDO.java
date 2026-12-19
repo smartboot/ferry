@@ -18,7 +18,7 @@ import java.time.OffsetDateTime;
  * admin_key 加密存储（AES-256-GCM），接口层永不回显。
  * 探测结果字段（last_probe_*、remote_status）由探测服务写入，CRUD 不触碰。
  */
-public final class GatewayInstance {
+public final class GatewayInstanceDO {
     private Long id;
     private String name;
     private String baseUrl;
@@ -32,10 +32,10 @@ public final class GatewayInstance {
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
 
-    public GatewayInstance() {
+    public GatewayInstanceDO() {
     }
 
-    public GatewayInstance(String name, String baseUrl, String adminKeyEncrypted,
+    public GatewayInstanceDO(String name, String baseUrl, String adminKeyEncrypted,
                            String environment, String description) {
         this.name = name;
         this.baseUrl = baseUrl;

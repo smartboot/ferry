@@ -6,7 +6,7 @@ import java.time.OffsetDateTime;
  * api_key_grants 表实体 —— 消费者授权关系（一把 key ↔ 多个 Model API，N:M）。
  * 授权/解除即时生效：鉴权逐请求查库，不依赖热更新。
  */
-public final class ApiKeyGrant {
+public final class ApiKeyGrantDO {
     private Long id;
     private Long apiKeyId;
     private Long apiId;
@@ -17,9 +17,9 @@ public final class ApiKeyGrant {
     private String basePath;
     private String keyName;
 
-    public ApiKeyGrant() {}
+    public ApiKeyGrantDO() {}
 
-    public ApiKeyGrant(Long apiKeyId, Long apiId) {
+    public ApiKeyGrantDO(Long apiKeyId, Long apiId) {
         this.apiKeyId = apiKeyId;
         this.apiId = apiId;
     }

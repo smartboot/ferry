@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.Model;
+import tech.smartboot.ferry.persistence.entity.ModelDO;
 
 import java.util.List;
 
@@ -14,25 +14,25 @@ public interface ModelMapper {
     @Insert("INSERT INTO models (provider_id, name, display_name, model_type, context_length, status) " +
             "VALUES (#{providerId}, #{name}, #{displayName}, #{modelType}, #{contextLength}, #{status})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(Model model);
+    int insert(ModelDO model);
 
     @Select("SELECT " + COLS + " FROM models WHERE id = #{id}")
-    Model selectById(@Param("id") Long id);
+    ModelDO selectById(@Param("id") Long id);
 
     @Select("SELECT " + COLS + " FROM models WHERE provider_id = #{providerId} ORDER BY name")
-    List<Model> selectByProvider(@Param("providerId") Long providerId);
+    List<ModelDO> selectByProvider(@Param("providerId") Long providerId);
 
     @Select("SELECT " + COLS + " FROM models ORDER BY provider_id, name")
-    List<Model> selectAll();
+    List<ModelDO> selectAll();
 
     @Select("SELECT " + COLS + " FROM models WHERE status = 'active' ORDER BY provider_id, name")
-    List<Model> selectActive();
+    List<ModelDO> selectActive();
 
     @Update("UPDATE models SET provider_id = #{providerId}, name = #{name}, display_name = #{displayName}, " +
             "model_type = #{modelType}, context_length = #{contextLength}, input_price = #{inputPrice}, " +
             "output_price = #{outputPrice}, currency = #{currency}, status = #{status}, " +
             "updated_at = now() WHERE id = #{id}")
-    int update(Model model);
+    int update(ModelDO model);
 
     @Delete("DELETE FROM models WHERE id = #{id}")
     int deleteById(@Param("id") Long id);

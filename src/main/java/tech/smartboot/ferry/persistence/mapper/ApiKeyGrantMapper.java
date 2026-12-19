@@ -1,7 +1,7 @@
 package tech.smartboot.ferry.persistence.mapper;
 
 import org.apache.ibatis.annotations.*;
-import tech.smartboot.ferry.persistence.entity.ApiKeyGrant;
+import tech.smartboot.ferry.persistence.entity.ApiKeyGrantDO;
 
 import java.util.List;
 
@@ -16,13 +16,13 @@ public interface ApiKeyGrantMapper {
 
     @Insert("INSERT INTO api_key_grants (api_key_id, api_id) VALUES (#{apiKeyId}, #{apiId})")
     @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(ApiKeyGrant grant);
+    int insert(ApiKeyGrantDO grant);
 
     /** 某把 key 的全部授权（含 api 名称，管理页展示用） */
     @Select("SELECT g.id, g.api_key_id, g.api_id, g.created_at, a.name AS api_name, a.base_path AS base_path " +
             "FROM api_key_grants g LEFT JOIN model_apis a ON g.api_id = a.id " +
             "WHERE g.api_key_id = #{apiKeyId} ORDER BY g.id")
-    List<ApiKeyGrant> selectByApiKey(@Param("apiKeyId") Long apiKeyId);
+    List<ApiKeyGrantDO> selectByApiKey(@Param("apiKeyId") Long apiKeyId);
 
     /**
      * 批量：一批 key 的全部授权（含 api 名称）。列表页授权列展示用——
@@ -32,7 +32,7 @@ public interface ApiKeyGrantMapper {
             "FROM api_key_grants g LEFT JOIN model_apis a ON g.api_id = a.id WHERE g.api_key_id IN " +
             "<foreach collection='apiKeyIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
             " ORDER BY g.api_key_id, g.id</script>")
-    List<ApiKeyGrant> selectByApiKeys(@Param("apiKeyIds") List<Long> apiKeyIds);
+    List<ApiKeyGrantDO> selectByApiKeys(@Param("apiKeyIds") List<Long> apiKeyIds);
 
     /**
      * 鉴权路径：某凭证 hash 被授权访问的 Model API <b>名称</b>集合（数据面逐请求调用）。
