@@ -54,14 +54,10 @@ public final class RouterTable {
     private FerryConfig config;
     @Autowired
     private Forwarder forwarder;
-    /**
-     * DB 模式注入（消费者鉴权逐请求查库）；YAML 模式为 null，handler 回退快照比对。
-     */
+    /** 消费者鉴权（逐请求查库） */
     @Autowired
     private tech.smartboot.ferry.persistence.mapper.ApiKeyMapper apiKeyMapper;
-    /**
-     * DB 模式注入（授权关系权限校验）；YAML 模式为 null。
-     */
+    /** 授权关系权限校验 */
     @Autowired
     private tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper apiKeyGrantMapper;
 

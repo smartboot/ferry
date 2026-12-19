@@ -11,7 +11,6 @@ import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 
-import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.controller.dataplane.ConfigRefresher;
 import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.persistence.entity.ProviderDO;
@@ -22,12 +21,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 供应商 CRUD API（DB 模式专属端点）。
+ * 供应商 CRUD API。
  * <p>
  * 路由前缀：{@code /api/v1/providers}（{@code @Controller("api/v1")} + {@code @RequestMapping("/providers")}）。
- * <p>
- * 模式判定：feat.yml 配置 {@code feat.mybatis} 时 Feat Cloud 注入 {@code ProviderMapper}（非 null）。
- * YAML 模式下 mapper 为 null：GET 返回 YAML 快照（只读降级），写操作返回 409 MODE_NOT_SUPPORTED。
  * <p>
  * 网关作用域：本网关与被纳管网关共用同一套接口——路由级拦截器（
  * {@link tech.smartboot.ferry.controller.api.ApiInterceptor}）按查询串 {@code gatewayId}
@@ -36,12 +32,9 @@ import java.util.List;
 @Controller("api/v1")
 public class ProviderController {
 
-    /** DB 模式注入；YAML 模式为 null（Feat Cloud 未生成该 bean 时 @Autowired 留空） */
+    /** 字段名与 MyBatis 集成注册的 Bean 名一致（接口类名首字母小写），@Autowired 按名字解析 */
     @Autowired
     private ProviderMapper providerMapper;
-
-    @Autowired
-    private FerryConfig config;
 
     /** 供应商变更影响连接池与路由变体池，落库后热更新运行时快照 */
     @Autowired
@@ -56,10 +49,6 @@ public class ProviderController {
     @RequestMapping(value = "/providers", method = RequestMethod.GET)
     public JSONObject list(@Param("name") String name,
                            @Param("status") String status) {
-        if (providerMapper == null) {
-            return yamlSnapshotAsProviders();
-        }
-
         List<ProviderDO> providers;
         if (name != null && !name.trim().isEmpty()) {
             ProviderDO p = providerMapper.selectByName(name.trim());
@@ -94,9 +83,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.GET)
     public JSONObject detail(@PathParam("id") Long id) {
-        if (providerMapper == null) {
-            throw new HttpException(HttpStatus.NOT_FOUND, "YAML 模式不支持按 ID 查询供应商");
-        }
         ProviderDO p = providerMapper.selectById(id);
         if (p == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
@@ -111,7 +97,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        requireDbMode();
         validateCreate(body);
 
         ProviderDO provider = new ProviderDO();
@@ -146,7 +131,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
-        requireDbMode();
         validateUpdate(body);
 
         ProviderDO existing = providerMapper.selectById(id);
@@ -189,7 +173,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
-        requireDbMode();
 
         ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
@@ -216,7 +199,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers/{id}/enable", method = RequestMethod.POST)
     public JSONObject enable(@PathParam("id") Long id) {
-        requireDbMode();
         ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
@@ -234,7 +216,6 @@ public class ProviderController {
      */
     @RequestMapping(value = "/providers/{id}/disable", method = RequestMethod.POST)
     public JSONObject disable(@PathParam("id") Long id) {
-        requireDbMode();
         ProviderDO existing = providerMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "供应商不存在: " + id);
@@ -248,13 +229,6 @@ public class ProviderController {
     }
 
     // ------------------------------------------------------------------ 内部方法
-
-    private void requireDbMode() {
-        if (providerMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT,
-                    "当前部署为 YAML 配置模式，资源管理需要数据库模式（配置 feat.mybatis 后重启）");
-        }
-    }
 
     /**
      * 供应商变更落库后热更新运行时（连接池换代 + 路由表重建）。
@@ -288,33 +262,6 @@ public class ProviderController {
         json.put("createdAt", p.getCreatedAt() != null ? p.getCreatedAt().toString() : null);
         json.put("updatedAt", p.getUpdatedAt() != null ? p.getUpdatedAt().toString() : null);
         return json;
-    }
-
-    private JSONObject yamlSnapshotAsProviders() {
-        JSONObject response = new JSONObject();
-        response.put("mode", "yaml");
-        response.put("total", config.services().size());
-
-        JSONArray items = new JSONArray();
-        for (tech.smartboot.ferry.config.UpstreamConfig service : config.services().values()) {
-            JSONObject json = new JSONObject();
-            json.put("id", null);
-            json.put("name", service.name());
-            json.put("protocol", service.protocol());
-            json.put("baseUrl", service.baseUrl());
-            json.put("apiKey", service.apiKey() != null && service.apiKey().length() > 4
-                    ? service.apiKey().substring(0, 4) + "****" : "");
-            json.put("timeoutMs", service.timeoutMs());
-            json.put("maxConcurrency", service.maxConcurrency());
-            json.put("status", "active");
-            json.put("description", null);
-            json.put("vendor", null);
-            json.put("createdAt", null);
-            json.put("updatedAt", null);
-            items.add(json);
-        }
-        response.put("items", items);
-        return response;
     }
 
     /** vendor 为纯展示元数据：空串归一为 null */
@@ -352,10 +299,6 @@ public class ProviderController {
     // Feat Cloud @Autowired 注入用
     public void setProviderMapper(ProviderMapper providerMapper) {
         this.providerMapper = providerMapper;
-    }
-
-    public void setConfig(FerryConfig config) {
-        this.config = config;
     }
 
     public void setConfigRefresher(ConfigRefresher configRefresher) {

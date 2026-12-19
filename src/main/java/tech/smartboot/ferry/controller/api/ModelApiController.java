@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 模型 API 入口（路由策略）CRUD API（DB 模式专属端点）。
+ * 模型 API 入口（路由策略）CRUD API。
  * <p>
  * 路由前缀：{@code /api/v1/model-apis}
  * <p>
@@ -71,9 +71,6 @@ public class ModelApiController {
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.GET)
     public JSONObject list() {
-        if (modelApiMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         List<ModelApiDO> apis = modelApiMapper.selectAll();
         JSONObject response = new JSONObject();
         response.put("total", apis.size());
@@ -91,9 +88,6 @@ public class ModelApiController {
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.GET)
     public JSONObject detail(@PathParam("id") Long id) {
-        if (modelApiMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelApiDO api = modelApiMapper.selectById(id);
         if (api == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型 API 入口不存在: " + id);
@@ -130,7 +124,6 @@ public class ModelApiController {
      */
     @RequestMapping(value = "/model-apis", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        requireDbMode();
         validateModelApiCreate(body);
 
         // 路径唯一性（对标阿里云）：同一入口路径只能归属一个模型 API。
@@ -213,7 +206,6 @@ public class ModelApiController {
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
-        requireDbMode();
 
         ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) {
@@ -306,7 +298,6 @@ public class ModelApiController {
      */
     @RequestMapping(value = "/model-apis/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
-        requireDbMode();
         ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型 API 入口不存在: " + id);
@@ -323,7 +314,6 @@ public class ModelApiController {
 
     @RequestMapping(value = "/model-apis/{id}/enable", method = RequestMethod.POST)
     public JSONObject enable(@PathParam("id") Long id) {
-        requireDbMode();
         ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
         modelApiMapper.updateStatus(id, "active");
@@ -335,7 +325,6 @@ public class ModelApiController {
 
     @RequestMapping(value = "/model-apis/{id}/disable", method = RequestMethod.POST)
     public JSONObject disable(@PathParam("id") Long id) {
-        requireDbMode();
         ModelApiDO existing = modelApiMapper.selectById(id);
         if (existing == null) throw new HttpException(HttpStatus.NOT_FOUND, "入口不存在: " + id);
         modelApiMapper.updateStatus(id, "disabled");
@@ -346,12 +335,6 @@ public class ModelApiController {
     }
 
     // ------------------------------------------------------------------ 内部方法
-
-    private void requireDbMode() {
-        if (modelApiMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
-    }
 
     /**
      * 路径唯一性校验：normalized basePath 不能与其他入口重复（excludeId 为更新场景排除自身）。

@@ -17,7 +17,7 @@ import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
 import java.util.List;
 
 /**
- * 网关实例纳管 API（DB 模式专属端点）。
+ * 网关实例纳管 API。
  * <p>
  * 路由前缀：{@code /admin/gateway-instances}——<b>管理台专属面</b>（仅会话鉴权，
  * Bearer 不放行，见 {@link tech.smartboot.ferry.controller.admin.AdminInterceptor}）：实例
@@ -55,7 +55,6 @@ public class GatewayInstanceController {
      */
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.GET)
     public JSONObject list(@Param("name") String name, @Param("environment") String environment) {
-        requireDbMode();
         List<GatewayInstanceDO> instances = gatewayInstanceMapper.selectAll();
         if (environment != null && !environment.isEmpty()) {
             instances = filter(instances, i -> environment.equals(i.getEnvironment()));
@@ -93,7 +92,6 @@ public class GatewayInstanceController {
      */
     @RequestMapping(value = "/gateway-instances", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        requireDbMode();
         String name = body.getString("name");
         String baseUrl = body.getString("baseUrl");
         String adminKey = body.getString("adminKey");
@@ -134,7 +132,6 @@ public class GatewayInstanceController {
      */
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
-        requireDbMode();
         GatewayInstanceDO existing = requireInstance(id);
         if (body.getString("name") != null) {
             String name = body.getString("name").trim();
@@ -180,7 +177,6 @@ public class GatewayInstanceController {
      */
     @RequestMapping(value = "/gateway-instances/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
-        requireDbMode();
         GatewayInstanceDO existing = requireInstance(id);
         gatewayInstanceMapper.deleteById(id);
         JSONObject response = new JSONObject();
@@ -189,12 +185,6 @@ public class GatewayInstanceController {
     }
 
     // ------------------------------------------------------------------ 内部方法
-
-    private void requireDbMode() {
-        if (gatewayInstanceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
-    }
 
     private GatewayInstanceDO requireInstance(Long id) {
         GatewayInstanceDO instance = gatewayInstanceMapper.selectById(id);

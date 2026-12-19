@@ -9,21 +9,23 @@ package tech.smartboot.ferry.controller.dataplane;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.AsyncBodyReadUpgrade;
+import tech.smartboot.feat.core.common.HeaderName;
+import tech.smartboot.feat.core.common.HeaderValue;
 import tech.smartboot.feat.core.common.io.BodyInputStream;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.forward.Forwarder;
-import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.security.KeyHasher;
+import tech.smartboot.ferry.forward.Forwarder;
+import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Responder;
+import tech.smartboot.ferry.security.KeyHasher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -55,15 +57,18 @@ final class ModelApiHandler implements RouterHandler {
     private final ModelApiConfig api;
     private final RoutePlanner routePlanner;
     /**
-     * DB 模式下非 null（RouterTable 注入的 mapper bean）：消费者鉴权逐请求查
-     * api_keys 表——创建/禁用/吊销/过期实时生效，无需热更新配合。
-     * null = YAML 模式，回退到快照明文白名单比对。代价是每次鉴权两次 DB 查询
+     * 消费者鉴权（RouterTable 注入的 mapper bean）：逐请求查 api_keys 表——
+     * 创建/禁用/吊销/过期实时生效，无需热更新配合。代价是每次鉴权两次 DB 查询
      * （身份 + 授权），换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
      */
     private final ApiKeyMapper apiKeyMapper;
-    /** DB 模式下非 null：授权关系（key ↔ 多个 Model API，含权限校验） */
+    /**
+     * 授权关系（key ↔ 多个 Model API，含权限校验）
+     */
     private final ApiKeyGrantMapper apiKeyGrantMapper;
-    /** 路由代表载入时刻：anthropic /v1/models 的 created_at（见 anthropicModelsJson） */
+    /**
+     * 路由代表载入时刻：anthropic /v1/models 的 created_at（见 anthropicModelsJson）
+     */
     private final long loadedAtMillis = System.currentTimeMillis();
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper,
@@ -89,28 +94,17 @@ final class ModelApiHandler implements RouterHandler {
     /**
      * 消费者鉴权（对标阿里云 Model API 消费者认证：身份验证 + 权限校验）。
      * <p>
-     * DB 模式（mapper 非 null）：sha-256(凭证) 查 api_keys 验证身份（状态、过期逐请求实时生效），
+     * sha-256(凭证) 查 api_keys 验证身份（状态、过期逐请求实时生效），
      * 再校验该 key 被授权访问<b>当前入口</b>（api_keys.api_id 单选 + api_key_grants 多选授权的并集；
      * 未授权 = 403，对标"解除授权后无法访问"）。成功后顺手 touch last_used_at（供管理页
      * "最近使用"）。DB 存哈希、比较的是哈希查询，凭证原文不出库。
-     * YAML 模式：快照白名单明文常量时间比对（配置原值，入口级无授权粒度）。
      */
     private boolean authorized(HttpRequest request) {
         if (!api.authEnabled()) {
             return true;
         }
-        String token = bearer(request.getHeader("Authorization"));
-        if (apiKeyMapper != null) {
-            return authorizedByDb(request, token);
-        }
-        byte[] supplied = token.getBytes(UTF8);
-        for (String key : api.apiKeys()) {
-            if (MessageDigest.isEqual(key.getBytes(UTF8), supplied)) {
-                return true;
-            }
-        }
-        Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
-        return false;
+        String token = bearer(request.getHeader(HeaderName.AUTHORIZATION));
+        return authorizedByDb(request, token);
     }
 
     private boolean authorizedByDb(HttpRequest request, String token) {
@@ -196,8 +190,8 @@ final class ModelApiHandler implements RouterHandler {
                     "invalid_request_error", "method_not_allowed");
             return false;
         }
-        String contentType = request.getHeader("Content-Type");
-        if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+        String contentType = request.getHeader(HeaderName.CONTENT_TYPE);
+        if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith(HeaderValue.ContentType.APPLICATION_JSON)) {
             Responder.error(request, 415, "Content-Type must be application/json",
                     "invalid_request_error", "unsupported_media_type");
             return false;
@@ -275,7 +269,7 @@ final class ModelApiHandler implements RouterHandler {
         if (!api.authEnabled()) {
             return null;
         }
-        return KeyHasher.hash(bearer(request.getHeader("Authorization")));
+        return KeyHasher.hash(bearer(request.getHeader(HeaderName.AUTHORIZATION)));
     }
 
     private String endpointOf(HttpRequest request) {

@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 消费者 API Key 管理 API（DB 模式专属端点）。
+ * 消费者 API Key 管理 API。
  * <p>
  * 路由前缀：{@code /api/v1/api-keys}
  * <p>
@@ -73,10 +73,6 @@ public class ApiKeyController {
                            @Param("excludeApiId") Long excludeApiId,
                            @Param("status") String status, @Param("name") String name,
                            @Param("page") Integer page, @Param("pageSize") Integer pageSize) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，API Key 管理需要数据库模式");
-        }
-
         int pageNo = page == null || page < 1 ? 1 : page;
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         String statusFilter = status == null ? null : status.trim();
@@ -150,9 +146,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/{id}/key", method = RequestMethod.GET)
     public JSONObject revealKey(@PathParam("id") Long id) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ApiKeyDO key = apiKeyMapper.selectById(id);
         if (key == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
@@ -175,9 +168,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.GET)
     public JSONObject listGrants(@PathParam("id") Long id) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         if (apiKeyMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
         }
@@ -208,10 +198,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
-
         String name = body.getString("name");
         if (name == null || name.trim().isEmpty()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "name: 密钥名称不能为空");
@@ -276,9 +262,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/{id}/grants", method = RequestMethod.PUT)
     public JSONObject replaceGrants(@PathParam("id") Long id, JSONObject body) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
@@ -329,9 +312,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/{id}/grants/{apiId}", method = RequestMethod.DELETE)
     public JSONObject revokeGrant(@PathParam("id") Long id, @PathParam("apiId") Long apiId) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
@@ -380,9 +360,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);
@@ -417,9 +394,6 @@ public class ApiKeyController {
      */
     @RequestMapping(value = "/api-keys/batch-delete", method = RequestMethod.POST)
     public JSONObject batchDelete(JSONObject body) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         java.util.List<Long> ids = parseIds(body);
         if (ids.isEmpty()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "ids: 至少提供一个密钥 ID");
@@ -439,9 +413,6 @@ public class ApiKeyController {
     }
 
     private JSONObject batchUpdateStatus(JSONObject body, String status, String label) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         java.util.List<Long> ids = parseIds(body);
         if (ids.isEmpty()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "ids: 至少提供一个密钥 ID");
@@ -477,9 +448,6 @@ public class ApiKeyController {
     // ------------------------------------------------------------------ 内部方法
 
     private JSONObject updateStatus(Long id, String status, String message) {
-        if (apiKeyMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ApiKeyDO existing = apiKeyMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "密钥不存在: " + id);

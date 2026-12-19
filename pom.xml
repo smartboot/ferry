@@ -64,7 +64,7 @@
             <version>${fastjson2.version}</version>
         </dependency>
 
-        <!-- 业务配置 conf/ferry.yaml 的解析（与 feat-cloud-aot 同版本） -->
+        <!-- 业务配置（feat.yaml 的 ferry 段）解析（与 feat-cloud-aot 同版本） -->
         <dependency>
             <groupId>org.yaml</groupId>
             <artifactId>snakeyaml</artifactId>

@@ -23,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 模型与单价区间 CRUD API（DB 模式专属端点）。
+ * 模型与单价区间 CRUD API。
  * <p>
  * 路由前缀：{@code /api/v1/models} 与 {@code /api/v1/model-prices}。
  * <p>
@@ -52,10 +52,6 @@ public class ModelController {
     @RequestMapping(value = "/models", method = RequestMethod.GET)
     public JSONObject list(@Param("providerId") Long providerId,
                            @Param("status") String status) {
-        if (modelMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式，模型管理需要数据库模式");
-        }
-
         List<ModelDO> models;
         if (providerId != null) {
             models = modelMapper.selectByProvider(providerId);
@@ -89,9 +85,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.GET)
     public JSONObject detail(@PathParam("id") Long id) {
-        if (modelMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelDO m = modelMapper.selectById(id);
         if (m == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
@@ -104,10 +97,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models", method = RequestMethod.POST)
     public JSONObject create(JSONObject body) {
-        if (modelMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
-
         List<String> errors = new ArrayList<String>();
         Long providerId = body.getLong("providerId");
         String name = body.getString("name");
@@ -139,9 +128,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.PUT)
     public JSONObject update(@PathParam("id") Long id, JSONObject body) {
-        if (modelMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelDO existing = modelMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
@@ -165,9 +151,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models/{id}", method = RequestMethod.DELETE)
     public JSONObject delete(@PathParam("id") Long id) {
-        if (modelMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelDO existing = modelMapper.selectById(id);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
@@ -194,9 +177,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.GET)
     public JSONObject listPrices(@PathParam("id") Long id) {
-        if (modelPriceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         if (modelMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
@@ -226,9 +206,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.POST)
     public JSONObject createPrice(@PathParam("id") Long id, JSONObject body) {
-        if (modelPriceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         if (modelMapper.selectById(id) == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "模型不存在: " + id);
         }
@@ -247,9 +224,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.PUT)
     public JSONObject updatePrice(@PathParam("priceId") Long priceId, JSONObject body) {
-        if (modelPriceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelPriceDO existing = modelPriceMapper.selectById(priceId);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
@@ -269,9 +243,6 @@ public class ModelController {
      */
     @RequestMapping(value = "/model-prices/{priceId}", method = RequestMethod.DELETE)
     public JSONObject deletePrice(@PathParam("priceId") Long priceId) {
-        if (modelPriceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         ModelPriceDO existing = modelPriceMapper.selectById(priceId);
         if (existing == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);

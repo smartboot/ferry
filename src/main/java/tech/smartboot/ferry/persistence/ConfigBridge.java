@@ -26,12 +26,12 @@ import java.util.Map;
  * 职责：
  * <ul>
  *   <li>{@link #loadFromDb}：DB 查询结果 → FerryConfig 快照（数据面读这个）</li>
- *   <li>{@link #seedFromYaml}：ferry.yaml → DB 种子导入（首次启动 DB 为空时）</li>
+ *   <li>{@link #seedFromYaml}：feat.yaml ferry 段 → DB 种子导入（首次启动 DB 为空时）</li>
  *   <li>{@link #needsSeed}：DB 为空时返回 true</li>
  * </ul>
  * <p>
  * 铁律：{@link FerryConfig} 结构不变——路由层和转发层只认快照，
- * 永远不知道数据来自 YAML 还是 DB（phase-1a-scenario-backend.md §4）。
+ * 永远不知道数据来自 feat.yaml 种子还是 DB。
  */
 public final class ConfigBridge {
     private final SqlSessionFactory sqlSessionFactory;
@@ -49,9 +49,9 @@ public final class ConfigBridge {
      * 从 DB 读取全部配置，组装为 FerryConfig 快照。
      * provider 的 api_key 从加密字段解密后放入 UpstreamConfig。
      * <p>
-     * admin 段不在 DB——管理面密钥永远来自 ferry.yaml（运维凭证不入业务库），
-     * 由调用方解析后传入（启动与 reload 各自读一次，改 yaml 里 admin.api-keys
-     * 后 reload 即时生效）。
+     * admin 段不在 DB——管理面密钥永远来自 feat.yaml 的 ferry 段（运维凭证不入
+     * 业务库），由调用方解析后传入。管理密钥是构建期烘入 jar 的：改密钥 = 改
+     * feat.yaml + 重新构建。
      */
     public FerryConfig loadFromDb(AdminConfig admin) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
@@ -159,10 +159,10 @@ public final class ConfigBridge {
         }
     }
 
-    // ------------------------------------------------------------------ YAML → DB
+    // ------------------------------------------------------------------ feat.yaml 种子 → DB
 
     /**
-     * 首次启动时把 ferry.yaml 的内容导入 DB（幂等：按 name 匹配，已存在则跳过）。
+     * 首次启动时把 feat.yaml ferry 段的内容导入 DB（幂等：按 name 匹配，已存在则跳过）。
      * <p>
      * YAML 变体的 {@code upstreamModel}（上游真实模型名）在 DB 侧由 {@code models} 目录表
      * 表达：为每个非空 upstreamModel 在该 provider 名下 select-or-create 一条 models 记录，

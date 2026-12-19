@@ -98,7 +98,7 @@ public class AdminController {
     }
 
     /**
-     * 配置视图：结构与 ferry.yaml 对齐，密钥只露前 4 位 + 掩码。
+     * 配置视图：结构与 feat.yaml ferry 段对齐，密钥只露前 4 位 + 掩码。
      */
     private static JSONObject configJson(FerryConfig config) {
         JSONObject root = new JSONObject();

@@ -9,7 +9,7 @@ package tech.smartboot.ferry.persistence.entity;
 import java.time.OffsetDateTime;
 
 /**
- * providers 表实体。替代 ferry.yaml services[]。
+ * providers 表实体。替代 feat.yaml ferry 段的 services[]。
  * <p>
  * api_key 字段数据库中加密存储（AES-256-GCM），接口层永不回显。
  */

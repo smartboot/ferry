@@ -54,9 +54,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 定时任务：Feat 无内置调度器（官方文档口径），用 JDK {@link ScheduledExecutorService}
  * 每 30s 全量轮询一遍全部登记实例（管理面低频路径可接受）。轮询线程与 IO 线程组
  * 都归本 Bean 所有，关闭时一并释放。
- * <p>
- * YAML 模式（{@code gatewayInstanceMapper} 为 null）下轮询空转、探测端点由 Controller 层
- * 统一报 409——纳管登记本身就是 DB 数据。
  */
 @Bean(value = "gatewayProber", order = 140)
 public final class GatewayProber {
@@ -72,7 +69,6 @@ public final class GatewayProber {
     private static final int CONNECT_TIMEOUT_MS = 3000;
 
     /**
-     * DB 模式注入；YAML 模式为 null。
      * 字段名必须与 MyBatis 集成注册的 Bean 名一致（按接口类名推导为
      * "gatewayInstanceMapper"）——feat-cloud 的 @Autowired 按字段名解析，没有按类型回退。
      */
@@ -141,9 +137,6 @@ public final class GatewayProber {
      */
     void pollAll() {
         try {
-            if (gatewayInstanceMapper == null) {
-                return;
-            }
             for (GatewayInstanceDO instance : gatewayInstanceMapper.selectAll()) {
                 try {
                     probe(instance);
@@ -260,8 +253,8 @@ public final class GatewayProber {
      * Controller 方法里 {@code gatewayId != null} 即调这里，null 走本地。
      * <p>
      * 转发前剥离 body 里的 {@code gatewayId} 字段：远端方法同样声明了该参数，不剥会被
-     * 远端当成"再转发一次"造成递归。错误语义与原 relay 端点一致：实例不存在 404、
-     * YAML 模式 409、远端业务错误按远端状态码原样回传、连接失败 502。
+     * 远端当成"再转发一次"造成递归。错误语义：实例不存在 404、
+     * 远端业务错误按远端状态码原样回传、连接失败 502。
      *
      * @param method HTTP 方法（GET/POST/PUT/DELETE）
      * @param path   远端资源路径（含查询串，不含 gatewayId）
@@ -269,9 +262,6 @@ public final class GatewayProber {
      * @return 远端 200 响应解析出的 JSON
      */
     public JSONObject relayJson(long gatewayId, String method, String path, JSONObject body) {
-        if (gatewayInstanceMapper == null) {
-            throw new HttpException(HttpStatus.CONFLICT, "当前部署为 YAML 模式");
-        }
         GatewayInstanceDO instance = gatewayInstanceMapper.selectById(gatewayId);
         if (instance == null) {
             throw new HttpException(HttpStatus.NOT_FOUND, "网关实例不存在: " + gatewayId);
@@ -414,9 +404,6 @@ public final class GatewayProber {
     }
 
     private void persistProbe(GatewayInstanceDO instance) {
-        if (gatewayInstanceMapper == null) {
-            return;
-        }
         try (SqlSession session = sessionFactory.openSession(true)) {
             session.getMapper(GatewayInstanceMapper.class).updateProbe(instance);
         }

@@ -13,11 +13,10 @@ import tech.smartboot.ferry.protocol.Protocol;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.Charset;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -27,62 +26,71 @@ import java.util.Map;
 /**
  * YAML -> 快照。所有校验都在这里做完：一处不对就抛 {@link ConfigException}，进程不带着坏配置启动。
  * <p>
+ * 输入是 classpath 的 {@code feat.yaml}（业务配置在 {@code ferry:} 子树下，与框架配置同文件）。
  * 约束：这里只产出 {@link FerryConfig}，不做任何 IO 副作用（不建连接、不写文件）。
- * 所以它可以被直接在单测里 {@code load(String)}。
  */
 public final class ConfigLoader {
     private static final Charset UTF8 = Charset.forName("UTF-8");
+    /** classpath 里的框架+业务合并配置文件（编译期 AOT 输入，运行期这里是种子与密钥来源） */
+    private static final String FEAT_YAML = "/feat.yaml";
 
     private ConfigLoader() {
     }
 
-    public static FerryConfig loadFile(Path path) {
-        try {
-            return load(new String(Files.readAllBytes(path), UTF8));
-        } catch (IOException e) {
-            throw new ConfigException("读取配置文件失败: " + path + " -> " + e.getMessage(), e);
-        }
+    /**
+     * 从 classpath 的 feat.yaml 读 {@code ferry:} 子树，解析为完整快照。
+     * ferry 段缺失/为空即启动失败——这是业务配置的唯一入口。
+     */
+    public static FerryConfig loadFromFeatYaml() {
+        Map<String, Object> ferry = readFerrySubtree();
+        FerryConfig config = load(ferry);
+        return config;
     }
 
     /**
-     * 只解析 admin 段（DB 模式用：admin 密钥永远来自 ferry.yaml——运维凭证不入业务库）。
-     * 文件不存在或 admin 段缺省时返回关闭状态的 {@link AdminConfig}（fail-closed，
-     * 与 YAML 模式"没配钥匙就没有管理面"同一语义）。
+     * 只解析 admin 段（管理面密钥永远来自 feat.yaml 的 {@code ferry.admin}——
+     * 运维凭证不入业务库）。ferry.admin 缺省时返回关闭状态的 {@link AdminConfig}
+     * （fail-closed：没配钥匙就没有管理面）。admin 段校验失败仍抛异常——
+     * 配了但配错不能静默关掉管理面了事。
      */
-    public static AdminConfig loadAdmin(Path path) {
-        Map<String, Object> root;
+    public static AdminConfig loadAdminFromFeatYaml() {
+        Map<String, Object> ferry;
         try {
-            Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
-            Reader reader = new InputStreamReader(
-                    new ByteArrayInputStream(Files.readAllBytes(path)), UTF8);
-            root = asMap(yaml.load(reader));
-        } catch (Exception e) {
+            ferry = readFerrySubtree();
+        } catch (ConfigException e) {
+            // feat.yaml 整体读不到/解析不了：保守关闭管理面，数据面照常服务
             return new AdminConfig(new ArrayList<String>());
         }
-        if (root.isEmpty() || !root.containsKey("admin")) {
+        if (!ferry.containsKey("admin")) {
             return new AdminConfig(new ArrayList<String>());
         }
         List<String> errors = new ArrayList<String>();
-        AdminConfig admin = parseAdmin(root, errors);
+        AdminConfig admin = parseAdmin(ferry, errors);
         if (!errors.isEmpty()) {
             throw new ConfigException("admin 段校验失败: " + String.join("; ", errors));
         }
         return admin;
     }
 
+    /**
+     * 业务配置完整文本（顶层即 services / model-apis / admin）。
+     * 与 {@link #loadFromFeatYaml()} 共用同一套解析校验。
+     */
     public static FerryConfig load(String yamlText) {
         Map<String, Object> root;
         try {
-            Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
-            Reader reader = new InputStreamReader(new ByteArrayInputStream(yamlText.getBytes(UTF8)), UTF8);
-            root = asMap(yaml.load(reader));
+            root = asMap(parseYaml(yamlText));
         } catch (ConfigException e) {
             throw e;
         } catch (Exception e) {
             throw new ConfigException("YAML 解析失败: " + e.getMessage(), e);
         }
+        return load(root);
+    }
+
+    private static FerryConfig load(Map<String, Object> root) {
         if (root.isEmpty()) {
-            throw new ConfigException("配置文件为空");
+            throw new ConfigException("配置为空");
         }
 
         List<String> errors = new ArrayList<String>();
@@ -170,6 +178,44 @@ public final class ConfigLoader {
     }
 
     // ------------------------------------------------------------------ 管理面
+
+    /**
+     * 读 classpath 的 feat.yaml，取 {@code ferry:} 子树（业务配置）。
+     * ferry 段缺失或非 map 结构 = 配置错误，直接抛——不静默当空配置。
+     */
+    private static Map<String, Object> readFerrySubtree() {
+        Map<String, Object> root;
+        try (InputStream in = ConfigLoader.class.getResourceAsStream(FEAT_YAML)) {
+            if (in == null) {
+                throw new ConfigException("classpath 缺少 feat.yaml（构建产物不完整）");
+            }
+            root = asMap(parseYaml(new String(readAll(in), UTF8)));
+        } catch (ConfigException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new ConfigException("读取 feat.yaml 失败: " + e.getMessage(), e);
+        }
+        if (!root.containsKey("ferry")) {
+            throw new ConfigException("feat.yaml 缺少 ferry 段（业务配置）");
+        }
+        return asMap(root.get("ferry"));
+    }
+
+    private static Object parseYaml(String text) {
+        Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
+        Reader reader = new InputStreamReader(new ByteArrayInputStream(text.getBytes(UTF8)), UTF8);
+        return yaml.load(reader);
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        int read;
+        while ((read = in.read(buffer)) >= 0) {
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
 
     /**
      * admin 段可整体缺省（管理面关闭）。只认 api-keys 一个字段。
@@ -357,12 +403,12 @@ public final class ConfigLoader {
     // ------------------------------------------------------------------ 废弃段
 
     /**
-     * 旧结构与框架配置出现在 ferry.yaml 会被静默忽略——用户以为生效实际没生效，
+     * 旧结构出现在 ferry 段会被静默忽略——用户以为生效实际没生效，
      * 比缺功能更糟。一律显式报错并指路。
      */
     private static void rejectLegacySections(Map<String, Object> root, List<String> errors) {
         if (root.containsKey("server")) {
-            errors.add("server 段不属于 ferry.yaml：监听参数（port / host）在 feat.yaml 的 server 段配置");
+            errors.add("server 段不属于 ferry 业务配置：监听参数在 feat.yaml 顶层 server 段");
         }
         if (root.containsKey("routes")) {
             errors.add("routes 段已移除：入口与路由配置在 model-apis 上（base-path / models / fallback）");

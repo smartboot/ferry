@@ -48,7 +48,7 @@ public final class ModelApiConfig {
      */
     private final boolean authEnabled;
     /**
-     * 消费者 apiKey 白名单。YAML 模式为配置原值（明文，比较时常量时间处理）；
+     * 消费者 apiKey 白名单。YAML 解析路径（种子导入）为配置原值；
      * DB 模式不使用（逐请求按 sha-256 查 api_keys，实时生效——见 {@code ModelApiHandler}）。
      * 校验在头阶段完成（见 {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
      */

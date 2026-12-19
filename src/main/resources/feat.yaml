@@ -1,13 +1,205 @@
-# Feat 框架自身的配置：编译期由 feat-cloud-aot 的注解处理器读取，运行时由 CloudOptions 应用。
-# 业务配置在 conf/ferry.yaml —— 两者不合并，业务配置只走 ConfigLoader 一个入口。
-ferry:
-  # ferry.yaml 的路径：@Value 编译期烘入 FerryConfig（改这里要重新编译）。
-  # 运行期换路径走系统属性 ferry.config 或环境变量 FERRY_CONFIG（优先级更高，不用重编译）
-  config: conf/ferry.yaml
+# ============================================================
+# Ferry 唯一配置文件（业务配置与框架配置合并于此，classpath 读取）。
+#
+# 两类配置同文件、各归各段：
+#   ferry:   业务配置——服务/模型路由/管理面密钥。启动时校验+空库种子导入；
+#            运行期变更是 DB CRUD（/api/v1/*），不热改本文件。
+#   feat:    Feat 框架配置（编译期由 feat-cloud-aot 读取，改完必须 clean package）
+#   server:  监听参数（编译期烘进生成代码）
+#
+# 改本文件任何一段都要重新构建（mvn clean package）——业务段进 jar 作为
+# 种子与管理密钥来源，框架段参与 AOT 生成。
+# ============================================================
 
-# ---- DB 模式（本地开发：H2 文件库；生产切 PostgreSQL）----
-# 取消注释 → 启动时执行 DDL 建表 + Mapper 装配 + 从 ferry.yaml 导入种子。
-# 不配置此段 = YAML 模式（零外部依赖，行为与当前 master 完全一致）。
+# ------------------------------------------------------------
+# ferry 业务配置 —— 结构对标阿里云 AI 网关
+#   顶层三段：
+#     services   （阿里云：创建服务）   上游供应商接入点：只管"怎么连"
+#     model-apis （阿里云：Model API） 客户端调用入口：路由 URL + 模型路由
+#     admin                          管理面（/admin/*）开关与密钥
+#
+#   路由逻辑只有一条：请求体里的 model 名**精确匹配**
+#   model-apis[].models 里的条目，命中后的 provider 变体池
+#   按权重分流、失败自动切换。通配符匹配 / 按观测指标 / 智能路由
+#   不在配置里。
+#
+#   字段名写错会直接启动失败，不静默忽略。
+#   首次启动空库时本段导入 DB 种子；此后 DB 是唯一运行时事实源
+#   （供应商/模型/Model API 走 /api/v1 CRUD，写后即时生效）。
+#   admin 段永远读本文件（运维凭证不入业务库），改管理密钥=改本段+重新构建。
+# ------------------------------------------------------------
+ferry:
+  # ------------------------------------------------------------
+  # 服务（阿里云：创建服务）
+  #   一个上游供应商接入点。同一供应商可以建多个服务
+  #   （不同 api-key、不同专线、不同超时）。
+  #
+  #   protocol：上游协议
+  #     openai    base-url 写到 /v1 层（如 https://api.deepseek.com/v1）
+  #     anthropic base-url 写到根地址（如 https://api.anthropic.com）
+  #               鉴权头 x-api-key + anthropic-version 由网关按协议自动携带
+  #
+  #   入口协议与上游协议不必相同：同协议走字节透传；不同协议网关做
+  #   语义转换（文本消息/system/max_tokens/stop/usage；工具调用与
+  #   多模态明确报 400，不静默丢弃）。
+  # ------------------------------------------------------------
+  services:
+    - name: qwen                        # 服务名，全局唯一（不能用保留名 "-"）
+      protocol: openai
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api-key: REPLACE_WITH_QWEN_API_KEY
+      timeout: 60s                      # 读空闲超时，须大于上游最长静默
+      max-concurrency: 500
+
+    - name: deepseek
+      protocol: openai
+      base-url: https://api.deepseek.com/v1
+      api-key: REPLACE_WITH_DEEPSEEK_API_KEY
+      timeout: 120s
+
+    - name: claude
+      protocol: anthropic
+      base-url: https://api.anthropic.com
+      api-key: REPLACE_WITH_ANTHROPIC_API_KEY
+      timeout: 120s
+
+    - name: private                     # 局域网真实上游（OpenAI 兼容，GLM-5.2）
+      protocol: openai
+      base-url: http://192.168.5.191:15721/v1
+      timeout: 120s                     # GLM 带 reasoning，流式首字可能慢
+
+    - name: glm-ant                     # 同一地址的 Anthropic 协议面
+      protocol: anthropic
+      base-url: http://192.168.5.191:15721
+      timeout: 120s
+
+  # ------------------------------------------------------------
+  # 模型 API（阿里云：Model API）—— 客户端的调用入口
+  #
+  #   路由 URL = base-path + 协议默认路由：
+  #     openai    -> {base-path}/v1/chat/completions | /v1/completions | /v1/embeddings | /v1/models
+  #     anthropic -> {base-path}/v1/messages | /v1/models
+  #   同一"域名 + base-path + 路径"只能归属一个模型 API。
+  #
+  #   protocol：入口协议，决定客户端能用哪套 SDK 调进来。
+  #
+  #   api-keys：消费者鉴权。空/缺省 = 不鉴权；非空则请求必须带
+  #   Authorization: Bearer <key>（两种协议入口统一用 Bearer）。
+  #
+  #   models：按请求体 model 名精确匹配。
+  #   一个模型条目可关联多个服务变体（service + model + weight），
+  #   按权重分流、失败自动切换。变体的 model 省略 = 透传语义（沿用请求模型名）。
+  # ------------------------------------------------------------
+  model-apis:
+    # 统一入口（阿里云推荐形态）：一个 base-path 吃下全部流量，
+    # 客户端不用改调用代码，换供应商只改这里的变体池。
+    - name: chat
+      protocol: openai
+      base-path: /
+      api-keys:
+        - sk-ferry-demo-client          # 本地体验用；部署前必须替换
+      models:
+        # 同名模型由两家提供：qwen 分 100，自建分 30，谁失败切谁
+        - name: qwen-plus
+          providers:
+            - service: qwen
+              weight: 100
+            - service: private
+              model: glm-5.2            # 发给上游的真实模型名
+              weight: 30
+
+        - name: deepseek-chat
+          providers:
+            - service: deepseek
+
+        - name: text-embedding-v3
+          providers:
+            - service: qwen
+
+        # 同一模型两种上游协议，权重各半：
+        # 命中 private = 同协议字节透传；命中 glm-ant = anthropic 转换为 openai
+        - name: glm-5.2
+          providers:
+            - service: private
+              weight: 50
+            - service: glm-ant
+              model: glm-5.2
+              weight: 50
+
+      fallback:                         # 变体池全部失败后依次尝试（按序，可复用同一服务）
+        - service: deepseek
+          model: deepseek-chat
+        - service: private
+          model: glm-5.2
+
+    # 独立入口：同名模型在这里只走自建。给"内网专用入口 / 要独立鉴权的入口"用。
+    - name: internal
+      protocol: openai
+      base-path: /internal
+      api-keys:
+        - sk-internal-demo-0001
+      models:
+        - name: qwen-plus
+          providers:
+            - service: private
+              model: glm-5.2
+
+    # Anthropic 协议入口：Anthropic SDK 直接调 {base-path}/v1/messages。
+    # 客户端鉴权仍用 Authorization: Bearer（Anthropic SDK 传自定义头 default_headers 即可）。
+    # 同名模型给 anthropic 上游（透传）+ openai 上游（网关转换）：
+    # 带工具调用的请求会自动跳过不可转换的 openai 候选、命中 anthropic 候选。
+    - name: ant
+      protocol: anthropic
+      base-path: /ant
+      api-keys:
+        - sk-ant-demo-0001
+      models:
+        - name: claude-sonnet
+          providers:
+            - service: claude
+              model: claude-sonnet-4
+              weight: 100
+            - service: private          # openai 兼容上游也能当 anthropic 模型的候选
+              model: glm-5.2
+              weight: 20
+            - service: glm-ant          # anthropic 上游，透传
+              model: glm-5.2
+              weight: 20
+
+        # anthropic 入口 + 双协议上游：命中 private = openai 转换为 anthropic；
+        # 命中 glm-ant = 同协议字节透传
+        - name: glm-5.2
+          providers:
+            - service: private
+              model: glm-5.2
+              weight: 50
+            - service: glm-ant
+              model: glm-5.2
+              weight: 50
+
+  # ------------------------------------------------------------
+  # 管理面：/admin/* 与 /api/v1/* 管理端点
+  #   GET  /admin/usage    用量与延迟（api × model × service、消费者 keyHash）
+  #   GET  /admin/metrics  Prometheus 文本
+  #   GET  /admin/logs     最近请求明细（进程内 ring buffer，重启归零）
+  #   GET  /admin/status   运行状态
+  #   GET  /admin/config   当前配置（密钥掩码）
+  #   GET  /admin/console  单页控制台
+  #   浏览器打开 / 为 React 管理台（前端构建产物打进 JAR 时可用）
+  #
+  #   /api/v1/*（供应商/模型/Model API/API Key CRUD）与 /admin/* 共用本密钥。
+  #
+  #   fail-closed：api-keys 为空/缺省时管理面整体关闭（所有 /admin、/api/v1 路径 404）。
+  #   鉴权失败也 404——不暴露管理面存在性。管理台在左侧栏底部录入本密钥。
+  #   管理密钥不入业务库，永远读本段（改密钥 = 改本段 + 重新构建）。
+  # ------------------------------------------------------------
+  admin:
+    api-keys:
+      - admin                           # 本地开发用；部署前必须替换
+
+# ---- DB（Ferry 单一模式：嵌入式 H2 本地开发；生产切 PostgreSQL）----
+# 必须配置：Ferry 只有 DB 模式（业务数据、消费者密钥、纳管实例全在库），
+# 上面的 ferry: 段仅作为空库首次启动的种子与管理密钥来源。
 feat:
   mybatis:
     path: mybatis/mybatis-config.xml

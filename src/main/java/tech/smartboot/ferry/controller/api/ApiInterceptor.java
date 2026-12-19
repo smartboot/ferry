@@ -11,6 +11,7 @@ import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Controller;
 import tech.smartboot.feat.cloud.annotation.InterceptorMapping;
+import tech.smartboot.feat.core.common.HeaderName;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.server.HttpRequest;
@@ -60,7 +61,7 @@ public class ApiInterceptor {
     public Interceptor apiGuard() {
         return (context, future, chain) -> {
             HttpRequest request = context.Request;
-            String token = AdminAuth.bearer(request.getHeader("Authorization"));
+            String token = AdminAuth.bearer(request.getHeader(HeaderName.AUTHORIZATION));
             if (!token.isEmpty()) {
                 // 带了 Authorization：只认管理密钥，不回落会话（无效即拒）
                 if (AdminAuth.keyMatches(providerRegistry.config().admin(), token)) {
@@ -160,7 +161,9 @@ public class ApiInterceptor {
         return path.toString();
     }
 
-    /** 查询串单值（多值取第一个）。 */
+    /**
+     * 查询串单值（多值取第一个）。
+     */
     private static String queryValue(HttpRequest request, String name) {
         String[] values = request.getParameters().get(name);
         return values == null || values.length == 0 ? null : values[0];
@@ -186,7 +189,9 @@ public class ApiInterceptor {
         return JSON.parseObject(out.toByteArray());
     }
 
-    /** Java 8 口径的 URL 编码：form 编码的 + 换回 %20。 */
+    /**
+     * Java 8 口径的 URL 编码：form 编码的 + 换回 %20。
+     */
     private static String urlEncode(String value) {
         try {
             return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");

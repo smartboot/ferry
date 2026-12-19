@@ -25,7 +25,7 @@ import tech.smartboot.ferry.security.AdminAuth;
  * {@link tech.smartboot.ferry.controller.api.ApiInterceptor}——密钥比对口径
  * 三方共用 {@link AdminAuth}。
  * <p>
- * <b>会话模型</b>：浏览器用 ferry.yaml {@code admin.api-keys} 中的管理密钥在
+ * <b>会话模型</b>：浏览器用 feat.yaml {@code ferry.admin.api-keys} 中的管理密钥在
  * {@code POST /login} 换取服务端会话（Feat 框架 Router 自带的
  * {@code LocalSessionManager}，Cookie {@code FEAT_SESSION} HttpOnly，空闲超时
  * feat.yaml {@code server.session.timeout}），此后请求凭 Cookie 访问；管理密钥
