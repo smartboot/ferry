@@ -19,10 +19,10 @@ import tech.smartboot.feat.core.server.HttpServer;
  *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话）；</li>
  *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
- * 数据面核心：{@code forward.*} 转发执行、{@code route.*} 纯内存选路、
- * {@code controller.dataplane} 的 {@code ConfigRefresher} 每 30s 自轮询配置源
- * （DB 指纹 / 文件 mtime）驱动配置换代、{@code config.*} 配置快照与装载校验
- * （纯内存、可裸测）、{@code protocol.*} 入口/上游协议标识与跨协议转换
+ * 数据面核心：{@code forward.*} 转发执行、{@code controller.dataplane} 的
+ * {@code RoutePlanner} 模型选路（纯内存）与 {@code ConfigRefresher} 每 30s
+ * 自轮询配置源（DB 指纹 / 文件 mtime）驱动配置换代、{@code config.*} 配置快照
+ * 与装载校验（纯内存、可裸测）、{@code protocol.*} 入口/上游协议标识与跨协议转换
  * （OpenAI ↔ Anthropic）、{@code provider.*} 上游连接与转发。
  * 其余：{@code admin.*} 实例探活与纳管转发、
  * {@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、

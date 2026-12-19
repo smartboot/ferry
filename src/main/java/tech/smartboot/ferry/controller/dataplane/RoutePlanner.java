@@ -3,7 +3,7 @@
  *
  * Licensed under the Apache License, Version 2.0.
  */
-package tech.smartboot.ferry.route;
+package tech.smartboot.ferry.controller.dataplane;
 
 import tech.smartboot.ferry.config.FallbackConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
@@ -19,10 +19,12 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 把公开模型名解析为不可变的有序候选计划：按权重选主候选、其余按权重降序排列，
- * 再追加去重后的显式 fallback。纯配置决策，不触碰网络与运行时 Provider 资源。
+ * 再追加去重后的显式 fallback。纯配置决策，不触碰网络与运行时 Provider 资源
+ * （{@code ModelApiConfig} 与 {@code RouteStrategy} 均为不可变快照值对象）。
  * <p>
- * 与两个"路由"概念区分：feat 的 {@code Router} 是 HTTP 路径表，{@code RouterTable}
- * 负责持有与热更新换代那张表；本类做的是模型 → 候选链的规划（方法名就叫 {@link #plan}）。
+ * 与两个"路由"概念区分：feat 的 {@code Router} 是 HTTP 路径表，{@link RouterTable}
+ * 负责持有与换代那张表；本类做的是模型 → 候选链的规划（方法名就叫 {@link #plan}）。
+ * 归属 dataplane：唯一消费方 {@link ModelApiHandler} 就在身边（同包免 import）。
  */
 public final class RoutePlanner {
     private final ModelApiConfig api;
