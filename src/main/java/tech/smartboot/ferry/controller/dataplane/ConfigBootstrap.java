@@ -18,7 +18,6 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.UpstreamConfig;
-import tech.smartboot.ferry.metrics.ModelPrices;
 import tech.smartboot.ferry.persistence.ConfigBridge;
 
 /**
@@ -57,10 +56,6 @@ public final class ConfigBootstrap {
     @Autowired
     private SqlSessionFactory sessionFactory;
 
-    /** 单价快照（成本估算旁路）：启动时从 models 目录装载 */
-    @Autowired
-    private ModelPrices modelPrices;
-
     @PostConstruct
     public void init() {
         if (sessionFactory == null) {
@@ -76,8 +71,6 @@ public final class ConfigBootstrap {
         AdminConfig admin = ConfigLoader.loadAdminFromFeatYaml();
         FerryConfig loaded = bridge.loadFromDb(admin);
         config.load(loaded.services(), loaded.modelApis(), loaded.admin());
-        // 单价快照（成本估算旁路）：未定价/空目录 = 空表，估算自然跳过
-        modelPrices.replace(bridge.loadModelPrices());
         printSummary();
     }
 
@@ -125,9 +118,5 @@ public final class ConfigBootstrap {
 
     public void setSessionFactory(SqlSessionFactory sessionFactory) {
         this.sessionFactory = sessionFactory;
-    }
-
-    public void setModelPrices(ModelPrices modelPrices) {
-        this.modelPrices = modelPrices;
     }
 }

@@ -18,7 +18,6 @@ import tech.smartboot.ferry.config.ConfigLoader;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.persistence.ConfigBridge;
 import tech.smartboot.ferry.provider.ProviderRegistry;
-import tech.smartboot.ferry.metrics.ModelPrices;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -31,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * （连接池换代退役 + 路由表重建，在途请求持旧引用收尾）——不依赖任何外部
  * reload 触发（端点或管理台）。
  * <ul>
- *   <li>每 30s 取七张配置表的指纹（行数 + 变更时间戳，
+ *   <li>每 30s 取六张配置表的指纹（行数 + 变更时间戳，
  *       {@link ConfigBridge#configFingerprint}），与上轮不同即重载。多实例共享
  *       同一 DB 时，任何实例的写操作都会让其余实例在下一轮收敛——本网关的
  *       CRUD Controller 写完仍会即时调 {@link #reloadFromDb()}（零延迟反馈），
@@ -69,10 +68,6 @@ public final class ConfigRefresher {
 
     @Autowired
     private RouterTable routerTable;
-
-    /** 单价快照：单价变更（ModelController PUT）触发 reload 时一并刷新 */
-    @Autowired
-    private ModelPrices modelPrices;
 
     /** 上轮指纹：null = 尚未采过基线（首轮只采不重载） */
     private volatile String lastFingerprint;
@@ -143,12 +138,6 @@ public final class ConfigRefresher {
         FerryConfig fresh = bridge.loadFromDb(admin);
         providerRegistry.reload(fresh);
         routerTable.applyConfig(fresh);
-        // 单价快照换代（成本估算旁路：失败不影响数据面换代结果）
-        try {
-            modelPrices.replace(bridge.loadModelPrices());
-        } catch (RuntimeException e) {
-            // 价格表刷新失败只影响估算，保持旧快照继续估算
-        }
     }
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
@@ -163,9 +152,5 @@ public final class ConfigRefresher {
 
     public void setRouterTable(RouterTable routerTable) {
         this.routerTable = routerTable;
-    }
-
-    public void setModelPrices(ModelPrices modelPrices) {
-        this.modelPrices = modelPrices;
     }
 }

@@ -142,7 +142,7 @@ export function SettingsPage() {
           <Row label="供应商密钥">AES-256-GCM 加密存储</Row>
           <Row label="请求日志">进程内 ring buffer（最近 200 条）</Row>
           <Row label="用量统计">按 api × model × service × keyHash 归集</Row>
-          <Row label="成本估算">按请求时刻单价区间估算，进程内累计</Row>
+          <Row label="费用统计">请求时记录 token 用量，定时任务结合单价区间聚合（规划中）</Row>
         </Card>
       </div>
     </div>

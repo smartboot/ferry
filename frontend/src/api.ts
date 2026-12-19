@@ -184,10 +184,6 @@ export interface AdminUsage {
   inFlight: number
   routes: AdminUsageRoute[]
   keys: { api: string; keyHash: string; requests: number; failed: number }[]
-  /** 按上游模型的成本估算（已定价且带 usage 的请求） */
-  upstreams?: AdminUpstreamUsage[]
-  /** 按币种分组的总估算金额 */
-  estimatedCosts?: { currency: string; amount: number }[]
   /** 时间窗口（进程级，分钟桶）：事故时回答"最近几分钟怎么样" */
   windows?: { last5m?: AdminUsageWindow; last1h?: AdminUsageWindow }
 }
@@ -200,17 +196,6 @@ export interface AdminUsageWindow {
   avgDurationMs?: number
   /** 失败的状态码分布（降序，如 {"500": 3, "429": 2}） */
   failedByStatus?: Record<string, number>
-}
-
-export interface AdminUpstreamUsage {
-  service: string
-  model: string
-  promptTokens: number
-  completionTokens: number
-  cacheWriteTokens?: number
-  cacheReadTokens?: number
-  estimatedCost: number
-  currency: string | null
 }
 
 export interface AdminUsageRoute {
@@ -250,7 +235,6 @@ export interface AdminRequestEntry {
   completionTokens?: number
   cacheWriteTokens?: number
   cacheReadTokens?: number
-  estimatedCost?: number
 }
 
 export interface AdminConfigView {

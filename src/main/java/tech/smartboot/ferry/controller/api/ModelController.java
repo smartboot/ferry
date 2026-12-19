@@ -203,6 +203,7 @@ public class ModelController {
      * }
      * </pre>
      * 同一模型区间不可重叠——预录入的未来调价到点自动生效，历史请求仍按当时价格记账。
+     * 单价不参与数据面运行时（费用由定时聚合任务结合单价事后计算），不触发热更新。
      */
     @RequestMapping(value = "/models/{id}/prices", method = RequestMethod.POST)
     public JSONObject createPrice(@PathParam("id") Long id, JSONObject body) {
@@ -212,10 +213,9 @@ public class ModelController {
         ModelPriceDO price = parsePriceBody(id, null, body);
         assertNoOverlap(id, null, price);
         modelPriceMapper.insert(price);
-        triggerReload();
 
         JSONObject response = priceJson(price);
-        response.put("message", "单价区间已创建，估算立即生效");
+        response.put("message", "单价区间已创建");
         return response;
     }
 
@@ -231,10 +231,9 @@ public class ModelController {
         ModelPriceDO price = parsePriceBody(existing.getModelId(), priceId, body);
         assertNoOverlap(existing.getModelId(), priceId, price);
         modelPriceMapper.update(price);
-        triggerReload();
 
         JSONObject response = priceJson(price);
-        response.put("message", "单价区间已更新，估算立即生效");
+        response.put("message", "单价区间已更新");
         return response;
     }
 
@@ -248,7 +247,6 @@ public class ModelController {
             throw new HttpException(HttpStatus.NOT_FOUND, "单价区间不存在: " + priceId);
         }
         modelPriceMapper.deleteById(priceId);
-        triggerReload();
         JSONObject response = new JSONObject();
         response.put("message", "单价区间已删除");
         return response;

@@ -34,9 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * {@code router} 是 volatile：换代时重新 build 一个 Router 整体替换，在途请求持旧
  * 引用收尾。装配顺序契约：order=120 在 config(0)/forwarder(50)/registry(100) 之后，
- * postConstruct 里读到的配置必然已装载；框架的 router 注册阶段先于 postConstruct，
- * 数据面入口（{@code DataPlaneController.dataPlane()}）每次回调读 {@link #router()}，
- * 那时本表必然已初始化。
+ * postConstruct 里读到的配置必然已装载；且容器的 postConstruct 阶段整体先于路由
+ * 注册阶段（controller 单元默认 order=127，晚于本 Bean）——数据面入口
+ * （{@code DataPlaneController.dataPlane()}）注册时本表必然已初始化。
  */
 @Bean(value = "routerTable", order = 120)
 public final class RouterTable {

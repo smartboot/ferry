@@ -36,9 +36,6 @@ import java.util.Map;
 public final class ConfigBridge {
     private final SqlSessionFactory sqlSessionFactory;
 
-    /** 与 ModelPrices.SEP 同一不可见分隔符（维度拼接约定） */
-    private static final String PRICE_SEP = "\u0001";
-
     public ConfigBridge(SqlSessionFactory sqlSessionFactory) {
         this.sqlSessionFactory = sqlSessionFactory;
     }
@@ -290,65 +287,11 @@ public final class ConfigBridge {
     }
 
     /**
-     * 从 models 目录表构建单价快照（供应商名 × 上游模型名 → 每百万 token 单价）。
-     * 未定价（价格为 null）的条目不入表；非 active 状态同样跳过。
-     * 供 {@code ModelPrices.replace} 整体换代——成本估算旁路使用。
-     */
-    public java.util.Map<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>> loadModelPrices() {
-        migrateLegacyModelPrices();
-        Map<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>> prices =
-                new LinkedHashMap<String, java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price>>();
-        try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            ProviderMapper providerMapper = session.getMapper(ProviderMapper.class);
-            ModelMapper modelMapper = session.getMapper(ModelMapper.class);
-            ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
-            Map<Long, String> providerNameById = new HashMap<Long, String>();
-            for (ModelPriceDO p : priceMapper.selectAll()) {
-                if (p.getInputPrice() == null || p.getOutputPrice() == null) {
-                    continue; // 输入/输出价缺一 = 该区间未定价
-                }
-                ModelDO model = modelMapper.selectById(p.getModelId());
-                if (model == null || !"active".equals(model.getStatus())) {
-                    continue;
-                }
-                String providerName = providerNameById.get(model.getProviderId());
-                if (providerName == null) {
-                    ProviderDO provider = providerMapper.selectById(model.getProviderId());
-                    if (provider == null) {
-                        continue;
-                    }
-                    providerName = provider.getName();
-                    providerNameById.put(model.getProviderId(), providerName);
-                }
-                String currency = p.getCurrency() == null || p.getCurrency().trim().isEmpty()
-                        ? "CNY" : p.getCurrency().trim();
-                String key = providerName + PRICE_SEP + model.getName();
-                java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price> versions = prices.get(key);
-                if (versions == null) {
-                    versions = new ArrayList<tech.smartboot.ferry.metrics.ModelPrices.Price>();
-                    prices.put(key, versions);
-                }
-                versions.add(new tech.smartboot.ferry.metrics.ModelPrices.Price(
-                        p.getInputPrice().doubleValue(), p.getOutputPrice().doubleValue(),
-                        p.getCacheWritePrice() == null ? null : p.getCacheWritePrice().doubleValue(),
-                        p.getCacheReadPrice() == null ? null : p.getCacheReadPrice().doubleValue(),
-                        currency,
-                        safeMillis(p.getEffectiveFrom(), Long.MIN_VALUE),
-                        p.getEffectiveTo() == null ? null : safeMillis(p.getEffectiveTo(), Long.MAX_VALUE)));
-            }
-            // 保证升序（价格表读取按 model 排序，这里再按 from 全局保证）
-            for (java.util.List<tech.smartboot.ferry.metrics.ModelPrices.Price> versions : prices.values()) {
-                java.util.Collections.sort(versions, (a, b) -> Long.compare(a.fromMillis, b.fromMillis));
-            }
-        }
-        return prices;
-    }
-
-    /**
-     * 配置表指纹：七张配置表的行数 + 各行 created_at/updated_at 最大值拼接。
+     * 配置表指纹：六张配置表的行数 + 各行 created_at/updated_at 最大值拼接。
      * 供 {@code ConfigRefresher} 的定时轮询做变更检测（多实例共享 DB 时，
      * 任何实例的写操作都会改变指纹，其余实例据此感知）。api_keys / gateway_instances
-     * 不在内——消费者鉴权逐请求查库天然实时，实例纳管数据不参与数据面路由。
+     * 不在内——消费者鉴权逐请求查库天然实时，实例纳管数据不参与数据面路由；
+     * model_prices 也不在内——单价是费用聚合的原料，不影响数据面运行时。
      * <p>
      * 查询失败抛 RuntimeException（调用方跳过本轮轮询，下轮重试）。
      */
@@ -357,7 +300,6 @@ public final class ConfigBridge {
         String[][] tables = {
                 {"providers", "created_at", "updated_at"},
                 {"models", "created_at", "updated_at"},
-                {"model_prices", "created_at", null},
                 {"model_apis", "created_at", "updated_at"},
                 {"api_models", "created_at", "updated_at"},
                 {"route_strategies", "created_at", null},
@@ -389,42 +331,5 @@ public final class ConfigBridge {
             }
         }
         return fingerprint.toString();
-    }
-
-    /**
-     * 旧口径一次性迁移：models.input_price 等列（前一版本写入的）转成
-     * model_prices 的开放区间行。幂等：model_prices 已有该模型的行即跳过。
-     * 迁移后旧列不再读取（保留列本身，便于回滚查看）。
-     */
-    /** 时间转 millis 的防御封装：极端值（OffsetDateTime.MIN/MAX 一类）落到哨兵，不抛溢出 */
-    private static long safeMillis(java.time.OffsetDateTime time, long sentinel) {
-        try {
-            return time.toInstant().toEpochMilli();
-        } catch (ArithmeticException e) {
-            return sentinel;
-        }
-    }
-
-    private void migrateLegacyModelPrices() {
-        try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            ModelMapper modelMapper = session.getMapper(ModelMapper.class);
-            ModelPriceMapper priceMapper = session.getMapper(ModelPriceMapper.class);
-            for (ModelDO m : modelMapper.selectAll()) {
-                if (m.getInputPrice() == null || m.getOutputPrice() == null) {
-                    continue;
-                }
-                if (priceMapper.countByModel(m.getId()) > 0) {
-                    continue;
-                }
-                priceMapper.insert(new ModelPriceDO(m.getId(), m.getInputPrice(), m.getOutputPrice(),
-                        null, null,
-                        m.getCurrency() == null || m.getCurrency().trim().isEmpty() ? "CNY" : m.getCurrency().trim(),
-                        // epoch 起点作为"自古生效"的哨兵（OffsetDateTime.MIN 转 millis 会溢出）
-                        java.time.OffsetDateTime.ofInstant(java.time.Instant.EPOCH, java.time.ZoneOffset.UTC),
-                        null));
-            }
-        } catch (RuntimeException e) {
-            // 迁移失败不阻断启动：估算退化为"未定价"，价格可在管理台重新录入
-        }
     }
 }
