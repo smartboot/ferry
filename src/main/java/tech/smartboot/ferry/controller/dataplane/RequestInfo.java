@@ -4,7 +4,7 @@
  *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
-package tech.smartboot.ferry.forward;
+package tech.smartboot.ferry.controller.dataplane;
 
 /**
  * 一次转发的请求级元信息，由入口层（ModelApiHandler）产生，随请求贯穿转发层：

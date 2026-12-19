@@ -14,7 +14,6 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.forward.Forwarder;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.protocol.Protocol;

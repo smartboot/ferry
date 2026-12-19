@@ -16,10 +16,10 @@ import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.RouterHandler;
+import tech.smartboot.ferry.config.FallbackConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
+import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.forward.Forwarder;
-import tech.smartboot.ferry.forward.RequestInfo;
 import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
@@ -32,12 +32,18 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 一个模型 API 内的协议入口：鉴权、端点分发和请求体解析；模型路由交给
- * {@link RoutePlanner}，执行与上游转发交给 {@link Forwarder}。
+ * 一个模型 API 内的协议入口：鉴权、端点分发、请求体解析与模型路由
+ * （公开模型名 → 有序候选链：按权重选主候选、其余按权重降序、追加去重后的
+ * 显式 fallback——纯配置决策，不触碰网络）；执行与上游转发交给 {@link Forwarder}。
  * <p>
  * 入口协议决定端点集合：openai（chat/completions、completions、embeddings、models）
  * 或 anthropic（messages、models）。鉴权统一走 {@code Authorization: Bearer}——
@@ -55,7 +61,6 @@ final class ModelApiHandler implements RouterHandler {
 
     private final Forwarder forwarder;
     private final ModelApiConfig api;
-    private final RoutePlanner routePlanner;
     /**
      * 消费者鉴权（RouterTable 注入的 mapper bean）：逐请求查 api_keys 表——
      * 创建/禁用/吊销/过期实时生效，无需热更新配合。代价是每次鉴权两次 DB 查询
@@ -75,7 +80,6 @@ final class ModelApiHandler implements RouterHandler {
                     ApiKeyGrantMapper apiKeyGrantMapper) {
         this.forwarder = forwarder;
         this.api = api;
-        this.routePlanner = new RoutePlanner(api);
         this.apiKeyMapper = apiKeyMapper;
         this.apiKeyGrantMapper = apiKeyGrantMapper;
     }
@@ -249,7 +253,7 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
 
-        List<RouteStrategy> candidates = routePlanner.plan(model.trim());
+        List<RouteStrategy> candidates = planCandidates(model.trim());
         if (candidates.isEmpty()) {
             Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
                     "invalid_request_error", "model_not_found");
@@ -260,6 +264,76 @@ final class ModelApiHandler implements RouterHandler {
         forwarder.forward(request, future, candidates, payload,
                 new RequestInfo(api.name(), model.trim(), clientKeyHash(request),
                         api.protocol(), endpointOf(request)));
+    }
+
+    // ------------------------------------------------------------------ 模型路由（原 RoutePlanner，纯配置决策）
+
+    /**
+     * 把公开模型名解析为不可变的有序候选计划：按权重选主候选、其余按权重降序排列，
+     * 再追加去重后的显式 fallback。不触碰网络与运行时 Provider 资源
+     * （{@code ModelApiConfig} 与 {@code RouteStrategy} 均为不可变快照值对象）。
+     * <p>
+     * 与两个"路由"概念区分：feat 的 {@code Router} 是 HTTP 路径表，{@link RouterTable}
+     * 负责持有与换代那张表；这里做的是模型 → 候选链的规划。
+     */
+    private List<RouteStrategy> planCandidates(String requestModel) {
+        ModelConfig model = api.model(requestModel);
+        if (model == null) {
+            return Collections.emptyList();
+        }
+
+        List<RouteStrategy> strategies = new ArrayList<RouteStrategy>(model.variants());
+
+        // Choose one weighted primary; order remaining variants by descending weight.
+        RouteStrategy primary = pickByWeight(strategies);
+        strategies.remove(primary);
+        strategies.sort((a, b) -> Integer.compare(b.weight(), a.weight()));
+        strategies.add(0, primary);
+
+        // Explicit fallbacks follow model variants in configuration order.
+        Set<String> seen = new HashSet<String>();
+        for (RouteStrategy strategy : strategies) {
+            seen.add(candidateKey(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel)));
+        }
+        for (FallbackConfig fallback : api.fallback()) {
+            String upstreamModel = normalizeModel(fallback.model(), requestModel);
+            if (seen.add(candidateKey(fallback.provider(), upstreamModel))) {
+                strategies.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
+            }
+        }
+
+        List<RouteStrategy> candidates = new ArrayList<RouteStrategy>(strategies.size());
+        for (RouteStrategy strategy : strategies) {
+            candidates.add(new RouteStrategy(strategy.provider(),
+                    normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
+        }
+        return Collections.unmodifiableList(candidates);
+    }
+
+    private static String normalizeModel(String configuredModel, String requestModel) {
+        return configuredModel == null || configuredModel.trim().isEmpty() ? requestModel : configuredModel;
+    }
+
+    private static String candidateKey(String provider, String model) {
+        return provider.length() + ":" + provider + model;
+    }
+
+    private static RouteStrategy pickByWeight(List<RouteStrategy> strategies) {
+        long total = 0;
+        for (RouteStrategy strategy : strategies) {
+            total += Math.max(0, strategy.weight());
+        }
+        if (total <= 0) {
+            return strategies.get(0);
+        }
+        long hit = ThreadLocalRandom.current().nextLong(total);
+        for (RouteStrategy strategy : strategies) {
+            hit -= Math.max(0, strategy.weight());
+            if (hit < 0) {
+                return strategy;
+            }
+        }
+        return strategies.get(0);
     }
 
     /**
