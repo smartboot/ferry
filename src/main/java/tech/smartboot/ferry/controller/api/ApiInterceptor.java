@@ -16,7 +16,7 @@ import tech.smartboot.feat.core.common.exception.HttpException;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Interceptor;
-import tech.smartboot.ferry.admin.GatewayProber;
+import tech.smartboot.ferry.controller.admin.GatewayProber;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 import tech.smartboot.ferry.security.AdminAuth;
 

@@ -10,7 +10,6 @@ import tech.smartboot.feat.cloud.annotation.Param;
 import tech.smartboot.feat.cloud.annotation.PathParam;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.ferry.admin.GatewayProber;
 import tech.smartboot.ferry.security.Crypto;
 import tech.smartboot.ferry.persistence.entity.GatewayInstanceDO;
 import tech.smartboot.ferry.persistence.mapper.GatewayInstanceMapper;
