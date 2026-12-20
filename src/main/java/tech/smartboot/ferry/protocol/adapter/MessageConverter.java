@@ -6,8 +6,12 @@
 
 package tech.smartboot.ferry.protocol.adapter;
 
+import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
+import tech.smartboot.ferry.protocol.Protocol;
+
+import java.nio.charset.Charset;
 
 /**
  * Anthropic Messages ↔ OpenAI Chat Completions 的语义转换（非流式部分）。
@@ -26,6 +30,7 @@ import com.alibaba.fastjson2.JSONObject;
 public final class MessageConverter {
     /** OpenAI 客户端请求没有 max_tokens 时给 Anthropic 的兜底值（Anthropic 必填）。 */
     public static final int DEFAULT_MAX_TOKENS = 4096;
+    private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private MessageConverter() {
     }
@@ -270,6 +275,71 @@ public final class MessageConverter {
         openaiUsage.put("total_tokens", input + output);
         openai.put("usage", openaiUsage);
         return openai;
+    }
+
+    // ------------------------------------------------------------------ 非流式整体转换（转发层入口）
+
+    /**
+     * 跨协议的非流式响应整体转换。2xx → 语义转换（转不动抛 {@link ConversionException}，
+     * 交由转发层切换候选）；非 2xx → 错误结构包装（openai 形态 {@code {"error":{...}}} ↔
+     * anthropic 形态 {@code {"type":"error",...}}），尽力而为、永不抛——错误体原样给
+     * 出去至少状态码是对的。body 不是合法 JSON 时原样返回（保留上游的原始字节）。
+     *
+     * @param publicModel 回给客户端的公开模型名（填进响应的 model 字段）
+     */
+    public static byte[] convertResponse(String publicModel, String upstreamProtocol, byte[] body, int status)
+            throws ConversionException {
+        if (body.length == 0) {
+            return body;
+        }
+        JSONObject parsed;
+        try {
+            parsed = JSON.parseObject(new String(body, UTF8));
+        } catch (RuntimeException e) {
+            parsed = null;
+        }
+        if (parsed == null) {
+            return body;
+        }
+        boolean anthropicUpstream = Protocol.isAnthropic(upstreamProtocol);
+        if (status < 200 || status >= 300) {
+            JSONObject converted = convertErrorShape(parsed, anthropicUpstream);
+            return converted == null ? body : converted.toJSONString().getBytes(UTF8);
+        }
+        if (anthropicUpstream) {
+            return openAiResponseFromAnthropic(parsed, publicModel).toJSONString().getBytes(UTF8);
+        }
+        return anthropicResponseFromOpenAi(parsed, publicModel).toJSONString().getBytes(UTF8);
+    }
+
+    /**
+     * 错误结构包装：openai 形态 {"error":{...}} ↔ anthropic 形态 {"type":"error","error":{...}}。
+     * 结构对不上返回 null（调用方回退为原样透传）。
+     */
+    private static JSONObject convertErrorShape(JSONObject upstreamBody, boolean anthropicUpstream) {
+        try {
+            if (anthropicUpstream) {
+                // anthropic 上游错误 → openai 客户端
+                JSONObject error = upstreamBody.getJSONObject("error");
+                if (error == null || !upstreamBody.containsKey("error")) {
+                    return null;
+                }
+                JSONObject converted = new JSONObject();
+                converted.put("error", error);
+                return converted;
+            }
+            // openai 上游错误 → anthropic 客户端
+            JSONObject error = upstreamBody.getJSONObject("error");
+            if (error == null) {
+                return null;
+            }
+            JSONObject converted = new JSONObject();
+            converted.put("type", "error");
+            converted.put("error", error);
+            return converted;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ 映射表

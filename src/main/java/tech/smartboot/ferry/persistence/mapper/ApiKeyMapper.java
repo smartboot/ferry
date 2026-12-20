@@ -67,8 +67,13 @@ public interface ApiKeyMapper {
     @Update("UPDATE api_keys SET api_id = #{apiId} WHERE id = #{id}")
     int updateApiId(@Param("id") Long id, @Param("apiId") Long apiId);
 
-    @Update("UPDATE api_keys SET last_used_at = now() WHERE id = #{id}")
-    int touchLastUsed(@Param("id") Long id);
+    /**
+     * 刷新最近使用时间（条件写：距上次刷新不足 threshold 才落库——
+     * 管理页展示是分钟级精度，不值得每请求一条 UPDATE 占 H2 写锁）。
+     */
+    @Update("UPDATE api_keys SET last_used_at = now() WHERE id = #{id}"
+            + " AND (last_used_at IS NULL OR last_used_at < #{threshold})")
+    int touchLastUsed(@Param("id") Long id, @Param("threshold") java.time.OffsetDateTime threshold);
 
     @Delete("DELETE FROM api_keys WHERE id = #{id}")
     int deleteById(@Param("id") Long id);

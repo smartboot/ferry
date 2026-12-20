@@ -91,48 +91,41 @@ public final class UsageMetrics {
     }
 
     /**
-     * 终态。status 是客户端最终收到的状态码（上游成功回包时是上游状态码，降级耗尽是网关自己的 502/503）。
-     * finalService 为 null 表示一个候选都没连上（归到保留行 {@link #GATEWAY_ROW}）。
-     * tokens 仅在解析到 usage 时非 null。
+     * 终态。{@code outcome.status} 是客户端最终收到的状态码（上游成功回包时是上游状态码，
+     * 降级耗尽是网关自己的 502/503）；token 仅在解析到 usage 时非 null。
      */
-    public void requestCompleted(String api, String model, String keyHash, String finalService,
-                                 String upstreamModel, int status, long durationMs, Long firstByteMs,
-                                 long bytesOut, Long promptTokens, Long completionTokens,
-                                 long cacheWriteTokens, long cacheReadTokens) {
+    public void requestCompleted(RequestOutcome outcome) {
         inFlight.decrementAndGet();
-        minuteBuckets.record(status, Math.max(0, durationMs));
-        UsageStat stat = routeStat(api, model, finalService == null ? GATEWAY_ROW : finalService);
+        minuteBuckets.record(outcome.status, Math.max(0, outcome.durationMs));
+        String service = outcome.service == null ? GATEWAY_ROW : outcome.service;
+        UsageStat stat = routeStat(outcome.api, outcome.model, service);
         stat.requests.incrementAndGet();
-        if (status >= 200 && status < 300) {
+        if (outcome.status >= 200 && outcome.status < 300) {
             stat.success.incrementAndGet();
         } else {
             stat.failed.incrementAndGet();
-            keyStat(api, keyHash).failed.incrementAndGet();
+            keyStat(outcome.api, outcome.keyHash).failed.incrementAndGet();
         }
-        long duration = Math.max(0, durationMs);
+        long duration = Math.max(0, outcome.durationMs);
         stat.durationSumMs.addAndGet(duration);
         stat.durationCount.incrementAndGet();
         stat.durationMaxMs.accumulateAndGet(duration, Math::max);
-        if (firstByteMs != null) {
-            long firstByte = Math.max(0, firstByteMs);
+        if (outcome.firstByteMs != null) {
+            long firstByte = Math.max(0, outcome.firstByteMs);
             stat.firstByteSumMs.addAndGet(firstByte);
             stat.firstByteCount.incrementAndGet();
         }
-        stat.bytesOut.addAndGet(Math.max(0, bytesOut));
-        if (promptTokens != null && completionTokens != null) {
+        stat.bytesOut.addAndGet(Math.max(0, outcome.bytesOut));
+        if (outcome.promptTokens != null && outcome.completionTokens != null) {
             stat.withUsage.incrementAndGet();
-            stat.promptTokens.addAndGet(Math.max(0, promptTokens));
-            stat.completionTokens.addAndGet(Math.max(0, completionTokens));
-            stat.cacheWriteTokens.addAndGet(Math.max(0, cacheWriteTokens));
-            stat.cacheReadTokens.addAndGet(Math.max(0, cacheReadTokens));
+            stat.promptTokens.addAndGet(Math.max(0, outcome.promptTokens));
+            stat.completionTokens.addAndGet(Math.max(0, outcome.completionTokens));
+            stat.cacheWriteTokens.addAndGet(Math.max(0, outcome.cacheWriteTokens));
+            stat.cacheReadTokens.addAndGet(Math.max(0, outcome.cacheReadTokens));
         }
         // token 四元组原样入明细——费用不在这里算：单价是费用聚合任务的原料，
         // 由定时任务结合 model_prices 对已记录的 token 用量事后聚合（见 docs 规划）。
-        requestLog.record(api, model, keyHash,
-                finalService == null ? GATEWAY_ROW : finalService,
-                upstreamModel == null ? "" : upstreamModel,
-                status, duration, promptTokens, completionTokens,
-                cacheWriteTokens, cacheReadTokens);
+        requestLog.record(outcome);
     }
 
     // ------------------------------------------------------------------ 视图
@@ -450,12 +443,8 @@ public final class UsageMetrics {
             this.slots = new AtomicReferenceArray<Entry>(capacity);
         }
 
-        void record(String api, String model, String keyHash, String service, String upstreamModel,
-                    int status, long durationMs, Long promptTokens, Long completionTokens,
-                    long cacheWriteTokens, long cacheReadTokens) {
-            Entry entry = new Entry(System.currentTimeMillis(), api, model, keyHash, service,
-                    upstreamModel, status, durationMs, promptTokens, completionTokens,
-                    cacheWriteTokens, cacheReadTokens);
+        void record(RequestOutcome outcome) {
+            Entry entry = new Entry(System.currentTimeMillis(), outcome);
             long seq = sequence.incrementAndGet();
             slots.set((int) (seq % slots.length()), entry);
         }
@@ -478,7 +467,7 @@ public final class UsageMetrics {
         }
     }
 
-    /** 一条请求明细（写后不可变）。 */
+    /** 一条请求明细（写后不可变，字段来自终态快照）。 */
     static final class Entry {
         final long timestamp;
         final String api;
@@ -494,21 +483,19 @@ public final class UsageMetrics {
         final long cacheWriteTokens;
         final long cacheReadTokens;
 
-        Entry(long timestamp, String api, String model, String keyHash, String service,
-              String upstreamModel, int status, long durationMs, Long promptTokens,
-              Long completionTokens, long cacheWriteTokens, long cacheReadTokens) {
+        Entry(long timestamp, RequestOutcome outcome) {
             this.timestamp = timestamp;
-            this.api = api;
-            this.model = model;
-            this.keyHash = keyHash;
-            this.service = service;
-            this.upstreamModel = upstreamModel;
-            this.status = status;
-            this.durationMs = durationMs;
-            this.promptTokens = promptTokens;
-            this.completionTokens = completionTokens;
-            this.cacheWriteTokens = cacheWriteTokens;
-            this.cacheReadTokens = cacheReadTokens;
+            this.api = outcome.api;
+            this.model = outcome.model;
+            this.keyHash = outcome.keyHash;
+            this.service = outcome.service == null ? GATEWAY_ROW : outcome.service;
+            this.upstreamModel = outcome.upstreamModel == null ? "" : outcome.upstreamModel;
+            this.status = outcome.status;
+            this.durationMs = outcome.durationMs;
+            this.promptTokens = outcome.promptTokens;
+            this.completionTokens = outcome.completionTokens;
+            this.cacheWriteTokens = outcome.cacheWriteTokens;
+            this.cacheReadTokens = outcome.cacheReadTokens;
         }
 
         JSONObject toJson() {

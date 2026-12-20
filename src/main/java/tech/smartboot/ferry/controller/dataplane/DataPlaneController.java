@@ -14,7 +14,8 @@ import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.core.server.handler.HttpStaticResourceHandler;
+import tech.smartboot.feat.core.common.logging.Logger;
+import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
@@ -24,12 +25,10 @@ import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
 import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.protocol.Protocol;
-import tech.smartboot.ferry.protocol.Responder;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicLong;
 
 
 /**
@@ -54,6 +53,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * 配置写后下一个请求即走新表。重建失败（如入口路径冲突漏过了落库校验）保持旧表
  * 继续服务并打日志，同一代不重试——避免每请求重建风暴。
  * <p>
+ * 路由表内容：model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
+ * → ModelApiHandler，尾挂 {@code /*} → {@link StaticAssetsHandler}（管理台静态资源
+ * 与兜底 404）。
+ * <p>
  * 装配时序：Controller 单元默认 order=127（{@code Byte.MAX_VALUE}），容器全部
  * {@code @Autowired} → 全部 postConstruct（order 升序）→ 全部路由注册——本类
  * {@code @PostConstruct} 运行时 config(0)/forwarder(50)/registry(100) 均已就绪，
@@ -62,10 +65,7 @@ import java.util.concurrent.atomic.AtomicLong;
 @Controller
 public class DataPlaneController {
 
-    /** openai 协议的默认路由（挂在 base-path 之后），与 ModelApiHandler 的端点分发一致。 */
-    private static final String[] OPENAI_ENDPOINTS = {"/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/models"};
-    /** anthropic 协议的默认路由。 */
-    private static final String[] ANTHROPIC_ENDPOINTS = {"/v1/messages", "/v1/models"};
+    private static final Logger LOGGER = LoggerFactory.getLogger(DataPlaneController.class);
 
     /** 配置中心：当前快照与配置代数的唯一来源（装载、30s 轮询、CRUD 即时触发都在它） */
     @Autowired
@@ -192,9 +192,7 @@ public class DataPlaneController {
                         // 重建失败保持旧表继续服务；同代不重试（避免每请求重建风暴），
                         // 下一次配置变更（新代数）恢复尝试。错误 loudly 落日志。
                         failedGeneration = current;
-                        tech.smartboot.feat.core.common.logging.Logger logger =
-                                tech.smartboot.feat.core.common.logging.LoggerFactory.getLogger(DataPlaneController.class);
-                        logger.warn("路由表重建失败（保持旧表）: " + error);
+                        LOGGER.warn("路由表重建失败（保持旧表）: " + error);
                     }
                 }
             }
@@ -212,103 +210,24 @@ public class DataPlaneController {
     }
 
     /**
-     * 数据面路由表：model-apis 的 base-path + 协议端点 -> ModelApiHandler，尾挂
-     * {@code /*} 兜底 404。
+     * 数据面路由表：model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
+     * → ModelApiHandler，尾挂 {@code /*} 兜底（静态资源 → 404）。
+     * ModelApiHandler 的 created_at 用配置装载时刻（ConfigCenter 持有），路由表
+     * 重建不刷新它——anthropic /v1/models 的列表稳定性以配置换代为准。
      */
     private Router build(FerryConfig config) {
         Router table = new Router();
+        long loadedAtMillis = configCenter.loadedAtMillis();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper, apiKeyGrantMapper);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper,
+                    apiKeyGrantMapper, loadedAtMillis);
             String prefix = api.basePath();
-            String[] endpoints = Protocol.isAnthropic(api.protocol())
-                    ? ANTHROPIC_ENDPOINTS : OPENAI_ENDPOINTS;
-            for (String endpoint : endpoints) {
+            for (String endpoint : Protocol.clientEndpoints(api.protocol())) {
                 table.route(prefix + endpoint, handler);
             }
         }
-        table.route("/*", notFoundHandler());
+        table.route("/*", new StaticAssetsHandler());
         return table;
-    }
-
-    /**
-     * 兜底 404——但在回 404 之前先看 {@code classpath:static} 里有没有对应资源：
-     * 前端管理台的构建产物打进 JAR 后由这里服务（单 JAR 交付形态）。
-     * <p>
-     * 数据面路由（base-path + 协议端点）永远优先于静态资源——管理台资源名
-     * 与 {@code /v1/*} 形态天然不重叠，但入口配置是用户数据，不能反过来让静态资源
-     * 抢占数据面路径。用 Feat Core 的 {@link HttpStaticResourceHandler}（classpath 分支）：
-     * 内容类型、gzip 协商、路径穿越防护都是它的职责，这里只做存在性探测与委托。
-     * 资源不存在（含打包时未带前端的发布形态）则保持原 404 行为不变。
-     */
-    private static RouterHandler notFoundHandler() {
-        return new RouterHandler() {
-            private final HttpStaticResourceHandler staticHandler = new HttpStaticResourceHandler(
-                    opt -> opt.baseDir("classpath:static"));
-
-            @Override
-            public void onHeaderComplete(HttpEndpoint request) throws IOException {
-                if (serveStatic(request)) {
-                    return;
-                }
-                Responder.error(request, 404, "unknown path: " + request.getRequestURI(),
-                        "invalid_request_error", "not_found");
-            }
-
-            @Override
-            public void handle(Context ctx) {
-            }
-
-            @Override
-            public void handle(Context ctx, CompletableFuture<Void> future) {
-                future.complete(null);
-            }
-
-            @Override
-            public void onClose(HttpEndpoint request) {
-            }
-
-            /**
-             * 命中静态资源时开始响应并返回 true。只接受 GET/HEAD（静态语义）。
-             * 探测与 {@code HttpStaticResourceHandler#handleClassPath} 同一口径：
-             * 它的 classPath 是 "static"（无斜杠），拼接收<b>带前导斜杠的 URI</b>；
-             * "/" 回落 index.html、无扩展名回落 .html。
-             */
-            private boolean serveStatic(HttpEndpoint request) {
-                String method = request.getMethod();
-                if (!"GET".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
-                    return false;
-                }
-                String uri = request.getRequestURI();
-                if (uri.indexOf("..") >= 0) {
-                    // 穿越形态直接按数据面 404 处理（handleClassPath 也会拦，这里省一次委托）
-                    return false;
-                }
-                if (uri.isEmpty() || "/".equals(uri)) {
-                    // 根路径映射到入口页；不能把 "/" 原样交给 handleClassPath——
-                    // jar 里 "static/" 目录本身是个可命中资源，会以 0 字节 octet-stream 落盘
-                    uri = "/index.html";
-                }
-                ClassLoader loader = HttpStaticResourceHandler.class.getClassLoader();
-                if (loader.getResource("static" + uri) == null) {
-                    String fallback = uri.lastIndexOf('.') <= uri.lastIndexOf('/')
-                            ? "static" + uri + ".html" : null;
-                    if (fallback == null || loader.getResource(fallback) == null) {
-                        return false;
-                    }
-                }
-                // index.html 必须每次回源校验（hash 化的 assets 可以永久缓存）
-                if (uri.endsWith("index.html")) {
-                    request.getResponse().setHeader("Cache-Control", "no-cache, must-revalidate");
-                }
-                try {
-                    staticHandler.handleClassPath(request, new CompletableFuture<Void>(), uri);
-                    return true;
-                } catch (Throwable error) {
-                    // 静态服务失败回退 404：管理台是旁路，不拖垮数据面错误语义
-                    return false;
-                }
-            }
-        };
     }
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）

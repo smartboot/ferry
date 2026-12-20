@@ -11,6 +11,8 @@ import tech.smartboot.feat.cloud.annotation.Autowired;
 import tech.smartboot.feat.cloud.annotation.Bean;
 import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.PreDestroy;
+import tech.smartboot.feat.core.common.logging.Logger;
+import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.ferry.config.AdminConfig;
 import tech.smartboot.ferry.config.ConfigException;
 import tech.smartboot.ferry.config.ConfigLoader;
@@ -64,6 +66,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Bean(value = "configCenter", order = 1)
 public final class ConfigCenter {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ConfigCenter.class);
+
     /** 装配目标：order=0 创建的空快照，本 Bean 在 postConstruct 里完成装填（ProviderRegistry 读它建初始连接池） */
     @Autowired
     private FerryConfig config;
@@ -85,6 +89,8 @@ public final class ConfigCenter {
     private volatile FerryConfig current;
     /** 配置换代计数（reload 成功后递增；路由层据此重建路由表）。初始 0 = 启动装配的那一代 */
     private volatile long generation;
+    /** 当前快照装载时刻（路由表构建 ModelApiHandler 时作为 anthropic /v1/models 的 created_at）。 */
+    private volatile long loadedAtMillis;
     /** 上轮指纹：启动装载后即取基线（外部变更下一轮就会被看见） */
     private volatile String lastFingerprint;
 
@@ -106,6 +112,7 @@ public final class ConfigCenter {
         FerryConfig loaded = bridge.loadFromDb(admin);
         config.load(loaded.services(), loaded.modelApis(), loaded.admin());
         this.current = loaded;
+        this.loadedAtMillis = System.currentTimeMillis();
         this.lastFingerprint = bridge.configFingerprint();
         startScheduler();
         printSummary();
@@ -132,6 +139,15 @@ public final class ConfigCenter {
     }
 
     /**
+     * 当前快照的装载时刻——anthropic /v1/models 的 created_at 以它为准（模型目录
+     * 没有创建时间元数据，用"这份目录开始被服务的时间"做诚实值；配置换代即刷新，
+     * 路由表重建不刷新）。
+     */
+    public long loadedAtMillis() {
+        return loadedAtMillis;
+    }
+
+    /**
      * 从 DB 重载配置并原子替换运行时快照（CRUD Controller 的即时触发入口，公开；
      * 30s 轮询收敛到同一方法）。
      * <p>
@@ -146,6 +162,7 @@ public final class ConfigCenter {
         FerryConfig fresh = bridge.loadFromDb(admin);
         providerRegistry.reload(fresh);
         this.current = fresh;
+        this.loadedAtMillis = System.currentTimeMillis();
         this.generation++;
     }
 
@@ -186,8 +203,6 @@ public final class ConfigCenter {
             pollDatabase();
         } catch (Throwable e) {
             // 落日志而不上抛
-            tech.smartboot.feat.core.common.logging.Logger LOGGER =
-                    tech.smartboot.feat.core.common.logging.LoggerFactory.getLogger(ConfigCenter.class);
             LOGGER.warn("config poll round failed: " + e);
         }
     }

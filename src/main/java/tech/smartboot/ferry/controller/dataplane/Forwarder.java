@@ -18,12 +18,15 @@ import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.ferry.config.RouteStrategy;
+import tech.smartboot.ferry.metrics.RequestOutcome;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.protocol.Protocol;
+import tech.smartboot.ferry.protocol.Responder;
 import tech.smartboot.ferry.protocol.Wire;
 import tech.smartboot.ferry.protocol.adapter.ConversionException;
 import tech.smartboot.ferry.protocol.adapter.MessageConverter;
 import tech.smartboot.ferry.protocol.adapter.StreamRelay;
+import tech.smartboot.ferry.protocol.adapter.UsageJson;
 import tech.smartboot.ferry.provider.ProviderConnection;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
@@ -41,28 +44,28 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Executes an ordered list of provider candidates. The execution layer owns retries,
  * response relay, cancellation and per-request cleanup; it does not decide routes.
  * <p>
- * 协议接线按<b>每个候选</b>计算（ADR-010）：客户端协议与候选上游协议相同 → 字节透传；
- * 不同 → 请求体经 {@link MessageConverter} 转换、响应经它（非流式）或 {@link StreamRelay}
- * （流式）转换。流式路径统一走 StreamRelay——透传方向它只做旁路解析（[DONE] / message_stop
- * / usage），转换方向逐事件翻译。
+ * 每次候选尝试的状态与回调收在 {@link CandidateAttempt}（内部类）：头回调决定
+ * 切换还是收流，body 回调按流式（{@code streamBody}，StreamRelay 逐段翻译/旁路）
+ * 或缓冲（{@code bufferBody}，收完再整体转换）两路走。跨协议的形状转换在
+ * {@code protocol.adapter}（MessageConverter / UsageJson / Responder），本类只做编排。
  * <p>
  * Bean order is lower than {@code ProviderRegistry} so that on shutdown this layer
  * cancels in-flight work before upstream HttpClients are closed.
  * <p>
  * 计量与访问日志在这里收口：每个请求恰好一条终态记录（指标 + 一行访问日志），
- * 终态信息由 {@link ForwardContext} 承载。
+ * 终态信息由 {@link ForwardContext} 承载、以 {@link RequestOutcome} 快照交给指标。
  */
 @Bean(value = "forwarder", order = 50)
 public final class Forwarder {
     private static final Logger LOGGER = LoggerFactory.getLogger(Forwarder.class);
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int MAX_RELAY_BODY = 16 * 1024 * 1024;
-    private static final byte[] USAGE_NEEDLE = "\"usage\"".getBytes(Charset.forName("UTF-8"));
     /** 客户端主动断连的记账状态码（nginx 同款约定：499 = client closed request）。 */
     private static final int CLIENT_CLOSED = 499;
     private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
@@ -119,8 +122,10 @@ public final class Forwarder {
         }
     }
 
-    private void attempt(final ForwardContext ctx, final List<RouteStrategy> candidates, final int index) {
-        final RequestInfo info = ctx.info;
+    /**
+     * 推进到第 index 个候选。索引到尾 = 候选耗尽；候选缺失（配置换代窗口）跳过。
+     */
+    private void attempt(ForwardContext ctx, List<RouteStrategy> candidates, int index) {
         if (ctx.finished.get()) {
             return;
         }
@@ -129,8 +134,8 @@ public final class Forwarder {
             return;
         }
 
-        final RouteStrategy route = candidates.get(index);
-        final ProviderConnection connection = providerRegistry.connection(route.provider());
+        RouteStrategy route = candidates.get(index);
+        ProviderConnection connection = providerRegistry.connection(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
             return;
@@ -146,15 +151,15 @@ public final class Forwarder {
         final int generation = ctx.nextGeneration();
         final boolean streaming = Boolean.TRUE.equals(ctx.payload.getBoolean("stream"));
         final String upstreamProtocol = connection.service().protocol();
-        final boolean cross = Wire.crossProtocol(info.clientProtocol(), upstreamProtocol);
+        final boolean cross = Wire.crossProtocol(ctx.info.clientProtocol(), upstreamProtocol);
 
         // 协议接线与请求体转换都可能明确失败（无对应端点 / 语义不可映射）——
         // 这类失败与上游无关：跳过该候选，全部不可用时回 400 说明原因。
         final String upstreamEndpoint;
         final JSONObject outgoing;
         try {
-            upstreamEndpoint = Wire.upstreamEndpoint(info.clientProtocol(), info.clientEndpoint(), upstreamProtocol);
-            outgoing = outgoingPayload(ctx, info, route, cross);
+            upstreamEndpoint = Wire.upstreamEndpoint(ctx.info.clientProtocol(), ctx.info.clientEndpoint(), upstreamProtocol);
+            outgoing = outgoingPayload(ctx, ctx.info, route, cross);
         } catch (ConversionException e) {
             skipCandidate(ctx, candidates, index, generation, connection, e);
             return;
@@ -164,120 +169,263 @@ public final class Forwarder {
             return;
         }
 
-        final ByteArrayOutputStream buffered = new ByteArrayOutputStream(1024);
-        final StreamRelay relay = streaming
-                ? StreamRelay.create(info.clientProtocol(), upstreamProtocol, info.model())
-                : null;
-        final java.util.concurrent.atomic.AtomicBoolean responseHeadersPrepared =
-                new java.util.concurrent.atomic.AtomicBoolean();
-        HttpRest rest = null;
-        try {
-            final HttpPost post = connection.client(upstreamEndpoint);
-            rest = post.postJson(outgoing)
-                    .onResponseHeader(response -> {
-                        if (!ctx.isCurrent(generation)) {
-                            return;
-                        }
-                        int status = response.statusCode();
-                        if (retryableStatus(status) && index + 1 < candidates.size()) {
-                            LOGGER.info("Upstream " + route.provider() + " returned " + status
-                                    + "; trying next candidate");
-                            recordUpstreamFailure(ctx, route.provider(), true);
-                            ctx.releaseAttempt(connection);
-                            attempt(ctx, candidates, index + 1);
-                            post.close();
-                        }
-                    })
-                    .onResponseBody((response, bytes, end) -> {
-                        if (!ctx.isCurrent(generation)) {
-                            return;
-                        }
-                        try {
-                            if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
-                                if (bytes != null && bytes.length > 0) {
-                                    byte[] out = relay.accept(bytes);
-                                    if (responseHeadersPrepared.compareAndSet(false, true)) {
-                                        prepareDownstreamResponse(ctx, response);
-                                    }
-                                    // A write attempt may commit the response even when it throws.
-                                    ctx.responseStarted = true;
-                                    if (out.length > 0) {
-                                        ctx.bytesOut.addAndGet(out.length);
-                                        ctx.request.getResponse().write(out);
-                                        ctx.request.getResponse().getOutputStream().flush();
-                                    }
-                                }
-                                if (end) {
-                                    if (responseHeadersPrepared.compareAndSet(false, true)) {
-                                        prepareDownstreamResponse(ctx, response);
-                                    }
-                                    byte[] tail = relay.finish();
-                                    if (tail.length > 0) {
-                                        ctx.responseStarted = true;
-                                        ctx.bytesOut.addAndGet(tail.length);
-                                        ctx.request.getResponse().write(tail);
-                                        ctx.request.getResponse().getOutputStream().flush();
-                                    }
-                                    long[] usage = relay.usage();
-                                    if (usage != null) {
-                                        ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
-                                    }
-                                }
-                                if (end) {
-                                    finish(ctx);
-                                }
-                                return;
-                            }
+        new CandidateAttempt(ctx, candidates, index, generation, connection, streaming, cross)
+                .submit(upstreamEndpoint, outgoing);
+    }
 
-                            if (bytes != null && bytes.length > 0) {
-                                if (buffered.size() + bytes.length > MAX_RELAY_BODY) {
-                                    throw new IOException("upstream response exceeds " + MAX_RELAY_BODY + " bytes");
-                                }
-                                buffered.write(bytes);
-                            }
-                            if (end) {
-                                byte[] body = buffered.toByteArray();
-                                // usage 从上游原始响应提取（applyUsageObject 兼容两种协议字段名），
-                                // 必须在跨协议转换之前做：转换后的 body 不再是上游原生形状
-                                applyJsonUsage(ctx, body);
-                                if (cross) {
-                                    body = convertJsonResponse(info, upstreamProtocol, body,
-                                            response.statusCode());
-                                }
-                                if (responseHeadersPrepared.compareAndSet(false, true)) {
-                                    prepareDownstreamResponse(ctx, response);
-                                }
-                                tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
-                                if (body.length > 0) {
-                                    ctx.responseStarted = true;
-                                    ctx.bytesOut.addAndGet(body.length);
-                                    downstream.write(body);
-                                }
-                                finish(ctx);
-                            }
-                        } catch (Throwable error) {
-                            failAttempt(ctx, candidates, index, generation, streaming, connection, error);
-                        }
-                    })
-                    .onFailure(error -> failAttempt(ctx, candidates, index, generation, streaming,
-                            connection, error));
+    /**
+     * 一次候选尝试的全部回调状态。持有它的是 Feat HttpClient 的回调闭包——
+     * 响应在 IO 线程上随时到达，这里的每个字段都活在请求的 generation 里：
+     * {@link #onResponseHeader} 先到（可切换），之后 body 分流
+     * （流式 {@link #streamBody} / 缓冲 {@link #bufferBody}），异常统一走 {@link #fail}。
+     */
+    private final class CandidateAttempt {
+        final ForwardContext ctx;
+        final List<RouteStrategy> candidates;
+        final int index;
+        final RouteStrategy route;
+        final ProviderConnection connection;
+        final int generation;
+        final boolean streaming;
+        /** 跨协议（请求体已转换，响应体也要转换）。 */
+        final boolean cross;
+        /** 流式方向的事件翻译器（非流式为 null）。 */
+        final StreamRelay relay;
+        /** 非流式方向的响应体缓冲（流式为 null）。 */
+        final ByteArrayOutputStream buffered;
+        /** 响应头是否已写给客户端（每个请求至多一次；写头即算响应开始）。 */
+        final AtomicBoolean responseHeadersPrepared = new AtomicBoolean();
 
-            if (!ctx.attachRest(generation, rest)) {
-                closeRest(rest);
-                ctx.releaseAttempt(connection);
-                return;
+        CandidateAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
+                         int generation, ProviderConnection connection, boolean streaming, boolean cross) {
+            this.ctx = ctx;
+            this.candidates = candidates;
+            this.index = index;
+            this.route = candidates.get(index);
+            this.connection = connection;
+            this.generation = generation;
+            this.streaming = streaming;
+            this.cross = cross;
+            this.relay = streaming
+                    ? StreamRelay.create(ctx.info.clientProtocol(),
+                            connection.service().protocol(), ctx.info.model())
+                    : null;
+            this.buffered = streaming ? null : new ByteArrayOutputStream(1024);
+        }
+
+        void submit(String upstreamEndpoint, JSONObject outgoing) {
+            HttpRest rest = null;
+            try {
+                HttpPost post = connection.client(upstreamEndpoint);
+                rest = post.postJson(outgoing)
+                        .onResponseHeader(this::onResponseHeader)
+                        .onResponseBody(this::onBody)
+                        .onFailure(this::fail);
+                if (!ctx.attachRest(generation, rest) || !ctx.isCurrent(generation)) {
+                    closeRest(rest);
+                    ctx.releaseAttempt(connection);
+                    return;
+                }
+                rest.submit();
+            } catch (Throwable error) {
+                if (rest != null) {
+                    closeRest(rest);
+                }
+                fail(error);
             }
+        }
+
+        /**
+         * 上游响应头到达：可重试状态码（且后面还有候选）→ 记账 + 释放连接 + 切换；
+         * 否则进入 body 阶段（最后一个候选的错误响应原样透传，不需要状态追踪）。
+         */
+        void onResponseHeader(HttpResponse response) {
             if (!ctx.isCurrent(generation)) {
-                closeRest(rest);
-                ctx.releaseAttempt(connection);
                 return;
             }
-            rest.submit();
-        } catch (Throwable error) {
-            if (rest != null) {
-                closeRest(rest);
+            int status = response.statusCode();
+            if (retryableStatus(status) && index + 1 < candidates.size()) {
+                LOGGER.info("Upstream " + route.provider() + " returned " + status + "; trying next candidate");
+                recordUpstreamFailure(ctx, route.provider(), true);
+                ctx.releaseAttempt(connection);
+                HttpRest current = ctx.restSnapshot();
+                attempt(ctx, candidates, index + 1);
+                closeRest(current);
             }
-            failAttempt(ctx, candidates, index, generation, streaming, connection, error);
+        }
+
+        void onBody(HttpResponse response, byte[] bytes, boolean end) {
+            if (!ctx.isCurrent(generation)) {
+                return;
+            }
+            try {
+                if (streaming && response.statusCode() >= 200 && response.statusCode() < 300) {
+                    streamBody(response, bytes, end);
+                } else {
+                    bufferBody(response, bytes, end);
+                }
+            } catch (Throwable error) {
+                fail(error);
+            }
+        }
+
+        // ------------------------------------------------------------------ 流式
+
+        /**
+         * 流式 body：逐段过 {@link StreamRelay}（透传方向旁路解析、转换方向逐事件翻译），
+         * 翻译产物立即写给客户端（首个字节前补响应头）；结束时补尾帧与 usage，
+         * 然后 {@link Forwarder#finish} 收口。
+         */
+        private void streamBody(HttpResponse response, byte[] bytes, boolean end) throws IOException {
+            if (bytes != null && bytes.length > 0) {
+                byte[] out = relay.accept(bytes);
+                prepareDownstream(response);
+                // A write attempt may commit the response even when it throws.
+                ctx.responseStarted = true;
+                if (out.length > 0) {
+                    writeDownstream(out);
+                }
+            }
+            if (end) {
+                prepareDownstream(response);
+                byte[] tail = relay.finish();
+                if (tail.length > 0) {
+                    ctx.responseStarted = true;
+                    writeDownstream(tail);
+                }
+                long[] usage = relay.usage();
+                if (usage != null) {
+                    ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
+                }
+                finish(ctx);
+            }
+        }
+
+        // ------------------------------------------------------------------ 缓冲
+
+        /**
+         * 非流式 body：整包缓冲（上限 {@code MAX_RELAY_BODY}），收完提取 usage、
+         * （跨协议时）整体转换，再一次性写给客户端。错误响应与流式分叉——
+         * 状态码非 2xx 的"流式"请求也走这里（错误体没有事件流语义）。
+         */
+        private void bufferBody(HttpResponse response, byte[] bytes, boolean end) throws IOException {
+            if (bytes != null && bytes.length > 0) {
+                if (buffered.size() + bytes.length > MAX_RELAY_BODY) {
+                    throw new IOException("upstream response exceeds " + MAX_RELAY_BODY + " bytes");
+                }
+                buffered.write(bytes);
+            }
+            if (!end) {
+                return;
+            }
+            byte[] body = buffered.toByteArray();
+            // usage 从上游原始响应提取（UsageJson 兼容两种协议字段名），
+            // 必须在跨协议转换之前做：转换后的 body 不再是上游原生形状
+            long[] usage = UsageJson.parse(body);
+            if (usage != null) {
+                ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
+            }
+            if (cross) {
+                body = MessageConverter.convertResponse(ctx.info.model(), connection.service().protocol(),
+                        body, response.statusCode());
+            }
+            prepareDownstream(response);
+            if (body.length > 0) {
+                ctx.responseStarted = true;
+                writeDownstream(body);
+            }
+            finish(ctx);
+        }
+
+        // ------------------------------------------------------------------ 共用
+
+        /**
+         * 响应头写给客户端（每个请求至多一次）。同时登记终态状态码与首字时间。
+         */
+        private void prepareDownstream(HttpResponse response) {
+            if (!responseHeadersPrepared.compareAndSet(false, true)) {
+                return;
+            }
+            ctx.responseSubmitted(response.statusCode());
+            tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
+            downstream.setHttpStatus(response.statusCode(),
+                    response.getReasonPhrase() == null ? "Upstream" : response.getReasonPhrase());
+            Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
+            excluded.add(STRIP_AFTER_UPSTREAM_DECOMPRESSION);
+            // RFC 9110: Connection may nominate additional hop-by-hop fields.
+            String connection = response.getHeader("Connection");
+            if (connection != null) {
+                for (String token : connection.split(",")) {
+                    String header = token.trim().toLowerCase(Locale.ROOT);
+                    if (!header.isEmpty()) {
+                        excluded.add(header);
+                    }
+                }
+            }
+            Collection<String> names = response.getHeaderNames();
+            for (String name : names) {
+                if (name == null || excluded.contains(name.toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                Collection<String> values = response.getHeaders(name);
+                if (values == null || values.isEmpty()) {
+                    continue;
+                }
+                boolean first = true;
+                for (String value : values) {
+                    if (value == null) {
+                        continue;
+                    }
+                    if (first) {
+                        downstream.setHeader(name, value);
+                        first = false;
+                    } else {
+                        downstream.addHeader(name, value);
+                    }
+                }
+            }
+        }
+
+        /**
+         * 每个写出动作：计入字节数并 flush（流式分段的实时性靠它）。
+         */
+        private void writeDownstream(byte[] bytes) throws IOException {
+            ctx.bytesOut.addAndGet(bytes.length);
+            ctx.request.getResponse().write(bytes);
+            ctx.request.getResponse().getOutputStream().flush();
+        }
+
+        /**
+         * 本候选的失败收尾（网络错误 / 转换错误 / 写出失败），按
+         * {@link Forwarder#failAttempt} 的语义处理（响应已开始则补中断帧后收口，
+         * 否则切换下一候选或 502）。
+         */
+        void fail(Throwable error) {
+            if (!ctx.isCurrent(generation)) {
+                return;
+            }
+            LOGGER.warn("Provider request failed: " + error);
+            if (ctx.responseStarted) {
+                if (streaming) {
+                    try {
+                        writeDownstream(Responder.interruptionFrame(ctx.info.clientProtocol()));
+                    } catch (Throwable ignored) {
+                        // The downstream may have disconnected while the error frame was written.
+                    }
+                }
+                // The downstream response has started; switching providers would corrupt it.
+                finish(ctx);
+                return;
+            }
+            recordUpstreamFailure(ctx, route.provider(), index + 1 < candidates.size());
+            if (index + 1 < candidates.size()) {
+                HttpRest failedRest = ctx.restSnapshot();
+                ctx.releaseAttempt(connection);
+                attempt(ctx, candidates, index + 1);
+                closeRest(failedRest);
+            } else {
+                writeFailure(ctx, 502, "upstream request failed");
+            }
         }
     }
 
@@ -324,70 +472,6 @@ public final class Forwarder {
     }
 
     /**
-     * 跨协议的非流式响应转换。2xx → 语义转换（choices/content/message 结构；
-     * 转不动就抛 {@link ConversionException} 交给候选切换）；非 2xx → 错误结构
-     * 包装（{"error":...} ↔ {"type":"error",...}），尽力而为、永不抛——错误体原样
-     * 给出去至少状态码是对的。
-     */
-    private static byte[] convertJsonResponse(RequestInfo info, String upstreamProtocol,
-                                              byte[] body, int status) throws ConversionException {
-        if (body.length == 0) {
-            return body;
-        }
-        boolean anthropicUpstream = Protocol.isAnthropic(upstreamProtocol);
-        JSONObject parsed;
-        try {
-            parsed = JSON.parseObject(new String(body, UTF8));
-        } catch (RuntimeException e) {
-            parsed = null;
-        }
-        if (parsed == null) {
-            return body;
-        }
-        boolean success = status >= 200 && status < 300;
-        if (!success) {
-            JSONObject converted = convertErrorShape(parsed, anthropicUpstream);
-            return converted == null ? body : converted.toJSONString().getBytes(UTF8);
-        }
-        if (anthropicUpstream) {
-            return MessageConverter.openAiResponseFromAnthropic(parsed, info.model())
-                    .toJSONString().getBytes(UTF8);
-        }
-        return MessageConverter.anthropicResponseFromOpenAi(parsed, info.model())
-                .toJSONString().getBytes(UTF8);
-    }
-
-    /**
-     * 错误结构包装：openai 形态 {"error":{...}} ↔ anthropic 形态 {"type":"error","error":{...}}。
-     * 结构对不上返回 null（调用方回退为原样透传）。
-     */
-    private static JSONObject convertErrorShape(JSONObject upstreamBody, boolean anthropicUpstream) {
-        try {
-            if (anthropicUpstream) {
-                // anthropic 上游错误 → openai 客户端
-                JSONObject error = upstreamBody.getJSONObject("error");
-                if (error == null || !upstreamBody.containsKey("error")) {
-                    return null;
-                }
-                JSONObject converted = new JSONObject();
-                converted.put("error", error);
-                return converted;
-            }
-            // openai 上游错误 → anthropic 客户端
-            JSONObject error = upstreamBody.getJSONObject("error");
-            if (error == null) {
-                return null;
-            }
-            JSONObject converted = new JSONObject();
-            converted.put("type", "error");
-            converted.put("error", error);
-            return converted;
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    /**
      * Retryable upstream statuses: transient failures (5xx, 429, 408) and
      * authentication failures (401) — the latter enables credential-level
      * failover: when one provider's API key is invalid/expired, try the next
@@ -398,105 +482,6 @@ public final class Forwarder {
      */
     private static boolean retryableStatus(int status) {
         return status == 401 || status == 408 || status == 429 || (status >= 500 && status < 600);
-    }
-
-    /**
-     * 首字时间与终态状态码在这里登记（prepareDownstreamResponse 每个请求至多一次）。
-     */
-    private static void prepareDownstreamResponse(ForwardContext ctx, HttpResponse upstream) {
-        ctx.responseSubmitted(upstream.statusCode());
-        tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
-        downstream.setHttpStatus(upstream.statusCode(),
-                upstream.getReasonPhrase() == null ? "Upstream" : upstream.getReasonPhrase());
-        Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
-        excluded.add(STRIP_AFTER_UPSTREAM_DECOMPRESSION);
-        // RFC 9110: Connection may nominate additional hop-by-hop fields.
-        String connection = upstream.getHeader("Connection");
-        if (connection != null) {
-            for (String token : connection.split(",")) {
-                String header = token.trim().toLowerCase(Locale.ROOT);
-                if (!header.isEmpty()) {
-                    excluded.add(header);
-                }
-            }
-        }
-        Collection<String> names = upstream.getHeaderNames();
-        for (String name : names) {
-            if (name == null || excluded.contains(name.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-            Collection<String> values = upstream.getHeaders(name);
-            if (values == null || values.isEmpty()) {
-                continue;
-            }
-            boolean first = true;
-            for (String value : values) {
-                if (value == null) {
-                    continue;
-                }
-                if (first) {
-                    downstream.setHeader(name, value);
-                    first = false;
-                } else {
-                    downstream.addHeader(name, value);
-                }
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------ usage 提取
-
-    /**
-     * 非流式响应的 usage 提取：先在字节里找 {@code "usage"} 再解析，绝大多数响应一次
-     * indexOf 就排除。字段名按上游协议取（prompt/completion 或 input/output）。
-     */
-    private static void applyJsonUsage(ForwardContext ctx, byte[] body) {
-        if (body.length == 0 || indexOf(body, USAGE_NEEDLE) < 0) {
-            return;
-        }
-        try {
-            JSONObject json = JSON.parseObject(new String(body, UTF8));
-            applyUsageObject(ctx, json == null ? null : json.getJSONObject("usage"));
-        } catch (RuntimeException ignored) {
-            // 解析失败不影响转发结果，只是这次没有 token 记录
-        }
-    }
-
-    static void applyUsageObject(ForwardContext ctx, JSONObject usage) {
-        if (usage == null) {
-            return;
-        }
-        // OpenAI 形状（prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens）
-        long[] tokens = tech.smartboot.ferry.protocol.adapter.StreamRelay.openAiUsageOf(usage);
-        if (tokens != null) {
-            ctx.usageTokens(tokens[0], tokens[1], tokens[2], tokens[3]);
-            return;
-        }
-        // Anthropic 形状（input_tokens / output_tokens / cache_creation / cache_read）：
-        // input_tokens 不含缓存部分，总输入 = 三者相加
-        Long input = usage.getLong("input_tokens");
-        Long output = usage.getLong("output_tokens");
-        if (input == null && output == null) {
-            return;
-        }
-        long[] cache = tech.smartboot.ferry.protocol.adapter.StreamRelay.anthropicInputUsageOf(usage);
-        if (cache == null) {
-            cache = new long[]{input == null ? 0 : input, 0, 0};
-        }
-        ctx.usageTokens(cache[0], output == null ? 0 : output, cache[1], cache[2]);
-    }
-
-    private static int indexOf(byte[] haystack, byte[] needle) {
-        outer:
-        for (int i = 0; i <= haystack.length - needle.length; i++) {
-            for (int j = 0; j < needle.length; j++) {
-                if (haystack[i + j] != needle[j]) {
-                    continue outer;
-                }
-            }
-            return i;
-        }
-        return -1;
     }
 
     // ------------------------------------------------------------------ 终态与计量
@@ -519,23 +504,23 @@ public final class Forwarder {
      */
     private void recordCompletion(ForwardContext ctx) {
         ctx.releaseBound();
-        int status = ctx.finalStatus();
+        RequestOutcome outcome = new RequestOutcome(ctx.info.api(), ctx.info.model(), ctx.info.keyHash(),
+                ctx.currentService(), ctx.upstreamModel(), ctx.finalStatus(), ctx.durationMs(),
+                ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(),
+                ctx.cacheWriteTokens(), ctx.cacheReadTokens());
         if (usageMetrics != null) {
-            usageMetrics.requestCompleted(ctx.info.api(), ctx.info.model(), ctx.info.keyHash(),
-                    ctx.currentService(), ctx.upstreamModel(), status, ctx.durationMs(),
-                    ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(),
-                    ctx.cacheWriteTokens(), ctx.cacheReadTokens());
+            usageMetrics.requestCompleted(outcome);
         }
-        LOGGER.info("access: api=" + ctx.info.api() + " model=" + ctx.info.model()
-                + " key=" + (ctx.info.keyHash() == null ? "-" : ctx.info.keyHash())
+        LOGGER.info("access: api=" + outcome.api + " model=" + outcome.model
+                + " key=" + (outcome.keyHash == null ? "-" : outcome.keyHash)
                 + " path=" + ctx.request.getRequestURI()
-                + " status=" + status
-                + " service=" + (ctx.currentService() == null ? UsageMetrics.GATEWAY_ROW : ctx.currentService())
+                + " status=" + outcome.status
+                + " service=" + (outcome.service == null ? UsageMetrics.GATEWAY_ROW : outcome.service)
                 + " attempts=" + ctx.attempts()
-                + " durationMs=" + ctx.durationMs()
-                + " firstByteMs=" + (ctx.firstByteMs() == null ? "-" : ctx.firstByteMs())
-                + " bytesOut=" + ctx.bytesOut.get()
-                + " tokens=" + (ctx.promptTokens() == null ? "-" : ctx.promptTokens() + "/" + ctx.completionTokens()));
+                + " durationMs=" + outcome.durationMs
+                + " firstByteMs=" + (outcome.firstByteMs == null ? "-" : outcome.firstByteMs)
+                + " bytesOut=" + outcome.bytesOut
+                + " tokens=" + (outcome.promptTokens == null ? "-" : outcome.promptTokens + "/" + outcome.completionTokens));
     }
 
     /**
@@ -557,65 +542,6 @@ public final class Forwarder {
         }
     }
 
-    /**
-     * 失败候选的收尾。connection 是<b>本尝试</b>绑定的连接：
-     * 切换分支里显式释放（下一个尝试会绑定新的）；终态分支（responseStarted / 最后一个候选）
-     * 由 recordCompletion 统一释放当前绑定。
-     */
-    private void failAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                             int generation, boolean streaming, ProviderConnection connection, Throwable error) {
-        if (!ctx.isCurrent(generation)) {
-            return;
-        }
-        LOGGER.warn("Provider request failed: " + error);
-        RouteStrategy failedRoute = candidates.get(index);
-        if (ctx.responseStarted) {
-            if (streaming) {
-                try {
-                    tech.smartboot.feat.core.server.HttpResponse response = ctx.request.getResponse();
-                    byte[] frame = interruptionFrame(ctx.info.clientProtocol());
-                    ctx.bytesOut.addAndGet(frame.length);
-                    response.write(frame);
-                    response.getOutputStream().flush();
-                } catch (Throwable ignored) {
-                    // The downstream may have disconnected while the error frame was written.
-                }
-            }
-            // The downstream response has started; switching providers would corrupt it.
-            finish(ctx);
-            return;
-        }
-        recordUpstreamFailure(ctx, failedRoute.provider(), index + 1 < candidates.size());
-        if (index + 1 < candidates.size()) {
-            HttpRest failedRest = ctx.rest;
-            ctx.releaseAttempt(connection);
-            attempt(ctx, candidates, index + 1);
-            closeRest(failedRest);
-        } else {
-            writeFailure(ctx, 502, "upstream request failed");
-        }
-    }
-
-    /**
-     * 流式中途上游中断时，按<b>客户端协议</b>补的异常终态帧。
-     */
-    private static byte[] interruptionFrame(String clientProtocol) {
-        if (Protocol.isAnthropic(clientProtocol)) {
-            JSONObject payload = new JSONObject();
-            payload.put("type", "error");
-            JSONObject error = new JSONObject();
-            error.put("type", "api_error");
-            error.put("message", "upstream interrupted");
-            payload.put("error", error);
-            return ("event: error\ndata: " + JSON.toJSONString(payload) + "\n\n").getBytes(UTF8);
-        }
-        JSONObject payload = new JSONObject();
-        JSONObject error = new JSONObject();
-        error.put("message", "upstream interrupted");
-        payload.put("error", error);
-        return ("data: " + JSON.toJSONString(payload) + "\n\n").getBytes(UTF8);
-    }
-
     private void writeFailure(ForwardContext ctx, int status, String message) {
         if (!ctx.finished.compareAndSet(false, true)) {
             return;
@@ -627,7 +553,7 @@ public final class Forwarder {
             recordCompletion(ctx);
         } finally {
             try {
-                writeErrorResponse(ctx.request, status, message, ctx.info.clientProtocol());
+                Responder.gatewayError(ctx.request, ctx.info.clientProtocol(), status, message);
             } catch (Throwable error) {
                 LOGGER.warn("Unable to write gateway error response: " + error);
             } finally {
@@ -687,7 +613,7 @@ public final class Forwarder {
                 if (!ctx.responseStarted) {
                     try {
                         ctx.gatewayStatus(503);
-                        writeErrorResponse(ctx.request, 503, "gateway shutting down", ctx.info.clientProtocol());
+                        Responder.gatewayError(ctx.request, ctx.info.clientProtocol(), 503, "gateway shutting down");
                     } catch (Throwable ignored) {
                         // Downstream may already be gone.
                     }
@@ -728,44 +654,9 @@ public final class Forwarder {
     private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future,
                                    int status, String message, String clientProtocol) {
         try {
-            writeErrorResponse(request, status, message, clientProtocol);
+            Responder.gatewayError(request, clientProtocol, status, message);
         } finally {
             future.complete(null);
-        }
-    }
-
-    /**
-     * 网关自己写的错误响应。错误体按<b>客户端协议</b>的形状输出——
-     * anthropic 客户端收到 OpenAI 形状会解析失败，反之亦然。
-     */
-    private static void writeErrorResponse(HttpRequest request, int status, String message, String clientProtocol) {
-        tech.smartboot.feat.core.server.HttpResponse response = request.getResponse();
-        try {
-            byte[] bytes;
-            if (Protocol.isAnthropic(clientProtocol)) {
-                JSONObject error = new JSONObject();
-                error.put("type", "api_error");
-                error.put("message", message);
-                JSONObject payload = new JSONObject();
-                payload.put("type", "error");
-                payload.put("error", error);
-                bytes = payload.toJSONString().getBytes(UTF8);
-            } else {
-                bytes = ("{\"error\":{\"message\":" + JSON.toJSONString(message)
-                        + ",\"type\":\"gateway_error\"}}").getBytes(UTF8);
-            }
-            String reason = status == 400 ? "Bad Request"
-                    : status == 502 ? "Bad Gateway"
-                    : status == 503 ? "Service Unavailable"
-                    : "Gateway Error";
-            response.setHttpStatus(status, reason);
-            response.setHeader("Content-Type", "application/json;charset=utf-8");
-            response.setContentLength(bytes.length);
-            response.write(bytes);
-        } catch (Throwable e) {
-            LOGGER.warn("Unable to write gateway error response: " + e);
-        } finally {
-            response.close();
         }
     }
 }

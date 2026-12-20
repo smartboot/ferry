@@ -15,8 +15,15 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 
 /**
- * 统一响应输出。错误体一律用 OpenAI 的 error 结构，
- * 这样现成的 SDK（openai-java / langchain）能直接解析出 message，不用为网关单独写分支。
+ * 统一响应输出与错误体形状的唯一归属。
+ * <p>
+ * 错误体按<b>客户端协议</b>出形状：openai 形态 {@code {"error":{...}}}（现成 SDK
+ * openai-java / langchain 能直接解析）；anthropic 形态
+ * {@code {"type":"error","error":{...}}}（OpenAI 形状会让 Anthropic SDK 解析失败，反之亦然）。
+ * 不知道客户端协议的场景（如数据面兜底 404）用 openai 默认形态。
+ * <p>
+ * 网关自己产生的错误走 {@link #gatewayError}（SSE 中断帧走 {@link #interruptionFrame}），
+ * 转发层不再各自拼错误体。
  */
 public final class Responder {
     private static final Logger LOGGER = LoggerFactory.getLogger(Responder.class);
@@ -40,8 +47,41 @@ public final class Responder {
         }
     }
 
+    /**
+     * openai 默认形态的错误响应（客户端协议未知时的兜底）。
+     */
     public static void error(HttpRequest request, int status, String message, String type, String code) {
+        error(request, Protocol.OPENAI, status, message, type, code);
+    }
+
+    /**
+     * 按客户端协议出形状的错误响应。anthropic 形态没有 code 字段（协议里不存在），忽略之。
+     */
+    public static void error(HttpRequest request, String clientProtocol, int status,
+                             String message, String type, String code) {
+        json(request, status, errorBody(clientProtocol, message, type, code));
+    }
+
+    /**
+     * 网关自己写的错误响应（非就绪 503、候选耗尽 502、shutdown 503 等）：
+     * type 统一按协议取网关语义（openai gateway_error / anthropic api_error）。
+     */
+    public static void gatewayError(HttpRequest request, String clientProtocol, int status, String message) {
+        error(request, clientProtocol, status, message,
+                Protocol.isAnthropic(clientProtocol) ? "api_error" : "gateway_error", null);
+    }
+
+    /**
+     * 错误体 JSON 文本，按客户端协议出形状。
+     */
+    static String errorBody(String clientProtocol, String message, String type, String code) {
         StringBuilder sb = new StringBuilder(160);
+        if (Protocol.isAnthropic(clientProtocol)) {
+            sb.append("{\"type\":\"error\",\"error\":{\"type\":\"").append(type).append("\",\"message\":\"");
+            escape(sb, message);
+            sb.append("\"}}");
+            return sb.toString();
+        }
         sb.append("{\"error\":{\"message\":\"");
         escape(sb, message);
         sb.append("\",\"type\":\"").append(type).append('"');
@@ -49,7 +89,20 @@ public final class Responder {
             sb.append(",\"code\":\"").append(code).append('"');
         }
         sb.append("}}");
-        json(request, status, sb.toString());
+        return sb.toString();
+    }
+
+    /**
+     * 流式中途上游中断时，按<b>客户端协议</b>补的 SSE 异常终态帧——客户端在事件流上
+     * 收到一个明确的 error 事件，而不是连接无声断掉。
+     */
+    public static byte[] interruptionFrame(String clientProtocol) {
+        if (Protocol.isAnthropic(clientProtocol)) {
+            return ("event: error\ndata: " + errorBody(Protocol.ANTHROPIC, "upstream interrupted", "api_error", null)
+                    + "\n\n").getBytes(UTF8);
+        }
+        return ("data: " + errorBody(Protocol.OPENAI, "upstream interrupted", "gateway_error", null)
+                + "\n\n").getBytes(UTF8);
     }
 
     /**

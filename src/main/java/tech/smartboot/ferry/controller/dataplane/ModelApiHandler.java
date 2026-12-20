@@ -1,7 +1,7 @@
 /*
  *  Copyright (C) [2026] smartboot [zhengjunweimail@163.com]
  *
- *  企业用户未经smartboot组织，需遵循Apache-2.0开源协议合理合法使用本项目。
+ *  企业用户未经smartboot组织特别许可，需遵循Apache-2.0开源协议合理合法使用本项目。
  */
 
 package tech.smartboot.ferry.controller.dataplane;
@@ -30,7 +30,6 @@ import tech.smartboot.ferry.security.KeyHasher;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,23 +40,21 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 一个模型 API 内的协议入口：鉴权、端点分发、请求体解析与模型路由
+ * 一个模型 API 内的协议入口：鉴权、端点分发、请求体读取与模型路由
  * （公开模型名 → 有序候选链：按权重选主候选、其余按权重降序、追加去重后的
  * 显式 fallback——纯配置决策，不触碰网络）；执行与上游转发交给 {@link Forwarder}。
  * <p>
- * 入口协议决定端点集合：openai（chat/completions、completions、embeddings、models）
- * 或 anthropic（messages、models）。鉴权统一走 {@code Authorization: Bearer}——
- * 与入口协议无关，Anthropic SDK 用自定义头传即可。
+ * 入口协议决定端点集合（{@link Protocol#clientEndpoints}）：openai
+ * （chat/completions、completions、embeddings、models）或 anthropic（messages、models）。
+ * 鉴权统一走 {@code Authorization: Bearer}——与入口协议无关，Anthropic SDK
+ * 用自定义头传即可。错误体按入口协议出形状（{@link Responder#error}）。
  */
 final class ModelApiHandler implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final String EP_CHAT = "/v1/chat/completions";
-    private static final String EP_COMPLETIONS = "/v1/completions";
-    private static final String EP_EMBEDDINGS = "/v1/embeddings";
-    private static final String EP_MODELS = "/v1/models";
-    private static final String EP_MESSAGES = Protocol.EP_MESSAGES;
-    private static final int MAX_ASYNC_BODY = 16 * 1024 * 1024;
+    /** 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。 */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
+    /** last_used_at 刷新节流：同一把 key 每分钟至多一条 UPDATE（管理页分钟级精度足够）。 */
+    private static final long LAST_USED_REFRESH_MS = 60_000L;
 
     private final Forwarder forwarder;
     private final ModelApiConfig api;
@@ -71,17 +68,16 @@ final class ModelApiHandler implements RouterHandler {
      * 授权关系（key ↔ 多个 Model API，含权限校验）
      */
     private final ApiKeyGrantMapper apiKeyGrantMapper;
-    /**
-     * 路由代表载入时刻：anthropic /v1/models 的 created_at（见 anthropicModelsJson）
-     */
-    private final long loadedAtMillis = System.currentTimeMillis();
+    /** 该入口所属路由表构建自的配置代装载时刻（anthropic /v1/models 的 created_at，见 anthropicModelsJson） */
+    private final long loadedAtMillis;
 
     ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper,
-                    ApiKeyGrantMapper apiKeyGrantMapper) {
+                    ApiKeyGrantMapper apiKeyGrantMapper, long loadedAtMillis) {
         this.forwarder = forwarder;
         this.api = api;
         this.apiKeyMapper = apiKeyMapper;
         this.apiKeyGrantMapper = apiKeyGrantMapper;
+        this.loadedAtMillis = loadedAtMillis;
     }
 
     @Override
@@ -90,18 +86,20 @@ final class ModelApiHandler implements RouterHandler {
             return;
         }
         long contentLength = request.getContentLength();
-        if (contentLength > 0 && contentLength <= MAX_ASYNC_BODY && request.getUpgrade() == null) {
+        if (contentLength > 0 && contentLength <= MAX_BODY_SIZE && request.getUpgrade() == null) {
             request.setUpgrade(new AsyncBodyReadUpgrade(request, (int) contentLength));
         }
     }
+
+    // ------------------------------------------------------------------ 消费者鉴权
 
     /**
      * 消费者鉴权（对标阿里云 Model API 消费者认证：身份验证 + 权限校验）。
      * <p>
      * sha-256(凭证) 查 api_keys 验证身份（状态、过期逐请求实时生效），
      * 再校验该 key 被授权访问<b>当前入口</b>（api_keys.api_id 单选 + api_key_grants 多选授权的并集；
-     * 未授权 = 403，对标"解除授权后无法访问"）。成功后顺手 touch last_used_at（供管理页
-     * "最近使用"）。DB 存哈希、比较的是哈希查询，凭证原文不出库。
+     * 未授权 = 403，对标"解除授权后无法访问"）。成功后顺手 touch last_used_at
+     * （分钟级节流，供管理页"最近使用"）。DB 存哈希、比较的是哈希查询，凭证原文不出库。
      */
     private boolean authorized(HttpRequest request) {
         if (!api.authEnabled()) {
@@ -114,7 +112,8 @@ final class ModelApiHandler implements RouterHandler {
     private boolean authorizedByDb(HttpRequest request, String token) {
         String hash = KeyHasher.sha256Hex(token);
         if (hash == null) {
-            Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+            Responder.error(request, api.protocol(), 401, "invalid api key",
+                    "invalid_request_error", "invalid_api_key");
             return false;
         }
         ApiKeyDO key;
@@ -122,26 +121,29 @@ final class ModelApiHandler implements RouterHandler {
         try {
             key = apiKeyMapper.selectActiveByHash(hash);
             grantedApiNames = key == null
-                    ? java.util.Collections.<String>emptyList()
+                    ? Collections.<String>emptyList()
                     : apiKeyGrantMapper.selectGrantedApiNamesByHash(hash);
         } catch (RuntimeException e) {
             // fail-closed：鉴权依赖的 DB 不可用时不放行
-            Responder.error(request, 500, "鉴权查询失败: " + e.getMessage(), "server_error", "auth_db_error");
+            Responder.error(request, api.protocol(), 500, "鉴权查询失败: " + e.getMessage(),
+                    "server_error", "auth_db_error");
             return false;
         }
         if (key == null || isExpired(key)) {
-            Responder.error(request, 401, "invalid api key", "invalid_request_error", "invalid_api_key");
+            Responder.error(request, api.protocol(), 401, "invalid api key",
+                    "invalid_request_error", "invalid_api_key");
             return false;
         }
         if (!grantedApiNames.contains(api.name())) {
             // 身份有效但未授权本入口（对标阿里云"解除授权后无法访问"）
-            Responder.error(request, 403, "api key not authorized for this api",
+            Responder.error(request, api.protocol(), 403, "api key not authorized for this api",
                     "invalid_request_error", "key_not_authorized");
             return false;
         }
-        // 最近使用时间：尽力而为，失败不影响请求
+        // 最近使用时间：分钟级节流 + 尽力而为，失败不影响请求
         try {
-            apiKeyMapper.touchLastUsed(key.getId());
+            apiKeyMapper.touchLastUsed(key.getId(),
+                    OffsetDateTime.now().minusSeconds(LAST_USED_REFRESH_MS / 1000));
         } catch (RuntimeException ignore) {
             // last_used_at 是管理页展示项，不构成鉴权语义
         }
@@ -163,45 +165,52 @@ final class ModelApiHandler implements RouterHandler {
         return v;
     }
 
+    // ------------------------------------------------------------------ 端点分发与预检
+
     /**
-     * 端点分发按入口协议：openai 是 chat/completions + completions + embeddings + models；
-     * anthropic 是 messages + models。模型列表本地返回（各自协议的形状），其余 POST 走转发。
+     * 端点分发按入口协议（{@link Protocol#clientEndpoints}）：模型列表 GET 本地返回
+     * （各自协议的形状），其余 POST 走转发。请求体超限在这里按 Content-Length 直接拒
+     * （413），不进异步读取——客户端不必白传 8MB 之后才收到错误。
      */
     private boolean precheck(HttpRequest request) {
         String endpoint = endpointOf(request);
         boolean anthropic = Protocol.isAnthropic(api.protocol());
-        if (EP_MODELS.equals(endpoint)) {
+        if (Protocol.CEP_MODELS.equals(endpoint)) {
             if (!"GET".equalsIgnoreCase(request.getMethod())) {
-                Responder.error(request, 405, "method not allowed: " + request.getMethod(),
+                Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(),
                         "invalid_request_error", "method_not_allowed");
             } else {
-                Responder.json(request, 200, anthropic ? api.anthropicModelsJson(loadedAtMillis) : api.modelsJson());
+                Responder.json(request, 200,
+                        anthropic ? api.anthropicModelsJson(loadedAtMillis) : api.modelsJson());
             }
             return false;
         }
-        if (anthropic) {
-            if (!EP_MESSAGES.equals(endpoint)) {
-                Responder.error(request, 404, "unknown endpoint: " + endpoint,
-                        "invalid_request_error", "not_found_error");
-                return false;
-            }
-        } else if (!EP_CHAT.equals(endpoint) && !EP_COMPLETIONS.equals(endpoint) && !EP_EMBEDDINGS.equals(endpoint)) {
-            Responder.error(request, 404, "unknown endpoint: " + endpoint, "invalid_request_error", "unknown_endpoint");
+        if (!Protocol.clientEndpoints(api.protocol()).contains(endpoint)) {
+            Responder.error(request, api.protocol(), 404, "unknown endpoint: " + endpoint,
+                    "invalid_request_error", anthropic ? "not_found_error" : "unknown_endpoint");
             return false;
         }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            Responder.error(request, 405, "method not allowed: " + request.getMethod(),
+            Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(),
                     "invalid_request_error", "method_not_allowed");
             return false;
         }
         String contentType = request.getHeader(HeaderName.CONTENT_TYPE);
         if (contentType == null || !contentType.toLowerCase(java.util.Locale.ROOT).startsWith(HeaderValue.ContentType.APPLICATION_JSON)) {
-            Responder.error(request, 415, "Content-Type must be application/json",
+            Responder.error(request, api.protocol(), 415, "Content-Type must be application/json",
                     "invalid_request_error", "unsupported_media_type");
+            return false;
+        }
+        if (request.getContentLength() > MAX_BODY_SIZE) {
+            Responder.error(request, api.protocol(), 413,
+                    "请求体过大: " + request.getContentLength() + " bytes，上限 " + MAX_BODY_SIZE,
+                    "invalid_request_error", "request_too_large");
             return false;
         }
         return true;
     }
+
+    // ------------------------------------------------------------------ 请求体与转发
 
     @Override
     public void handle(Context ctx) {
@@ -221,7 +230,8 @@ final class ModelApiHandler implements RouterHandler {
         try {
             byte[] raw = readBody(request);
             if (raw.length == 0) {
-                Responder.error(request, 400, "请求体为空", "invalid_request_error", "empty_body");
+                Responder.error(request, api.protocol(), 400, "请求体为空",
+                        "invalid_request_error", "empty_body");
                 future.complete(null);
                 return;
             }
@@ -230,32 +240,36 @@ final class ModelApiHandler implements RouterHandler {
                 throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
             }
         } catch (PayloadTooLargeException e) {
-            Responder.error(request, 413, e.getMessage(), "invalid_request_error", "request_too_large");
+            Responder.error(request, api.protocol(), 413, e.getMessage(),
+                    "invalid_request_error", "request_too_large");
             future.complete(null);
             return;
         } catch (RuntimeException e) {
             String message = e.getMessage() == null || e.getMessage().trim().isEmpty()
                     ? "请求体不是合法 JSON"
                     : e.getMessage();
-            Responder.error(request, 400, message, "invalid_request_error", "invalid_json");
+            Responder.error(request, api.protocol(), 400, message, "invalid_request_error", "invalid_json");
             future.complete(null);
             return;
         } catch (IOException e) {
-            Responder.error(request, 400, "读取请求体失败: " + e.getMessage(), "invalid_request_error", "body_read_error");
+            Responder.error(request, api.protocol(), 400, "读取请求体失败: " + e.getMessage(),
+                    "invalid_request_error", "body_read_error");
             future.complete(null);
             return;
         }
 
         String model = payload.getString("model");
         if (model == null || model.trim().isEmpty()) {
-            Responder.error(request, 400, "缺少 model 字段", "invalid_request_error", "missing_model");
+            Responder.error(request, api.protocol(), 400, "缺少 model 字段",
+                    "invalid_request_error", "missing_model");
             future.complete(null);
             return;
         }
 
         List<RouteStrategy> candidates = planCandidates(model.trim());
         if (candidates.isEmpty()) {
-            Responder.error(request, 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
+            Responder.error(request, api.protocol(), 404,
+                    "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
                     "invalid_request_error", "model_not_found");
             future.complete(null);
             return;
@@ -266,7 +280,7 @@ final class ModelApiHandler implements RouterHandler {
                         api.protocol(), endpointOf(request)));
     }
 
-    // ------------------------------------------------------------------ 模型路由（原 RoutePlanner，纯配置决策）
+    // ------------------------------------------------------------------ 模型路由（纯配置决策）
 
     /**
      * 把公开模型名解析为不可变的有序候选计划：按权重选主候选、其余按权重降序排列，
@@ -387,7 +401,7 @@ final class ModelApiHandler implements RouterHandler {
         while ((read = in.read(buf)) > 0) {
             out.write(buf, 0, read);
             if (out.size() > max) {
-                throw new PayloadTooLargeException("请求体过大，上限 " + max + " bytes");
+                throw new PayloadTooLargeException("请求体过大，上限 " + max);
             }
         }
         return out.toByteArray();
