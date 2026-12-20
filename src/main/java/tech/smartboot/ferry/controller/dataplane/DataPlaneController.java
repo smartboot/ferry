@@ -44,8 +44,8 @@ import tech.smartboot.ferry.protocol.adapter.ConversionException;
 import tech.smartboot.ferry.protocol.adapter.MessageConverter;
 import tech.smartboot.ferry.protocol.adapter.StreamRelay;
 import tech.smartboot.ferry.protocol.adapter.UsageJson;
-import tech.smartboot.ferry.provider.ProviderConnection;
-import tech.smartboot.ferry.provider.ProviderRegistry;
+import tech.smartboot.ferry.upstream.UpstreamClient;
+import tech.smartboot.ferry.upstream.UpstreamClientManager;
 import tech.smartboot.ferry.security.KeyHasher;
 
 import java.io.ByteArrayOutputStream;
@@ -105,9 +105,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 注册阶段调用 {@code dataPlane()} 工厂方法时路由表必然已初始化。
  * <p>
  * <b>关停顺序（已知妥协）</b>：destroy 按 order 升序执行，Controller（127）的
- * {@code @PreDestroy} 晚于 ProviderRegistry（100）关闭上游 IO 线程池——进程关停时
+ * {@code @PreDestroy} 晚于 UpstreamClientManager（200）关闭上游 IO 线程池——进程关停时
  * 在途取消是兜底质量（503 可能写不出，closeRest 可能因线程池已停而无效），记账仍由
- * {@code cancelAllInflight} 完成。热更新排干不受影响（ProviderConnection 的
+ * {@code cancelAllInflight} 完成。热更新排干不受影响（UpstreamClient 的
  * acquire/release/retire 与 Bean 关停独立）。
  */
 @Controller
@@ -147,7 +147,7 @@ public class DataPlaneController {
      * 就绪检查用（连接池是否就绪）；上游执行也从这里取候选连接。
      */
     @Autowired
-    private ProviderRegistry providerRegistry;
+    private UpstreamClientManager upstreamClientManager;
     /**
      * 消费者鉴权裁决（apiKeyAuthorizer Bean，入口层只拿一个协作者）
      */
@@ -195,7 +195,7 @@ public class DataPlaneController {
      */
     @RequestMapping(value = "/readyz", method = RequestMethod.GET)
     public JSONObject readyz() {
-        if (!providerRegistry.isReady()) {
+        if (!upstreamClientManager.isReady()) {
             throw new HttpException(HttpStatus.SERVICE_UNAVAILABLE, "not ready");
         }
         JSONObject json = new JSONObject();
@@ -559,7 +559,7 @@ public class DataPlaneController {
      * 未就绪 / 无候选的早退路径直接写错误响应收口（不注册 inflight、不记指标）。
      */
     private void forward(List<RouteStrategy> candidates, ForwardContext ctx) {
-        if (providerRegistry == null || !providerRegistry.isReady()) {
+        if (upstreamClientManager == null || !upstreamClientManager.isReady()) {
             writeGatewayError(ctx.request, ctx.future, 503, "gateway not ready", ctx.clientProtocol);
             return;
         }
@@ -591,7 +591,7 @@ public class DataPlaneController {
         }
 
         RouteStrategy route = candidates.get(index);
-        ProviderConnection connection = providerRegistry.connection(route.provider());
+        UpstreamClient connection = upstreamClientManager.client(route.provider());
         if (connection == null) {
             attempt(ctx, candidates, index + 1);
             return;
@@ -635,7 +635,7 @@ public class DataPlaneController {
      * 不是上游故障。
      */
     private void skipCandidate(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                               int generation, ProviderConnection connection, ConversionException error) {
+                               int generation, UpstreamClient connection, ConversionException error) {
         if (!ctx.isCurrent(generation)) {
             return;
         }
@@ -712,7 +712,7 @@ public class DataPlaneController {
         final List<RouteStrategy> candidates;
         final int index;
         final RouteStrategy route;
-        final ProviderConnection connection;
+        final UpstreamClient connection;
         final int generation;
         final boolean streaming;
         /**
@@ -734,7 +734,7 @@ public class DataPlaneController {
         final AtomicBoolean responseHeadersPrepared = new AtomicBoolean();
 
         CandidateAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                         int generation, ProviderConnection connection, boolean streaming, boolean cross) {
+                         int generation, UpstreamClient connection, boolean streaming, boolean cross) {
             this.ctx = ctx;
             this.candidates = candidates;
             this.index = index;
@@ -1123,7 +1123,7 @@ public class DataPlaneController {
 
     /**
      * Controller shutdown: cancel in-flight requests. Order caveat: Controller
-     * units run at order=127, after ProviderRegistry(100) has closed the
+     * units run at order=127, after UpstreamClientManager(200) has closed the
      * upstream IO pool — see class javadoc.
      */
     @PreDestroy
@@ -1137,8 +1137,8 @@ public class DataPlaneController {
         this.configCenter = configCenter;
     }
 
-    public void setProviderRegistry(ProviderRegistry providerRegistry) {
-        this.providerRegistry = providerRegistry;
+    public void setUpstreamClientManager(UpstreamClientManager upstreamClientManager) {
+        this.upstreamClientManager = upstreamClientManager;
     }
 
     public void setApiKeyAuthorizer(ApiKeyAuthorizer apiKeyAuthorizer) {
