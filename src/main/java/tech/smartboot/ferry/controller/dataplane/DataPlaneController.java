@@ -22,8 +22,6 @@ import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
-import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
-import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.provider.ProviderRegistry;
 
@@ -75,12 +73,9 @@ public class DataPlaneController {
     private ProviderRegistry providerRegistry;
     @Autowired
     private Forwarder forwarder;
-    /** 消费者鉴权（逐请求查库）：字段名必须等于 Mapper Bean 名（接口简单名首字母小写） */
+    /** 消费者鉴权裁决（apiKeyAuthorizer Bean，入口层只拿一个协作者） */
     @Autowired
-    private ApiKeyMapper apiKeyMapper;
-    /** 授权关系权限校验：同上，字段名即 Bean 名 */
-    @Autowired
-    private ApiKeyGrantMapper apiKeyGrantMapper;
+    private ApiKeyAuthorizer apiKeyAuthorizer;
 
     /** 当前生效路由表（volatile：换代整体替换，在途请求持旧引用收尾）。 */
     private volatile Router router;
@@ -219,8 +214,7 @@ public class DataPlaneController {
         Router table = new Router();
         long loadedAtMillis = configCenter.loadedAtMillis();
         for (ModelApiConfig api : config.modelApis()) {
-            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyMapper,
-                    apiKeyGrantMapper, loadedAtMillis);
+            ModelApiHandler handler = new ModelApiHandler(forwarder, api, apiKeyAuthorizer, loadedAtMillis);
             String prefix = api.basePath();
             for (String endpoint : Protocol.clientEndpoints(api.protocol())) {
                 table.route(prefix + endpoint, handler);
@@ -244,11 +238,7 @@ public class DataPlaneController {
         this.forwarder = forwarder;
     }
 
-    public void setApiKeyMapper(ApiKeyMapper apiKeyMapper) {
-        this.apiKeyMapper = apiKeyMapper;
-    }
-
-    public void setApiKeyGrantMapper(ApiKeyGrantMapper apiKeyGrantMapper) {
-        this.apiKeyGrantMapper = apiKeyGrantMapper;
+    public void setApiKeyAuthorizer(ApiKeyAuthorizer apiKeyAuthorizer) {
+        this.apiKeyAuthorizer = apiKeyAuthorizer;
     }
 }

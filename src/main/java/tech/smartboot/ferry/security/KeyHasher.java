@@ -22,6 +22,21 @@ public final class KeyHasher {
     }
 
     /**
+     * 从 {@code Authorization} 头取 Bearer 凭证（无 Bearer 前缀时取原值，缺失返回空串）。
+     * 入口层鉴权与消费者归因指纹共用同一解析口径。
+     */
+    public static String bearer(String authorization) {
+        if (authorization == null) {
+            return "";
+        }
+        String v = authorization.trim();
+        if (v.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return v.substring(7).trim();
+        }
+        return v;
+    }
+
+    /**
      * key 为 null 或空返回 null（入口未启用鉴权，无法归因）。
      */
     public static String hash(String key) {

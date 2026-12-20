@@ -20,9 +20,6 @@ import tech.smartboot.ferry.config.FallbackConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
-import tech.smartboot.ferry.persistence.entity.ApiKeyDO;
-import tech.smartboot.ferry.persistence.mapper.ApiKeyGrantMapper;
-import tech.smartboot.ferry.persistence.mapper.ApiKeyMapper;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Responder;
 import tech.smartboot.ferry.security.KeyHasher;
@@ -30,7 +27,6 @@ import tech.smartboot.ferry.security.KeyHasher;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -40,9 +36,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * 一个模型 API 内的协议入口：鉴权、端点分发、请求体读取与模型路由
+ * 一个模型 API 内的协议入口：鉴权裁决、端点分发、请求体读取与模型路由
  * （公开模型名 → 有序候选链：按权重选主候选、其余按权重降序、追加去重后的
- * 显式 fallback——纯配置决策，不触碰网络）；执行与上游转发交给 {@link Forwarder}。
+ * 显式 fallback——纯配置决策，不触碰网络）；鉴权实现在 {@link ApiKeyAuthorizer}，
+ * 执行与上游转发交给 {@link Forwarder}。
  * <p>
  * 入口协议决定端点集合（{@link Protocol#clientEndpoints}）：openai
  * （chat/completions、completions、embeddings、models）或 anthropic（messages、models）。
@@ -53,116 +50,31 @@ final class ModelApiHandler implements RouterHandler {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     /** 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。 */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
-    /** last_used_at 刷新节流：同一把 key 每分钟至多一条 UPDATE（管理页分钟级精度足够）。 */
-    private static final long LAST_USED_REFRESH_MS = 60_000L;
 
     private final Forwarder forwarder;
     private final ModelApiConfig api;
-    /**
-     * 消费者鉴权（DataPlaneController 注入的 mapper bean）：逐请求查 api_keys 表——
-     * 创建/禁用/吊销/过期实时生效，无需热更新配合。代价是每次鉴权两次 DB 查询
-     * （身份 + 授权），换实时性；量大时可加短 TTL 缓存（当前吞吐优先级下不值得引入）。
-     */
-    private final ApiKeyMapper apiKeyMapper;
-    /**
-     * 授权关系（key ↔ 多个 Model API，含权限校验）
-     */
-    private final ApiKeyGrantMapper apiKeyGrantMapper;
+    /** 消费者鉴权裁决（Bean，由 DataPlaneController 注入）。 */
+    private final ApiKeyAuthorizer apiKeyAuthorizer;
     /** 该入口所属路由表构建自的配置代装载时刻（anthropic /v1/models 的 created_at，见 anthropicModelsJson） */
     private final long loadedAtMillis;
 
-    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyMapper apiKeyMapper,
-                    ApiKeyGrantMapper apiKeyGrantMapper, long loadedAtMillis) {
+    ModelApiHandler(Forwarder forwarder, ModelApiConfig api, ApiKeyAuthorizer apiKeyAuthorizer,
+                    long loadedAtMillis) {
         this.forwarder = forwarder;
         this.api = api;
-        this.apiKeyMapper = apiKeyMapper;
-        this.apiKeyGrantMapper = apiKeyGrantMapper;
+        this.apiKeyAuthorizer = apiKeyAuthorizer;
         this.loadedAtMillis = loadedAtMillis;
     }
 
     @Override
     public void onHeaderComplete(HttpEndpoint request) throws IOException {
-        if (!authorized(request) || !precheck(request)) {
+        if (!apiKeyAuthorizer.authorize(api, request) || !precheck(request)) {
             return;
         }
         long contentLength = request.getContentLength();
         if (contentLength > 0 && contentLength <= MAX_BODY_SIZE && request.getUpgrade() == null) {
             request.setUpgrade(new AsyncBodyReadUpgrade(request, (int) contentLength));
         }
-    }
-
-    // ------------------------------------------------------------------ 消费者鉴权
-
-    /**
-     * 消费者鉴权（对标阿里云 Model API 消费者认证：身份验证 + 权限校验）。
-     * <p>
-     * sha-256(凭证) 查 api_keys 验证身份（状态、过期逐请求实时生效），
-     * 再校验该 key 被授权访问<b>当前入口</b>（api_keys.api_id 单选 + api_key_grants 多选授权的并集；
-     * 未授权 = 403，对标"解除授权后无法访问"）。成功后顺手 touch last_used_at
-     * （分钟级节流，供管理页"最近使用"）。DB 存哈希、比较的是哈希查询，凭证原文不出库。
-     */
-    private boolean authorized(HttpRequest request) {
-        if (!api.authEnabled()) {
-            return true;
-        }
-        String token = bearer(request.getHeader(HeaderName.AUTHORIZATION));
-        return authorizedByDb(request, token);
-    }
-
-    private boolean authorizedByDb(HttpRequest request, String token) {
-        String hash = KeyHasher.sha256Hex(token);
-        if (hash == null) {
-            Responder.error(request, api.protocol(), 401, "invalid api key",
-                    "invalid_request_error", "invalid_api_key");
-            return false;
-        }
-        ApiKeyDO key;
-        List<String> grantedApiNames;
-        try {
-            key = apiKeyMapper.selectActiveByHash(hash);
-            grantedApiNames = key == null
-                    ? Collections.<String>emptyList()
-                    : apiKeyGrantMapper.selectGrantedApiNamesByHash(hash);
-        } catch (RuntimeException e) {
-            // fail-closed：鉴权依赖的 DB 不可用时不放行
-            Responder.error(request, api.protocol(), 500, "鉴权查询失败: " + e.getMessage(),
-                    "server_error", "auth_db_error");
-            return false;
-        }
-        if (key == null || isExpired(key)) {
-            Responder.error(request, api.protocol(), 401, "invalid api key",
-                    "invalid_request_error", "invalid_api_key");
-            return false;
-        }
-        if (!grantedApiNames.contains(api.name())) {
-            // 身份有效但未授权本入口（对标阿里云"解除授权后无法访问"）
-            Responder.error(request, api.protocol(), 403, "api key not authorized for this api",
-                    "invalid_request_error", "key_not_authorized");
-            return false;
-        }
-        // 最近使用时间：分钟级节流 + 尽力而为，失败不影响请求
-        try {
-            apiKeyMapper.touchLastUsed(key.getId(),
-                    OffsetDateTime.now().minusSeconds(LAST_USED_REFRESH_MS / 1000));
-        } catch (RuntimeException ignore) {
-            // last_used_at 是管理页展示项，不构成鉴权语义
-        }
-        return true;
-    }
-
-    private static boolean isExpired(ApiKeyDO key) {
-        return key.getExpiresAt() != null && key.getExpiresAt().isBefore(OffsetDateTime.now());
-    }
-
-    private static String bearer(String authorization) {
-        if (authorization == null) {
-            return "";
-        }
-        String v = authorization.trim();
-        if (v.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return v.substring(7).trim();
-        }
-        return v;
     }
 
     // ------------------------------------------------------------------ 端点分发与预检
@@ -357,7 +269,7 @@ final class ModelApiHandler implements RouterHandler {
         if (!api.authEnabled()) {
             return null;
         }
-        return KeyHasher.hash(bearer(request.getHeader(HeaderName.AUTHORIZATION)));
+        return KeyHasher.hash(KeyHasher.bearer(request.getHeader(HeaderName.AUTHORIZATION)));
     }
 
     private String endpointOf(HttpRequest request) {
