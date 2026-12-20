@@ -23,7 +23,7 @@ import java.nio.charset.Charset;
  * 而是先用管理密钥调远端 {@code POST /login} 换会话 Cookie 再访问。
  * <p>
  * 守卫不拦截：{@code /login}、{@code /logout}、{@code /healthz}、{@code /readyz}、
- * 数据面与静态资源（模式不覆盖）。
+ * 数据面（模式不覆盖）。
  */
 @Controller
 public class AdminInterceptor {

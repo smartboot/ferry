@@ -108,18 +108,10 @@
     <build>
         <!-- 产物为 target/ferry.jar -->
         <finalName>ferry</finalName>
-        <!--
-          前端管理台打进 JAR（单文件交付）：frontend/dist 存在时拷到 classes/static，
-          由 RouterTable 的兜底路由经 HttpStaticResourceHandler 服务。
-          dist 缺失（未跑前端构建）时该资源目录被跳过，JAR 退化为纯 API 网关 + /admin/console。
-        -->
+        <!-- 管理台不随 JAR 交付（纯 API 网关）：前端只在开发期用 vite dev server 访问。 -->
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
-            </resource>
-            <resource>
-                <directory>frontend/dist</directory>
-                <targetPath>static</targetPath>
             </resource>
         </resources>
         <plugins>

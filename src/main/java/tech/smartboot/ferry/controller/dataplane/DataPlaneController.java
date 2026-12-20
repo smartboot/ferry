@@ -79,18 +79,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 头阶段鉴权、请求体异步读取装配（AsyncBodyReadUpgrade）、连接断开取消（onClose）和
  * future 完成语义——普通方法只有"收完 body 再调用"一种模型，覆盖不了。
  * <p>
- * <b>路由表的持有与换代</b>：{@code router} 是 volatile——换代时重新 build 一个
- * {@link Router} 整体替换，在途请求持旧引用收尾。配置的装载与换代归
- * {@link ConfigCenter}（Bean，启动装载 + 30s 轮询 + CRUD 写后即时触发）；
- * 本类 {@code @Autowired} 它读当前快照，每次分发前对账 {@link ConfigCenter#generation()}
- * 配置换代计数——变了才重建路由表。Controller 不进 Bean 容器（Bean 无法反向调用
- * 本类），代数比对是 Bean 侧配置换代对 Controller 的全部通知通道。换代时序天然
- * 满足"先换连接池（ConfigCenter.reloadFromDb 内），后换路由表（首个请求）"，
- * 配置写后下一个请求即走新表。重建失败（如入口路径冲突漏过了落库校验）保持旧表
- * 继续服务并打日志，同一代不重试——避免每请求重建风暴。
+ * <b>路由表的持有与换代</b>：路由表是配置的派生物，生成与持有都在
+ * {@link ConfigCenter}（配置在哪装载，路由表就在哪换）——挂点 {@code ApiRoute}
+ * 委托本类过程方法，Bean 无法反向引用 Controller，工厂由本类在
+ * {@code @PostConstruct}（order=127，晚于 ConfigCenter=1）登记并触发初始构建
+ * （失败上抛 = fail-fast 启动）。此后换代在 ConfigCenter.reloadFromDb 内重建
+ * （失败保旧表），本类每次分发直读 {@link ConfigCenter#router()}（volatile 原子
+ * 替换——换代后新请求立即走新表，在途请求持旧表收尾，无需任何对账状态）。
  * <p>
  * 路由表内容：model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
- * → {@code ApiRoute}（内部类，持该入口配置、一行委托本类过程方法）。
+ * → {@code ApiRoute}（内部类，持该入口配置、一行委托本类过程方法）。未注册路径
+ * 由 feat {@link Router} 默认处理器回裸 404（纯 API 网关：管理台只在开发期经
+ * vite dev server 访问，不随 JAR 交付）。
  * <p>
  * 一次候选尝试的回调状态收在 {@code CandidateAttempt}（内部类）：头回调决定
  * 切换还是收流，body 回调按流式（StreamRelay 逐段翻译/旁路）或缓冲（收完再整体
@@ -145,27 +145,21 @@ public class DataPlaneController {
     @Autowired
     private UsageMetrics usageMetrics;
 
-    /** 当前生效路由表（volatile：换代整体替换，在途请求持旧引用收尾）。 */
-    private volatile Router router;
-    /** 本表构建自的配置代数。 */
-    private volatile long builtGeneration;
-    /** 重建失败的那一代（同代不重试；下一代配置变化恢复尝试）。 */
-    private volatile long failedGeneration = -1;
-    /** 重建互斥（双检：拿到锁后再核一次代数，并发请求只触发一次重建）。 */
-    private final Object rebuildLock = new Object();
-    /** 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；换代重建时刷新）。 */
+    /** 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；buildRouter 成功时刷新）。 */
     private volatile long routesLoadedAtMillis;
     /** 在途请求注册表：客户端断连与进程关停时按它取消上游交换。 */
     private final Map<HttpRequest, ForwardContext> inflight =
             new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
     /**
-     * 启动装配：按 ConfigCenter 装载的初始快照构建第一代表。
-     * 构建失败（配置非法）抛异常 → 容器启动失败，进程不带着坏配置对外服务。
+     * 启动装配：登记路由表工厂并触发初始构建（构建在 ConfigCenter，失败上抛
+     * → 容器启动失败，进程不带着坏配置对外服务）。工厂方向只能是
+     * Controller → Bean：ApiRoute 挂点委托本类过程方法，Bean 无法反向引用 Controller。
      */
     @PostConstruct
     public void init() {
-        rebuild(configCenter.current(), configCenter.generation());
+        configCenter.setRouterFactory(this::buildRouter);
+        configCenter.rebuildRouter();
     }
 
     /**
@@ -192,13 +186,13 @@ public class DataPlaneController {
     }
 
     /**
-     * 数据面通配入口：注册阶段只执行一次，所有连接共享。每个请求先对账配置代数
-     * （变了就地换代），再走当前路由表——热更新替换后，新请求立即走新表。
+     * 数据面通配入口：注册阶段只执行一次，所有连接共享。每次分发走当前路由表
+     * （ConfigCenter 换代时原子替换——热更新后，新请求立即走新表）。
      * <p>
      * HTTP/1.1 的路由分发与响应写出在<b>头阶段</b>（{@link #onHeaderComplete}）完成；
      * body 阶段的 handle 到达时响应通常已写出（或已挂异步升级）。走到这里且响应未写，
      * 说明请求经过了路由级拦截器包装（守卫的 {@code /api/v1/*} 模式覆盖使未注册路径
-     * 不再进头阶段分发）——补一次头阶段分发，让兜底 404/静态资源逻辑执行。
+     * 不再进头阶段分发）——补一次头阶段分发，让兜底 404 逻辑执行。
      * <b>不能调用 {@code router().handle(Request, future)}（Router 的双参 handle
      * 仅支持 HTTP/2，HTTP/1.1 直接抛 UnsupportedOperationException）</b>。
      */
@@ -243,49 +237,24 @@ public class DataPlaneController {
         };
     }
 
-    // ------------------------------------------------------------------ 路由表持有与换代
+    // ------------------------------------------------------------------ 路由表（生成在 ConfigCenter）
 
     /**
-     * 当前路由表（每次分发前对账配置代数，落后则就地重建）。
+     * 当前路由表（ConfigCenter 持有与换代，这里只读）。
      */
     private Router router() {
-        long current = configCenter.generation();
-        if (current != builtGeneration && current != failedGeneration) {
-            synchronized (rebuildLock) {
-                current = configCenter.generation();
-                if (current != builtGeneration && current != failedGeneration) {
-                    try {
-                        rebuild(configCenter.current(), current);
-                    } catch (Throwable error) {
-                        // 重建失败保持旧表继续服务；同代不重试（避免每请求重建风暴），
-                        // 下一次配置变更（新代数）恢复尝试。错误 loudly 落日志。
-                        failedGeneration = current;
-                        LOGGER.warn("路由表重建失败（保持旧表）: " + error);
-                    }
-                }
-            }
-        }
-        return router;
+        return configCenter.router();
     }
 
     /**
-     * 用给定配置快照构建新路由表并原子替换。锁内单线程调用（init 或 router() 的重建）。
+     * 路由表工厂（登记给 ConfigCenter，启动初始构建与每次换代都走它）：
+     * model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
+     * → {@link ApiRoute}（持该入口配置，委托本类过程方法）。
+     * routesLoadedAtMillis 在构建成功时最后刷新——构建失败时保持旧值，与旧表一致
+     * （anthropic /v1/models 的列表稳定性以配置换代为准）。
      */
-    private void rebuild(FerryConfig config, long generation) {
-        Router table = build(config);
-        this.router = table;
-        this.builtGeneration = generation;
-    }
-
-    /**
-     * 数据面路由表：model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
-     * → {@link ApiRoute}（持该入口配置，委托本类过程方法），尾挂 {@code /*} 兜底
-     * （静态资源 → 404）。routesLoadedAtMillis 用配置装载时刻（ConfigCenter 持有），
-     * 路由表重建不刷新它——anthropic /v1/models 的列表稳定性以配置换代为准。
-     */
-    private Router build(FerryConfig config) {
+    private Router buildRouter(FerryConfig config) {
         Router table = new Router();
-        this.routesLoadedAtMillis = configCenter.loadedAtMillis();
         for (ModelApiConfig api : config.modelApis()) {
             ApiRoute route = new ApiRoute(api);
             String prefix = api.basePath();
@@ -293,6 +262,7 @@ public class DataPlaneController {
                 table.route(prefix + endpoint, route);
             }
         }
+        this.routesLoadedAtMillis = configCenter.loadedAtMillis();
         return table;
     }
 

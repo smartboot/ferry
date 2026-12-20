@@ -184,8 +184,7 @@ ferry:
   #   GET  /admin/logs     最近请求明细（进程内 ring buffer，重启归零）
   #   GET  /admin/status   运行状态
   #   GET  /admin/config   当前配置（密钥掩码）
-  #   GET  /admin/console  单页控制台
-  #   浏览器打开 / 为 React 管理台（前端构建产物打进 JAR 时可用）
+  #   React 管理台不随 JAR 交付（纯 API 网关）：只在开发期经 vite dev server 访问。
   #
   #   /api/v1/*（供应商/模型/Model API/API Key CRUD）与 /admin/* 共用本密钥。
   #

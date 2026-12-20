@@ -13,6 +13,7 @@ import tech.smartboot.feat.cloud.annotation.PostConstruct;
 import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
+import tech.smartboot.feat.router.Router;
 import tech.smartboot.ferry.config.AdminConfig;
 import tech.smartboot.ferry.config.ConfigException;
 import tech.smartboot.ferry.config.ConfigLoader;
@@ -29,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * 数据面配置中心：model-apis / providers 等业务配置的<b>唯一装载者与持有者</b>
@@ -43,14 +45,21 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       {@link ConfigBridge#configFingerprint}），与上轮不同即重载；CRUD Controller
  *       写库后调 {@link #reloadFromDb()} 即时触发。多实例共享同一 DB 时，任何实例
  *       的写操作都会让其余实例在下一轮收敛。</li>
- *   <li><b>对外只读</b>：{@link #current()} 给管理面视图、鉴权与路由层读当前快照；
- *       {@link #generation()} 给路由层（DataPlaneController）对账配置代数——变了
- *       就地重建路由表。Controller 不进 Bean 容器（无法被 Bean 反向调用），
- *       这两个读方法是配置换代对 Controller 侧的全部通知通道。</li>
+ *   <li><b>路由表生成</b>：配置的派生物路由表（{@link Router}）在本类生成与持有——
+ *       配置在哪装载，路由表就在哪换。挂点 handler 委托 DataPlaneController 的过程
+ *       方法，而 Bean 无法反向引用 Controller（Controller 不进容器），所以工厂由
+ *       DataPlaneController 在自己的 {@code @PostConstruct}（order=127，晚于本 Bean）
+ *       主动登记（{@link #setRouterFactory}）并触发初始构建
+ *       （{@link #rebuildRouter()}，失败上抛 = fail-fast 启动）；此后每次换代在
+ *       {@link #reloadFromDb} 内重建，失败保旧表打日志（没有按请求重建，无风暴）。
+ *       Controller 每次分发读 {@link #router()}（volatile 原子替换，在途请求持旧表
+ *       收尾）。</li>
  * </ul>
  * 换代语义：{@link #reloadFromDb} 先换 ProviderRegistry 连接池（旧代退役、在途请求
- * 排干收尾），成功后才发布新快照并递增代数——读侧看到新代数时连接池与新快照必然
- * 已就位。失败的新配置不碰运行时（异常上抛，调用方按旧快照继续服务、下轮重试）。
+ * 排干收尾），成功后发布新快照、重建路由表、递增代数——读侧看到新代数时连接池、
+ * 新快照与新路由表必然已就位（路由表构建失败时例外：旧表继续服务，代数照常递增，
+ * 下一轮配置变化恢复尝试）。失败的新配置不碰运行时（异常上抛，调用方按旧快照继续
+ * 服务、下轮重试）。
  * <p>
  * Ferry 只有 DB 一种模式（feat.yaml 的 {@code feat.mybatis} 必配）：业务数据、
  * 消费者密钥、纳管实例全在库，feat.yaml 的 ferry 段是空库首启种子与管理密钥来源。
@@ -87,7 +96,19 @@ public final class ConfigCenter {
 
     /** 当前生效快照（volatile：reload 后立即对新读者生效；装载前为 null，getter 有守卫） */
     private volatile FerryConfig current;
-    /** 配置换代计数（reload 成功后递增；路由层据此重建路由表）。初始 0 = 启动装配的那一代 */
+    /**
+     * 当前生效路由表（volatile：换代整体替换，在途请求持旧引用收尾）。
+     * 构建由 {@link #routerFactory} 完成；初始构建在 DataPlaneController 的
+     * {@code @PostConstruct}（order=127，晚于本 Bean）——本类自己的 init 时工厂
+     * 还未登记，不能也不需要构建。
+     */
+    private volatile Router router;
+    /**
+     * 路由表工厂（DataPlaneController 登记）：挂点 handler 委托 Controller 的过程
+     * 方法，Bean 无法反向引用 Controller，只能由 Controller 主动登记。
+     */
+    private volatile Function<FerryConfig, Router> routerFactory;
+    /** 配置换代计数（reload 成功后递增；诊断值——路由表换代已内化，无需外部对账）。初始 0 = 启动装配的那一代 */
     private volatile long generation;
     /** 当前快照装载时刻（路由表构建时作为 anthropic /v1/models 的 created_at）。 */
     private volatile long loadedAtMillis;
@@ -131,8 +152,32 @@ public final class ConfigCenter {
     }
 
     /**
-     * 当前配置代数（reload 成功后递增；初始 0 = 启动装配的那一代）。
-     * 路由层每次分发前比对：变了 = 配置已换代，按需重建路由表。
+     * 当前生效路由表（DataPlaneController 每次分发读它；volatile 原子替换，
+     * 换代后新请求立即走新表，在途请求持旧表收尾）。
+     */
+    public Router router() {
+        return router;
+    }
+
+    /**
+     * 登记路由表工厂（DataPlaneController 在其 {@code @PostConstruct} 调用，
+     * 随后立即调 {@link #rebuildRouter()} 完成初始构建）。
+     */
+    public void setRouterFactory(Function<FerryConfig, Router> routerFactory) {
+        this.routerFactory = routerFactory;
+    }
+
+    /**
+     * 按当前快照重建路由表并原子替换。<b>失败上抛</b>：初始构建（Controller 启动
+     * fail-fast）需要它炸出启动失败；换代路径（reloadFromDb）在调用侧 catch 保旧表。
+     */
+    public void rebuildRouter() {
+        this.router = routerFactory.apply(current);
+    }
+
+    /**
+     * 当前配置代数（reload 成功后递增；初始 0 = 启动装配的那一代）。诊断值——
+     * 路由表换代已内化到 reloadFromDb，无外部对账消费方。
      */
     public long generation() {
         return generation;
@@ -152,9 +197,11 @@ public final class ConfigCenter {
      * 30s 轮询收敛到同一方法）。
      * <p>
      * synchronized：并发 reload 必须串行。编排顺序：先换连接池（ProviderRegistry.reload，
-     * 旧代退役、在途排干），成功后发布新快照并递增代数——读侧看到新代数时一切已就位。
-     * admin 段每次都从 feat.yaml 重新解析（运维凭证不入业务库；jar 内资源不可变，
-     * 实际就是构建期那份——保持与启动同一取值路径，行为一致）。
+     * 旧代退役、在途排干），成功后发布新快照、重建路由表、递增代数——读侧看到新代数
+     * 时一切已就位。路由表重建失败（如入口路径冲突漏过了落库校验）保旧表继续服务
+     * 并打日志：代数照常递增（没有按请求重建的路径，无重试风暴），下一次配置变更
+     * 恢复尝试。admin 段每次都从 feat.yaml 重新解析（运维凭证不入业务库；jar 内资源
+     * 不可变，实际就是构建期那份——保持与启动同一取值路径，行为一致）。
      */
     public synchronized void reloadFromDb() {
         AdminConfig admin = ConfigLoader.loadAdminFromFeatYaml();
@@ -164,6 +211,12 @@ public final class ConfigCenter {
         this.current = fresh;
         this.loadedAtMillis = System.currentTimeMillis();
         this.generation++;
+        try {
+            rebuildRouter();
+        } catch (Throwable error) {
+            // 重建失败保持旧表继续服务；没有按请求重建的路径，无需 failedGeneration 记账
+            LOGGER.warn("路由表重建失败（保持旧表）: " + error);
+        }
     }
 
     @PreDestroy
