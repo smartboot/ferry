@@ -28,10 +28,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Connections are created eagerly from the validated startup configuration so
  * an invalid or missing provider cannot first appear as a request-time surprise.
  * <p>
- * Bean order (100) is below the DataPlaneController unit (127). On shutdown the
- * controller's @PreDestroy therefore runs <i>after</i> this registry has closed
- * the upstream IO pool — in-flight cancellation degrades to best-effort (503
- * may not reach the client); accounting is still closed by cancelAllInflight.
+ * Bean order (200) is above the DataPlaneController unit (127). On shutdown the
+ * controller's @PreDestroy runs first, cancelling in-flight requests before this
+ * manager closes the shared upstream IO pool.
  * Hot-swap draining is unaffected (UpstreamClient acquire/release/retire
  * runs independently of Bean shutdown).
  * <p>
@@ -112,7 +111,7 @@ public final class UpstreamClientManager {
 
     /**
      * Returns the current connection, or null when the provider is unknown
-     * or the registry has already closed.
+     * or the manager has already closed.
      */
     public UpstreamClient client(String provider) {
         if (closed.get()) {
@@ -123,7 +122,7 @@ public final class UpstreamClientManager {
 
     /**
      * Closes all upstream clients before shutting down the shared channel group
-     * and its executor, both of which are owned by this registry.
+     * and its executor, both of which are owned by this manager.
      */
     @PreDestroy
     public void destroy() {
