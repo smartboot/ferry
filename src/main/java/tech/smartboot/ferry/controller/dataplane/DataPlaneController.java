@@ -22,8 +22,6 @@ import tech.smartboot.feat.core.common.HeaderName;
 import tech.smartboot.feat.core.common.HeaderValue;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.core.common.logging.Logger;
-import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
 import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
@@ -39,13 +37,8 @@ import tech.smartboot.ferry.protocol.Responder;
 import tech.smartboot.ferry.service.UpstreamService;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -98,28 +91,10 @@ import java.util.concurrent.CompletableFuture;
 @Controller
 public class DataPlaneController {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(DataPlaneController.class);
-
-    private static final Charset UTF8 = Charset.forName("UTF-8");
     /**
      * 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
-    /**
-     * 非流式响应体的缓冲上限（跨协议整包转换也在这条限制下）。
-     */
-    private static final int MAX_RELAY_BODY = 16 * 1024 * 1024;
-    /**
-     * 客户端主动断连的记账状态码（nginx 同款约定：499 = client closed request）。
-     */
-    private static final int CLIENT_CLOSED = 499;
-    private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
-    /**
-     * Feat HttpClient 收到 {@code Content-Encoding: gzip} 的上游响应时会自动解压，
-     * onResponseBody 给到的已是明文字节。此时 Content-Encoding 头必须一并剥离——
-     * 头说 gzip、体是明文，客户端会尝试二次解压而失败。Content-Length 同理（长度已变）。
-     */
-    private static final String STRIP_AFTER_UPSTREAM_DECOMPRESSION = "content-encoding";
 
     /**
      * 配置中心：当前快照与配置代数的唯一来源（装载、30s 轮询、CRUD 即时触发都在它）
