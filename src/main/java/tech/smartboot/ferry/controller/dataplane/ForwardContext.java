@@ -20,15 +20,25 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Mutable state belonging to exactly one downstream request.
  * <p>
- * 除转发状态机外，还承载计量与访问日志需要的终态信息（状态码、最终 service、
+ * 前五个 final 字段是请求级元信息，由入口层（DataPlaneController）产生、构造后不变：
+ * <ul>
+ *   <li>归因维度：{@code api} 入口名、{@code model} 公开模型名、{@code keyHash} 消费者指纹；</li>
+ *   <li>协议维度：{@code clientProtocol} 入口协议 + {@code clientEndpoint} 客户端端点——
+ *       转发层按候选的上游协议逐个接线（同协议透传 / 跨协议适配）。</li>
+ * </ul>
+ * 其余为转发状态机，另承载计量与访问日志需要的终态信息（状态码、最终 service、
  * 首字延迟、字节数、token），在 {@code finish/writeFailure} 收口时一次性读走。
  */
 public final class ForwardContext {
     final HttpRequest request;
     final JSONObject payload;
     final CompletableFuture<Void> future;
-    /** 入口名 / 公开模型名 / keyHash，指标与日志的归因维度。 */
-    final RequestInfo info;
+    final String api;
+    final String model;
+    /** 消费者归因指纹（入口启用鉴权才有；hash 过的 key，拿不回原文）。 */
+    final String keyHash;
+    final String clientProtocol;
+    final String clientEndpoint;
     final long startedNanos;
     final AtomicBoolean finished = new AtomicBoolean();
     private final AtomicInteger generation = new AtomicInteger();
@@ -57,11 +67,16 @@ public final class ForwardContext {
     private final Map<String, JSONObject> convertedPayloads = new HashMap<String, JSONObject>();
 
     public ForwardContext(HttpRequest request, JSONObject payload, CompletableFuture<Void> future,
-                          RequestInfo info, long startedNanos) {
+                          String api, String model, String keyHash,
+                          String clientProtocol, String clientEndpoint, long startedNanos) {
         this.request = request;
         this.payload = payload;
         this.future = future;
-        this.info = info;
+        this.api = api;
+        this.model = model;
+        this.keyHash = keyHash;
+        this.clientProtocol = clientProtocol;
+        this.clientEndpoint = clientEndpoint;
         this.startedNanos = startedNanos;
     }
 

@@ -423,9 +423,9 @@ public class DataPlaneController {
             return;
         }
 
-        forward(request, future, candidates, payload,
-                new RequestInfo(api.name(), model.trim(), clientKeyHash(api, request),
-                        api.protocol(), endpointOf(api, request)));
+        forward(candidates, new ForwardContext(request, payload, future,
+                api.name(), model.trim(), clientKeyHash(api, request),
+                api.protocol(), endpointOf(api, request), System.nanoTime()));
     }
 
     // ------------------------------------------------------------------ 模型选路（纯配置决策）
@@ -556,28 +556,25 @@ public class DataPlaneController {
 
     /**
      * Executes the ordered provider candidates for this request.
-     *
-     * @param info request attribution: api / model / keyHash / 客户端协议与端点
+     * 未就绪 / 无候选的早退路径直接写错误响应收口（不注册 inflight、不记指标）。
      */
-    private void forward(HttpRequest request, CompletableFuture<Void> future,
-                         List<RouteStrategy> candidates, JSONObject payload, RequestInfo info) {
+    private void forward(List<RouteStrategy> candidates, ForwardContext ctx) {
         if (providerRegistry == null || !providerRegistry.isReady()) {
-            writeGatewayError(request, future, 503, "gateway not ready", info.clientProtocol());
+            writeGatewayError(ctx.request, ctx.future, 503, "gateway not ready", ctx.clientProtocol);
             return;
         }
         if (candidates == null || candidates.isEmpty()) {
-            writeGatewayError(request, future, 502, "no provider candidates", info.clientProtocol());
+            writeGatewayError(ctx.request, ctx.future, 502, "no provider candidates", ctx.clientProtocol);
             return;
         }
-        ForwardContext forwardContext = new ForwardContext(request, payload, future, info, System.nanoTime());
-        inflight.put(request, forwardContext);
+        inflight.put(ctx.request, ctx);
         if (usageMetrics != null) {
-            usageMetrics.requestStarted(info.api(), info.model(), info.keyHash());
+            usageMetrics.requestStarted(ctx.api, ctx.model, ctx.keyHash);
         }
         try {
-            attempt(forwardContext, candidates, 0);
+            attempt(ctx, candidates, 0);
         } catch (Throwable error) {
-            writeFailure(forwardContext, 502, "unable to start provider request");
+            writeFailure(ctx, 502, "unable to start provider request");
         }
     }
 
@@ -610,15 +607,15 @@ public class DataPlaneController {
         final int generation = ctx.nextGeneration();
         final boolean streaming = Boolean.TRUE.equals(ctx.payload.getBoolean("stream"));
         final String upstreamProtocol = connection.service().protocol();
-        final boolean cross = Wire.crossProtocol(ctx.info.clientProtocol(), upstreamProtocol);
+        final boolean cross = Wire.crossProtocol(ctx.clientProtocol, upstreamProtocol);
 
         // 协议接线与请求体转换都可能明确失败（无对应端点 / 语义不可映射）——
         // 这类失败与上游无关：跳过该候选，全部不可用时回 400 说明原因。
         final String upstreamEndpoint;
         final JSONObject outgoing;
         try {
-            upstreamEndpoint = Wire.upstreamEndpoint(ctx.info.clientProtocol(), ctx.info.clientEndpoint(), upstreamProtocol);
-            outgoing = outgoingPayload(ctx, ctx.info, route, cross);
+            upstreamEndpoint = Wire.upstreamEndpoint(ctx.clientProtocol, ctx.clientEndpoint, upstreamProtocol);
+            outgoing = outgoingPayload(ctx, route, cross);
         } catch (ConversionException e) {
             skipCandidate(ctx, candidates, index, generation, connection, e);
             return;
@@ -668,7 +665,7 @@ public class DataPlaneController {
      * 跨协议 → {@link MessageConverter} 语义转换（转换结果按"上游模型名"缓存——
      * 同名上游模型的转换在多个候选间只算一次；不同名各转各的）。
      */
-    private static JSONObject outgoingPayload(ForwardContext ctx, RequestInfo info,
+    private static JSONObject outgoingPayload(ForwardContext ctx,
                                               RouteStrategy route, boolean cross) {
         String upstreamModel = route.upstreamModel();
         if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
@@ -684,7 +681,7 @@ public class DataPlaneController {
         return ctx.convertedPayload(model, new java.util.function.Function<String, JSONObject>() {
             @Override
             public JSONObject apply(String key) {
-                return Protocol.isAnthropic(info.clientProtocol())
+                return Protocol.isAnthropic(ctx.clientProtocol)
                         ? MessageConverter.openAiRequestFromAnthropic(source, key)
                         : MessageConverter.anthropicRequestFromOpenAi(source, key);
             }
@@ -747,8 +744,8 @@ public class DataPlaneController {
             this.streaming = streaming;
             this.cross = cross;
             this.relay = streaming
-                    ? StreamRelay.create(ctx.info.clientProtocol(),
-                    connection.service().protocol(), ctx.info.model())
+                    ? StreamRelay.create(ctx.clientProtocol,
+                    connection.service().protocol(), ctx.model)
                     : null;
             this.buffered = streaming ? null : new ByteArrayOutputStream(1024);
         }
@@ -870,7 +867,7 @@ public class DataPlaneController {
                 ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
             }
             if (cross) {
-                body = MessageConverter.convertResponse(ctx.info.model(), connection.service().protocol(),
+                body = MessageConverter.convertResponse(ctx.model, connection.service().protocol(),
                         body, response.statusCode());
             }
             prepareDownstream(response);
@@ -952,7 +949,7 @@ public class DataPlaneController {
             if (ctx.responseStarted) {
                 if (streaming) {
                     try {
-                        writeDownstream(Responder.interruptionFrame(ctx.info.clientProtocol()));
+                        writeDownstream(Responder.interruptionFrame(ctx.clientProtocol));
                     } catch (Throwable ignored) {
                         // The downstream may have disconnected while the error frame was written.
                     }
@@ -980,9 +977,9 @@ public class DataPlaneController {
      */
     private void recordUpstreamFailure(ForwardContext ctx, String failedService, boolean switched) {
         if (usageMetrics != null) {
-            usageMetrics.upstreamAttemptFailed(ctx.info.api(), ctx.info.model(), failedService);
+            usageMetrics.upstreamAttemptFailed(ctx.api, ctx.model, failedService);
             if (switched) {
-                usageMetrics.retrySwitch(ctx.info.api(), ctx.info.model(), failedService);
+                usageMetrics.retrySwitch(ctx.api, ctx.model, failedService);
             }
         }
     }
@@ -993,7 +990,7 @@ public class DataPlaneController {
      */
     private void recordCompletion(ForwardContext ctx) {
         ctx.releaseBound();
-        RequestOutcome outcome = new RequestOutcome(ctx.info.api(), ctx.info.model(), ctx.info.keyHash(),
+        RequestOutcome outcome = new RequestOutcome(ctx.api, ctx.model, ctx.keyHash,
                 ctx.currentService(), ctx.upstreamModel(), ctx.finalStatus(), ctx.durationMs(),
                 ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(),
                 ctx.cacheWriteTokens(), ctx.cacheReadTokens());
@@ -1023,7 +1020,7 @@ public class DataPlaneController {
             recordCompletion(ctx);
         } finally {
             try {
-                Responder.gatewayError(ctx.request, ctx.info.clientProtocol(), status, message);
+                Responder.gatewayError(ctx.request, ctx.clientProtocol, status, message);
             } catch (Throwable error) {
                 LOGGER.warn("Unable to write gateway error response: " + error);
             } finally {
@@ -1105,7 +1102,7 @@ public class DataPlaneController {
                 if (!ctx.responseStarted) {
                     try {
                         ctx.gatewayStatus(503);
-                        Responder.gatewayError(ctx.request, ctx.info.clientProtocol(), 503, "gateway shutting down");
+                        Responder.gatewayError(ctx.request, ctx.clientProtocol, 503, "gateway shutting down");
                     } catch (Throwable ignored) {
                         // Downstream may already be gone.
                     }
