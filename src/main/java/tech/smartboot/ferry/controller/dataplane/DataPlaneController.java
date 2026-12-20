@@ -105,10 +105,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 注册阶段调用 {@code dataPlane()} 工厂方法时路由表必然已初始化。
  * <p>
  * <b>关停顺序（已知妥协）</b>：destroy 按 order 升序执行，Controller（127）的
- * {@code @PreDestroy} 晚于 UpstreamClientManager（200）关闭上游 IO 线程池——进程关停时
- * 在途取消是兜底质量（503 可能写不出，closeRest 可能因线程池已停而无效），记账仍由
- * {@code cancelAllInflight} 完成。热更新排干不受影响（UpstreamClient 的
- * acquire/release/retire 与 Bean 关停独立）。
+ * {@code @PreDestroy} 按 Bean order 升序执行：本 Controller（127）先于
+ * UpstreamClientManager（200）关闭上游 IO 线程池，因此先取消在途请求，再释放
+ * 上游客户端资源。热更新排干不受影响（UpstreamClient 的 acquire/release/retire
+ * 与 Bean 关停独立）。
  */
 @Controller
 public class DataPlaneController {
