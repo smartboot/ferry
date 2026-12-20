@@ -18,8 +18,8 @@ import tech.smartboot.feat.core.server.HttpServer;
  *       进程级取消）；provider 的连接与配置按名称经 {@code service.upstreamService} 解析；
  *       配置中心（ConfigCenter：启动装配 + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
  *   <li>{@code service}：上游服务——{@code UpstreamService} 按 provider 名称解析当前生效的
- *       上游连接与配置（就绪检查/连接获取）；转发状态机与单请求状态（{@code ForwardContext}）
- *       留在 {@code controller.dataplane}，不随服务下沉；</li>
+ *       上游连接与配置（就绪检查/连接获取）；转发状态机留在 {@code controller.dataplane}，
+ *       不随服务下沉；</li>
  *   <li>{@code controller.api}：控制面开放接口——五类资源 CRUD、metrics 与
  *       鉴权/网关转发拦截器（Authorization 优先，未传回落会话）；</li>
  *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话），

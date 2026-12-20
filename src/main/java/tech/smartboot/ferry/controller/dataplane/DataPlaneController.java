@@ -82,8 +82,7 @@ import java.util.concurrent.CompletableFuture;
  * 切换还是收流，body 回调按流式（StreamRelay 逐段翻译/旁路）或缓冲（收完再整体
  * 转换）两路走。跨协议的形状转换在 {@code protocol.adapter}（MessageConverter /
  * UsageJson / Responder），本类只做编排。计量与访问日志在这里收口：每个请求恰好
- * 一条终态记录（指标 + 一行访问日志），终态信息由 {@link ForwardContext} 承载、
- * 以 {@link RequestOutcome} 快照交给指标。
+ * 一条终态记录（指标 + 一行访问日志），终态信息以 {@link RequestOutcome} 快照交给指标。
  * <p>
  * 装配时序：Controller 单元默认 order=127（{@code Byte.MAX_VALUE}），容器全部
  * {@code @Autowired} → 全部 postConstruct（order 升序）→ 全部路由注册——本类
