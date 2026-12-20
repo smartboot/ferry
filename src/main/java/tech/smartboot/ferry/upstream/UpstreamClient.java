@@ -16,20 +16,16 @@ import java.nio.channels.AsynchronousChannelGroup;
 
 /**
  * One upstream service backed by one Feat HttpClient.
- * All supported endpoints share the same Feat-managed connection pool, so
- * maxConcurrency is enforced per service rather than once per endpoint.
- * <p>
- * 鉴权头按上游协议：openai 用 {@code Authorization: Bearer}，
- * anthropic 用 {@code x-api-key} + {@code anthropic-version}。
- * <p>
- * 热更新退役语义：{@link #retire()} 之后不再有新请求使用本连接；已发出的在途请求
- * 通过 {@link #acquire()}/{@link #release()} 计数保护自己——计数归零且已退役时才真正
- * close（close 幂等）。这样换配置不会切断在途流式响应。
+ * All supported endpoints share one Feat-managed connection pool and one
+ * service-level concurrency limit.
+ *
+ * The asynchronous channel group is supplied by Ferry and is never owned here.
  */
 public final class UpstreamClient {
     private final UpstreamConfig service;
     private final HttpClient client;
     private final String basePath;
+
     private int inflight;
     private boolean retired;
     private boolean closed;
@@ -41,14 +37,13 @@ public final class UpstreamClient {
         this.client.options().connectTimeout(Math.min(service.timeoutMs(), 5000));
         this.client.options().idleTimeout(service.timeoutMs());
         this.client.options().maxConnections(service.maxConcurrency());
+
         String path = URI.create(service.baseUrl()).getRawPath();
         this.basePath = path == null || "/".equals(path) ? "" : path;
-
     }
 
     /**
-     * Creates a POST request for the given endpoint. Request-specific headers
-     * and body are added by the execution layer.
+     * Creates a Feat asynchronous POST request for an upstream endpoint.
      */
     public HttpPost client(String endpoint) {
         if (endpoint == null || !endpoint.startsWith("/")) {
@@ -70,10 +65,8 @@ public final class UpstreamClient {
         return service;
     }
 
-    // ------------------------------------------------------------------ 生命周期（热更新用）
-
     /**
-     * 在途计数 +1。转发层每次用本连接发起一次候选尝试配对一次 release。
+     * Acquire a lease only while this configuration generation is active.
      */
     public synchronized boolean acquire() {
         if (retired || closed) {
@@ -84,7 +77,7 @@ public final class UpstreamClient {
     }
 
     /**
-     * 在途计数 -1；归零且已退役则关闭本连接（幂等）。
+     * Release one request lease. A retired client closes after its last request.
      */
     public void release() {
         boolean closeNow;
@@ -101,7 +94,7 @@ public final class UpstreamClient {
     }
 
     /**
-     * 退役：不再接新请求。没有在途时立即关闭。
+     * Stop accepting leases from new requests; existing requests may finish.
      */
     void retire() {
         boolean closeNow;
@@ -115,7 +108,7 @@ public final class UpstreamClient {
     }
 
     /**
-     * 关闭 Feat 客户端及其连接池（幂等）。
+     * Close this Feat HttpClient. The shared channel group remains Ferry-owned.
      */
     public void close() {
         synchronized (this) {
@@ -125,69 +118,5 @@ public final class UpstreamClient {
             closed = true;
         }
         client.close();
-    }
-}    /**
-     * Creates a POST request for the given endpoint. Request-specific headers
-     * and body are added by the execution layer.
-     */
-    public HttpPost client(String endpoint) {
-        HttpClient client = clients.get(endpoint);
-        if (client == null) {
-            throw new IllegalArgumentException("unknown provider endpoint: " + endpoint);
-        }
-        return client.post().header(header -> {
-            if (Protocol.isAnthropic(service.protocol())) {
-                if (FeatUtils.isNotBlank(service.apiKey())) {
-                    header.set("x-api-key", service.apiKey());
-                }
-                header.set("anthropic-version", Protocol.ANTHROPIC_VERSION);
-            } else if (FeatUtils.isNotBlank(service.apiKey())) {
-                header.set("Authorization", "Bearer " + service.apiKey());
-            }
-        });
-    }
-
-    public UpstreamConfig service() {
-        return service;
-    }
-
-    // ------------------------------------------------------------------ 生命周期（热更新用）
-
-    /**
-     * 在途计数 +1。转发层每次用本连接发起一次候选尝试配对一次 release。
-     */
-    public void acquire() {
-        inflight.incrementAndGet();
-    }
-
-    /**
-     * 在途计数 -1；归零且已退役则关闭本连接（幂等）。
-     */
-    public void release() {
-        if (inflight.decrementAndGet() == 0 && retired.get()) {
-            close();
-        }
-    }
-
-    /**
-     * 退役：不再接新请求。没有在途时立即关闭。
-     */
-    void retire() {
-        retired.set(true);
-        if (inflight.get() == 0) {
-            close();
-        }
-    }
-
-    /**
-     * 关闭全部端点客户端（幂等）。
-     */
-    public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        for (HttpClient client : clients.values()) {
-            client.close();
-        }
     }
 }
