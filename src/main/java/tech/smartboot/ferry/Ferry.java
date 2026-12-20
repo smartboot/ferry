@@ -27,7 +27,7 @@ import tech.smartboot.feat.core.server.HttpServer;
  * 业务配置的装载/持有/30s 轮询换代（启动装配与热更新同一入口）、
  * {@code config.*} 配置快照与装载校验（纯内存、可裸测，不依赖持久层）、
  * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、
- * {@code provider.*} 上游连接与转发。
+ * {@code upstream.*} Feat HttpClient 实例映射与生命周期协调。
  * 其余：{@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、
  * {@code metrics.*} 用量与单价快照。
  * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
