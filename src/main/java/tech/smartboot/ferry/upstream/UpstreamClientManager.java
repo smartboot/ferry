@@ -12,70 +12,36 @@ import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.UpstreamConfig;
 
-import java.io.IOException;
 import java.nio.channels.AsynchronousChannelGroup;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Owns the upstream HTTP client pool for the lifetime of the application.
- * Connections are created eagerly from the validated startup configuration so
- * an invalid or missing provider cannot first appear as a request-time surprise.
- * <p>
- * Bean order (200) is above the DataPlaneController unit (127). On shutdown the
- * controller's @PreDestroy runs first, cancelling in-flight requests before this
- * manager closes the shared upstream IO pool.
- * Hot-swap draining is unaffected (UpstreamClient acquire/release/retire
- * runs independently of Bean shutdown).
- * <p>
- * 配置的装载与换代编排不在本类（那是 {@code ConfigCenter} 的职责）：本类只消费
- * 传入的配置快照构建连接池——初始代在 {@code @PostConstruct} 读 {@code config} Bean
- * （order=0，ConfigCenter order=1 装填），运行期换代由 ConfigCenter.reloadFromDb 调
- * {@link #reload(FerryConfig)} 驱动。
- * <p>
- * 热更新：{@link #reload(FerryConfig)} 构建新一代连接并原子替换；
- * 旧代立即退役（不再接新请求），但已发出的在途请求持有旧代连接直到收尾——
- * 退役连接的最后一个在途请求释放时才真正关闭。失败的新配置不碰运行时。
+ * Owns the mapping and lifecycle of Feat HttpClient instances only.
+ * Ferry supplies and owns the shared asynchronous channel group.
+ *
+ * Configuration loading and reload orchestration belong to ConfigCenter.
+ * This manager eagerly builds a new client generation, atomically publishes
+ * it, then retires the previous generation. In-flight requests may finish
+ * on retired clients; the last lease closes that generation's Feat clients.
  */
 @Bean(value = "upstreamClientManager", order = 200)
 public final class UpstreamClientManager {
-    /**
-     * 启动代配置（{@code config} Bean，order=0；ConfigBootstrap 时代的口径延续）。
-     * volatile：reload 在锁内换值，isReady 等无锁读需要可见性保证。
-     * {@code @Autowired}：容器装配阶段注入初始快照；缺了注解 feat-cloud 不会生成
-     * setConfig 注入，启动时这里的值是 null。
-     */
     @Autowired
     private volatile FerryConfig config;
 
-    private volatile Map<String, UpstreamClient> connections = Collections.emptyMap();
-    private ExecutorService ioExecutor;
+    /** Shared asynchronous channel group supplied and lifecycle-managed by Ferry. */
+    @Autowired
     private AsynchronousChannelGroup channelGroup;
+
+    private volatile Map<String, UpstreamClient> clients = Collections.emptyMap();
     private final AtomicBoolean closed = new AtomicBoolean();
 
     @PostConstruct
     public void init() {
-        Map<String, UpstreamClient> initialized = new LinkedHashMap<String, UpstreamClient>();
-        try {
-                initialized.putAll(build(config));
-        } catch (Throwable e) {
-            for (UpstreamClient connection : initialized.values()) {
-                try {
-                    connection.close();
-                } catch (Throwable ignored) {
-                    // Preserve the initialization failure.
-                }
-            }
-            shutdownRuntime();
-            throw new IllegalStateException("初始化上游 HTTP 客户端失败", e);
-        }
-        connections = Collections.unmodifiableMap(initialized);
+        clients = Collections.unmodifiableMap(build(config));
     }
 
     public void setConfig(FerryConfig config) {
@@ -83,113 +49,55 @@ public final class UpstreamClientManager {
     }
 
     /**
-     * 热更新：新一代连接构建成功后原子替换；旧代退役、在途请求收尾后自然关闭。
-     * 新配置的校验在调用方（ConfigLoader）完成——校验失败根本到不了这里。
-     * synchronized：reload 期间 client() 仍读 volatile 快照，不受阻塞影响。
+     * Publish a fully constructed generation before retiring the previous one.
+     * Client lookups remain lock-free through the volatile immutable snapshot.
      */
     public synchronized void reload(FerryConfig newConfig) {
         if (closed.get()) {
-            throw new IllegalStateException("upstream client manager 已关闭");
+            throw new IllegalStateException("upstream client manager is closed");
         }
-        createRuntime();
         Map<String, UpstreamClient> fresh = build(newConfig);
-        Map<String, UpstreamClient> old = connections;
-        connections = Collections.unmodifiableMap(fresh);
-        this.config = newConfig;
-        for (UpstreamClient connection : old.values()) {
-            connection.retire();
+        Map<String, UpstreamClient> previous = clients;
+        clients = Collections.unmodifiableMap(fresh);
+        config = newConfig;
+        for (UpstreamClient client : previous.values()) {
+            client.retire();
         }
     }
 
-    /**
-     * Returns true when the registry is open and every configured provider has a client.
-     */
     public boolean isReady() {
-        return !closed.get() && connections.size() == config.services().size();
+        FerryConfig snapshot = config;
+        return !closed.get() && snapshot != null && clients.size() == snapshot.services().size();
     }
 
-    /**
-     * Returns the current connection, or null when the provider is unknown
-     * or the manager has already closed.
-     */
-    public UpstreamClient client(String provider) {
+    public UpstreamClient client(String serviceName) {
         if (closed.get()) {
             return null;
         }
-        return connections.get(provider);
+        return clients.get(serviceName);
     }
 
-    /**
-     * Closes all upstream clients before shutting down the shared channel group
-     * and its executor, both of which are owned by this manager.
-     */
     @PreDestroy
     public void destroy() {
         close();
     }
 
+    /**
+     * Close only Feat clients owned by this manager.
+     * Never shut down the injected channel group; Ferry owns it.
+     */
     public void close() {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        Map<String, UpstreamClient> snapshot = connections;
-        connections = Collections.emptyMap();
-        for (UpstreamClient connection : snapshot.values()) {
+        Map<String, UpstreamClient> snapshot = clients;
+        clients = Collections.emptyMap();
+        for (UpstreamClient client : snapshot.values()) {
             try {
-                connection.retire();
+                client.retire();
             } catch (Throwable ignored) {
-                // Continue closing the remaining upstream clients.
+                // Continue retiring the remaining clients.
             }
-        }
-        shutdownRuntime();
-    }
-
-    // ------------------------------------------------------------------ 内部
-
-    private void createRuntime() {
-        if (ioExecutor != null) {
-            return;
-        }
-        int threads = Math.max(4, Runtime.getRuntime().availableProcessors() * 2);
-        ioExecutor = Executors.newFixedThreadPool(threads, new ThreadFactory() {
-            private final AtomicInteger sequence = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable task) {
-                Thread thread = new Thread(task, "ferry-upstream-io-" + sequence.incrementAndGet());
-                thread.setDaemon(true);
-                return thread;
-            }
-        });
-        try {
-            channelGroup = AsynchronousChannelGroup.withThreadPool(ioExecutor);
-        } catch (IOException e) {
-            ioExecutor.shutdownNow();
-            ioExecutor = null;
-            throw new IllegalStateException("创建上游 IO 线程组失败", e);
-        }
-    }
-
-    private Map<String, UpstreamClient> build(FerryConfig source) {
-        Map<String, UpstreamClient> built = new LinkedHashMap<String, UpstreamClient>();
-        for (UpstreamConfig service : source.services().values()) {
-            built.put(service.name(), new UpstreamClient(service, channelGroup));
-        }
-        return built;
-    }
-
-    private void shutdownRuntime() {
-        if (channelGroup != null) {
-            try {
-                channelGroup.shutdownNow();
-            } catch (IOException ignored) {
-                // The executor is also shut down below.
-            }
-            channelGroup = null;
-        }
-        if (ioExecutor != null) {
-            ioExecutor.shutdownNow();
-            ioExecutor = null;
         }
     }
 
