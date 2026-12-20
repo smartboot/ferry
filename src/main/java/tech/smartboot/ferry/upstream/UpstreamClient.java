@@ -13,8 +13,6 @@ import tech.smartboot.ferry.protocol.Protocol;
 
 import java.net.URI;
 import java.nio.channels.AsynchronousChannelGroup;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * One upstream service backed by one Feat HttpClient.
@@ -32,9 +30,9 @@ public final class UpstreamClient {
     private final UpstreamConfig service;
     private final HttpClient client;
     private final String basePath;
-    private final AtomicInteger inflight = new AtomicInteger();
-    private final AtomicBoolean retired = new AtomicBoolean();
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private int inflight;
+    private boolean retired;
+    private boolean closed;
 
     UpstreamClient(UpstreamConfig service, AsynchronousChannelGroup group) {
         this.service = service;
@@ -77,15 +75,27 @@ public final class UpstreamClient {
     /**
      * 在途计数 +1。转发层每次用本连接发起一次候选尝试配对一次 release。
      */
-    public void acquire() {
-        inflight.incrementAndGet();
+    public synchronized boolean acquire() {
+        if (retired || closed) {
+            return false;
+        }
+        inflight++;
+        return true;
     }
 
     /**
      * 在途计数 -1；归零且已退役则关闭本连接（幂等）。
      */
     public void release() {
-        if (inflight.decrementAndGet() == 0 && retired.get()) {
+        boolean closeNow;
+        synchronized (this) {
+            if (inflight <= 0) {
+                throw new IllegalStateException("upstream client lease underflow");
+            }
+            inflight--;
+            closeNow = inflight == 0 && retired && !closed;
+        }
+        if (closeNow) {
             close();
         }
     }
@@ -94,18 +104,25 @@ public final class UpstreamClient {
      * 退役：不再接新请求。没有在途时立即关闭。
      */
     void retire() {
-        retired.set(true);
-        if (inflight.get() == 0) {
+        boolean closeNow;
+        synchronized (this) {
+            retired = true;
+            closeNow = inflight == 0 && !closed;
+        }
+        if (closeNow) {
             close();
         }
     }
 
     /**
-     * 关闭全部端点客户端（幂等）。
+     * 关闭 Feat 客户端及其连接池（幂等）。
      */
     public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
         }
         client.close();
     }
