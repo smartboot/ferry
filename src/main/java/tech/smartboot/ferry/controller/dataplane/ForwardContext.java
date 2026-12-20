@@ -118,8 +118,10 @@ public final class ForwardContext {
         if (finished.get()) {
             return false;
         }
+        if (!connection.acquire()) {
+            return false;
+        }
         this.boundConnection = connection;
-        connection.acquire();
         return true;
     }
 
