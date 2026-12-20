@@ -1122,9 +1122,9 @@ public class DataPlaneController {
     }
 
     /**
-     * Controller shutdown: cancel in-flight requests. Order caveat: Controller
-     * units run at order=127, after UpstreamClientManager(200) has closed the
-     * upstream IO pool — see class javadoc.
+     * Controller shutdown: cancel in-flight requests before UpstreamClientManager
+     * (order=200) closes the shared upstream IO pool. Bean destroy hooks run in
+     * ascending order, so this controller (127) is invoked first.
      */
     @PreDestroy
     public void destroy() {
