@@ -8,7 +8,7 @@ package tech.smartboot.ferry.controller.dataplane;
 import com.alibaba.fastjson2.JSONObject;
 import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.server.HttpRequest;
-import tech.smartboot.ferry.provider.ProviderConnection;
+import tech.smartboot.ferry.upstream.UpstreamClient;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -56,7 +56,7 @@ public final class ForwardContext {
      * 当前候选尝试绑定的上游连接（持有着它的在途计数）。绑定/释放都在本对象锁内串行，
      * 保证每次 acquire 恰好配对一次 release——热更新退役连接靠它安全排干。
      */
-    private ProviderConnection boundConnection;
+    private UpstreamClient boundConnection;
     /**
      * 终态 token（解析到 usage 时设置；null = 无 usage）。四元组口径
      * {@code [总输入, 输出, 缓存写入, 缓存读取]}，与 StreamRelay 一致——
@@ -114,7 +114,7 @@ public final class ForwardContext {
      * 候选尝试登记：归因当前 service（终态归属），并持有连接的在途计数。
      * 返回 false = 请求已终态（不要再往下走；这次调用没有 acquire，无需清理）。
      */
-    synchronized boolean bindAttempt(ProviderConnection connection) {
+    synchronized boolean bindAttempt(UpstreamClient connection) {
         if (finished.get()) {
             return false;
         }
@@ -128,7 +128,7 @@ public final class ForwardContext {
      * 若 ctx 里绑定的已是别的（说明本连接已通过其他路径释放），本次调用是空操作——
      * 这是"每次 acquire 恰好一次 release"不破的关键。
      */
-    synchronized void releaseAttempt(ProviderConnection expected) {
+    synchronized void releaseAttempt(UpstreamClient expected) {
         if (boundConnection == expected) {
             boundConnection = null;
             expected.release();
@@ -139,7 +139,7 @@ public final class ForwardContext {
      * 释放任何仍在绑定的连接计数（终态收口时调用，只可能有一个）。
      */
     synchronized void releaseBound() {
-        ProviderConnection current = boundConnection;
+        UpstreamClient current = boundConnection;
         if (current != null) {
             boundConnection = null;
             current.release();
