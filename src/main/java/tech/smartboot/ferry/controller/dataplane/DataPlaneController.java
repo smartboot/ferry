@@ -600,7 +600,17 @@ public class DataPlaneController {
         // 在协议接线之前登记——上游请求发出前就要可供记账（早夭路径也归因正确）
         ctx.attemptService(route.provider(), effectiveUpstreamModel(route, ctx));
         if (!ctx.bindAttempt(connection)) {
-            // 请求已终态（如客户端断连抢先收口）；这次调用没有 acquire，无需清理
+            // 请求已终态（如客户端断连抢先收口）。若恰逢配置换代，旧客户端可能已
+            // 退役；重新读取当前快照，只在同一候选已换成新客户端时重试，避免丢失该候选。
+            if (ctx.finished.get()) {
+                return;
+            }
+            UpstreamClient current = upstreamClientManager.client(route.provider());
+            if (current != null && current != connection) {
+                attempt(ctx, candidates, index);
+            } else {
+                attempt(ctx, candidates, index + 1);
+            }
             return;
         }
 
