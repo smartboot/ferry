@@ -18,6 +18,7 @@ import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.core.client.HttpPost;
 import tech.smartboot.feat.core.client.HttpResponse;
 import tech.smartboot.feat.core.client.HttpRest;
+import tech.smartboot.feat.core.common.FeatUtils;
 import tech.smartboot.feat.core.common.HeaderName;
 import tech.smartboot.feat.core.common.HeaderValue;
 import tech.smartboot.feat.core.common.HttpStatus;
@@ -29,10 +30,8 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.config.FallbackConfig;
 import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
-import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.RequestOutcome;
 import tech.smartboot.ferry.metrics.UsageMetrics;
@@ -61,14 +60,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 数据面全流程的唯一载体（过程式直写）：路由表持有/换代、入口分发、消费者鉴权、
- * 端点预检、请求体读取、模型选路（权重/降级）、上游执行（重试切换/流式与缓冲
- * 中继/跨协议转换接线）、终态记账（指标 + 访问日志）与连接/进程生命周期收口，
- * 全部是本类的私有方法——按请求的生命周期顺序排列，不引入编排类。
+ * 端点预检、请求体读取、模型选路（由 {@link ModelApiConfig#planCandidates} 规划权重/
+ * 降级候选顺序）、上游执行（重试切换/流式与缓冲中继/跨协议转换接线）、终态记账
+ * （指标 + 访问日志）与连接/进程生命周期收口，除选路外全部是本类的私有方法
+ * ——按请求的生命周期顺序排列，不引入编排类。
  * <p>
  * 健康端点是纯值返回方法：healthz 直接返回 JSON；readyz 未就绪抛
  * {@link HttpException}(503)——探活器（K8s / 负载均衡）只看状态码。
@@ -150,11 +149,7 @@ public class DataPlaneController {
      */
     @Autowired
     private ApiKeyAuthorizer apiKeyAuthorizer;
-    /**
-     * 终态记账（usageMetrics Bean）。可为 null（无容器装配的裸用）——所有调用都要判空。
-     */
-    @Autowired
-    private UsageMetrics usageMetrics;
+
 
     /**
      * 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；buildRouter 成功时刷新）。
@@ -203,7 +198,7 @@ public class DataPlaneController {
      * 数据面通配入口：注册阶段只执行一次，所有连接共享。每次分发走当前路由表
      * （ConfigCenter 换代时原子替换——热更新后，新请求立即走新表）。
      * <p>
-     * HTTP/1.1 的路由分发与响应写出在<b>头阶段</b>（{@link #onHeaderComplete}）完成；
+     * HTTP/1.1 的路由分发与响应写出在<b>头阶段</b>完成；
      * body 阶段的 handle 到达时响应通常已写出（或已挂异步升级）。走到这里且响应未写，
      * 说明请求经过了路由级拦截器包装（守卫的 {@code /api/v1/*} 模式覆盖使未注册路径
      * 不再进头阶段分发）——补一次头阶段分发，让兜底 404 逻辑执行。
@@ -312,21 +307,37 @@ public class DataPlaneController {
             }
             JSONObject payload = (JSONObject) body;
 
+            // 识别模型
             String model = payload.getString("model");
             if (model == null || model.trim().isEmpty()) {
                 Responder.error(request, api.protocol(), 400, "缺少 model 字段", "invalid_request_error", "missing_model");
                 future.complete(null);
                 return;
             }
+            model = model.trim();
 
-            List<RouteStrategy> candidates = planCandidates(api, model.trim());
-            if (candidates.isEmpty()) {
+            //路由策略
+            List<RouteStrategy> candidates = api.planCandidates(model);
+            if (FeatUtils.isEmpty(candidates)) {
                 Responder.error(request, api.protocol(), 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
                 future.complete(null);
                 return;
             }
 
-            forward(candidates, new ForwardContext(request, payload, future, api.name(), model.trim(), clientKeyHash(api, request), api.protocol(), endpointOf(api, request), System.nanoTime()));
+            ForwardContext forwardContext = new ForwardContext(request, payload, future, api.name(), model.trim(), clientKeyHash(api, request), api.protocol(), endpointOf(api, request), System.nanoTime());
+
+            if (upstreamClientManager == null || !upstreamClientManager.isReady()) {
+                writeGatewayError(forwardContext.request, forwardContext.future, 503, "gateway not ready", forwardContext.clientProtocol);
+                return;
+            }
+
+            inflight.put(forwardContext.request, forwardContext);
+
+            try {
+                attempt(forwardContext, candidates, 0);
+            } catch (Throwable error) {
+                writeFailure(forwardContext, 502, "unable to start provider request");
+            }
         }
 
         @Override
@@ -374,72 +385,6 @@ public class DataPlaneController {
     }
 
 
-    // ------------------------------------------------------------------ 模型选路（纯配置决策）
-
-    /**
-     * 把公开模型名解析为不可变的有序候选计划：按权重选主候选、其余按权重降序排列，
-     * 再追加去重后的显式 fallback。不触碰网络与运行时 Provider 资源
-     * （{@code ModelApiConfig} 与 {@code RouteStrategy} 均为不可变快照值对象）。
-     */
-    private List<RouteStrategy> planCandidates(ModelApiConfig api, String requestModel) {
-        ModelConfig model = api.model(requestModel);
-        if (model == null) {
-            return Collections.emptyList();
-        }
-
-        List<RouteStrategy> strategies = new ArrayList<RouteStrategy>(model.variants());
-
-        // Choose one weighted primary; order remaining variants by descending weight.
-        RouteStrategy primary = pickByWeight(strategies);
-        strategies.remove(primary);
-        strategies.sort((a, b) -> Integer.compare(b.weight(), a.weight()));
-        strategies.add(0, primary);
-
-        // Explicit fallbacks follow model variants in configuration order.
-        Set<String> seen = new HashSet<String>();
-        for (RouteStrategy strategy : strategies) {
-            seen.add(candidateKey(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel)));
-        }
-        for (FallbackConfig fallback : api.fallback()) {
-            String upstreamModel = normalizeModel(fallback.model(), requestModel);
-            if (seen.add(candidateKey(fallback.provider(), upstreamModel))) {
-                strategies.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
-            }
-        }
-
-        List<RouteStrategy> candidates = new ArrayList<RouteStrategy>(strategies.size());
-        for (RouteStrategy strategy : strategies) {
-            candidates.add(new RouteStrategy(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
-        }
-        return Collections.unmodifiableList(candidates);
-    }
-
-    private static String normalizeModel(String configuredModel, String requestModel) {
-        return configuredModel == null || configuredModel.trim().isEmpty() ? requestModel : configuredModel;
-    }
-
-    private static String candidateKey(String provider, String model) {
-        return provider.length() + ":" + provider + model;
-    }
-
-    private static RouteStrategy pickByWeight(List<RouteStrategy> strategies) {
-        long total = 0;
-        for (RouteStrategy strategy : strategies) {
-            total += Math.max(0, strategy.weight());
-        }
-        if (total <= 0) {
-            return strategies.get(0);
-        }
-        long hit = ThreadLocalRandom.current().nextLong(total);
-        for (RouteStrategy strategy : strategies) {
-            hit -= Math.max(0, strategy.weight());
-            if (hit < 0) {
-                return strategy;
-            }
-        }
-        return strategies.get(0);
-    }
-
     /**
      * 消费者归因指纹：入口启用鉴权才有（hash 过的 key，拿不回原文）。
      */
@@ -457,29 +402,6 @@ public class DataPlaneController {
 
     // ------------------------------------------------------------------ 上游执行
 
-    /**
-     * Executes the ordered provider candidates for this request.
-     * 未就绪 / 无候选的早退路径直接写错误响应收口（不注册 inflight、不记指标）。
-     */
-    private void forward(List<RouteStrategy> candidates, ForwardContext ctx) {
-        if (upstreamClientManager == null || !upstreamClientManager.isReady()) {
-            writeGatewayError(ctx.request, ctx.future, 503, "gateway not ready", ctx.clientProtocol);
-            return;
-        }
-        if (candidates == null || candidates.isEmpty()) {
-            writeGatewayError(ctx.request, ctx.future, 502, "no provider candidates", ctx.clientProtocol);
-            return;
-        }
-        inflight.put(ctx.request, ctx);
-        if (usageMetrics != null) {
-            usageMetrics.requestStarted(ctx.api, ctx.model, ctx.keyHash);
-        }
-        try {
-            attempt(ctx, candidates, 0);
-        } catch (Throwable error) {
-            writeFailure(ctx, 502, "unable to start provider request");
-        }
-    }
 
     /**
      * 推进到第 index 个候选。索引到尾 = 候选耗尽；候选缺失（配置换代窗口）跳过。
@@ -684,7 +606,6 @@ public class DataPlaneController {
             int status = response.statusCode();
             if (retryableStatus(status) && index + 1 < candidates.size()) {
                 LOGGER.info("Upstream " + route.provider() + " returned " + status + "; trying next candidate");
-                recordUpstreamFailure(ctx, route.provider(), true);
                 ctx.releaseAttempt(connection);
                 HttpRest current = ctx.restSnapshot();
                 attempt(ctx, candidates, index + 1);
@@ -857,7 +778,6 @@ public class DataPlaneController {
                 finish(ctx);
                 return;
             }
-            recordUpstreamFailure(ctx, route.provider(), index + 1 < candidates.size());
             if (index + 1 < candidates.size()) {
                 HttpRest failedRest = ctx.restSnapshot();
                 ctx.releaseAttempt(connection);
@@ -871,17 +791,6 @@ public class DataPlaneController {
 
     // ------------------------------------------------------------------ 终态与记账
 
-    /**
-     * 出错候选归因 + 切换计数。switched 为 false 表示这是最后一个候选（不再切换）。
-     */
-    private void recordUpstreamFailure(ForwardContext ctx, String failedService, boolean switched) {
-        if (usageMetrics != null) {
-            usageMetrics.upstreamAttemptFailed(ctx.api, ctx.model, failedService);
-            if (switched) {
-                usageMetrics.retrySwitch(ctx.api, ctx.model, failedService);
-            }
-        }
-    }
 
     /**
      * 每请求恰好一次的终态记账：指标 + 一行访问日志。
@@ -890,9 +799,7 @@ public class DataPlaneController {
     private void recordCompletion(ForwardContext ctx) {
         ctx.releaseBound();
         RequestOutcome outcome = new RequestOutcome(ctx.api, ctx.model, ctx.keyHash, ctx.currentService(), ctx.upstreamModel(), ctx.finalStatus(), ctx.durationMs(), ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(), ctx.cacheWriteTokens(), ctx.cacheReadTokens());
-        if (usageMetrics != null) {
-            usageMetrics.requestCompleted(outcome);
-        }
+
         LOGGER.info("access: api=" + outcome.api + " model=" + outcome.model + " key=" + (outcome.keyHash == null ? "-" : outcome.keyHash) + " path=" + ctx.request.getRequestURI() + " status=" + outcome.status + " service=" + (outcome.service == null ? UsageMetrics.GATEWAY_ROW : outcome.service) + " attempts=" + ctx.attempts() + " durationMs=" + outcome.durationMs + " firstByteMs=" + (outcome.firstByteMs == null ? "-" : outcome.firstByteMs) + " bytesOut=" + outcome.bytesOut + " tokens=" + (outcome.promptTokens == null ? "-" : outcome.promptTokens + "/" + outcome.completionTokens));
     }
 
@@ -1031,7 +938,4 @@ public class DataPlaneController {
         this.apiKeyAuthorizer = apiKeyAuthorizer;
     }
 
-    public void setUsageMetrics(UsageMetrics usageMetrics) {
-        this.usageMetrics = usageMetrics;
-    }
 }

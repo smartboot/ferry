@@ -10,9 +10,11 @@ import com.alibaba.fastjson2.JSON;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 一个模型 API（对标阿里云 Model API）：客户端的调用入口。
@@ -142,6 +144,70 @@ public final class ModelApiConfig {
 
     public List<FallbackConfig> fallback() {
         return fallback;
+    }
+
+    /**
+     * 把公开模型名解析为不可变的有序候选调用计划：按权重选主候选、其余按权重降序
+     * 排列，再追加去重后的显式 fallback。纯配置决策——由本配置对象规划好调用顺序，
+     * 不触碰网络与运行时 Provider 资源（本类与 {@link RouteStrategy} 均为不可变快照值对象）。
+     */
+    public List<RouteStrategy> planCandidates(String requestModel) {
+        ModelConfig model = model(requestModel);
+        if (model == null) {
+            return Collections.emptyList();
+        }
+
+        List<RouteStrategy> strategies = new ArrayList<RouteStrategy>(model.variants());
+
+        // Choose one weighted primary; order remaining variants by descending weight.
+        RouteStrategy primary = pickByWeight(strategies);
+        strategies.remove(primary);
+        strategies.sort((a, b) -> Integer.compare(b.weight(), a.weight()));
+        strategies.add(0, primary);
+
+        // Explicit fallbacks follow model variants in configuration order.
+        Set<String> seen = new HashSet<String>();
+        for (RouteStrategy strategy : strategies) {
+            seen.add(candidateKey(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel)));
+        }
+        for (FallbackConfig fallback : fallback()) {
+            String upstreamModel = normalizeModel(fallback.model(), requestModel);
+            if (seen.add(candidateKey(fallback.provider(), upstreamModel))) {
+                strategies.add(new RouteStrategy(fallback.provider(), upstreamModel, 0));
+            }
+        }
+
+        List<RouteStrategy> candidates = new ArrayList<RouteStrategy>(strategies.size());
+        for (RouteStrategy strategy : strategies) {
+            candidates.add(new RouteStrategy(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
+        }
+        return Collections.unmodifiableList(candidates);
+    }
+
+    private static String normalizeModel(String configuredModel, String requestModel) {
+        return configuredModel == null || configuredModel.trim().isEmpty() ? requestModel : configuredModel;
+    }
+
+    private static String candidateKey(String provider, String model) {
+        return provider.length() + ":" + provider + model;
+    }
+
+    private static RouteStrategy pickByWeight(List<RouteStrategy> strategies) {
+        long total = 0;
+        for (RouteStrategy strategy : strategies) {
+            total += Math.max(0, strategy.weight());
+        }
+        if (total <= 0) {
+            return strategies.get(0);
+        }
+        long hit = ThreadLocalRandom.current().nextLong(total);
+        for (RouteStrategy strategy : strategies) {
+            hit -= Math.max(0, strategy.weight());
+            if (hit < 0) {
+                return strategy;
+            }
+        }
+        return strategies.get(0);
     }
 
     /**
