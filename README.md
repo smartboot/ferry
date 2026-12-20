@@ -301,11 +301,12 @@ ferry/
 ├── src/main/java/tech/smartboot/ferry/
 │   ├── Ferry.java            # 启动入口
 │   ├── controller/           # Web 层，按平面分包
-│   │   ├── dataplane/        # 数据面：通配入口（DataPlaneController）、路由表装配（RouterTable、ModelApiHandler）、模型选路（RoutePlanner）、配置自轮询（ConfigRefresher）
+│   │   ├── dataplane/        # 数据面（DataPlaneController）：通配入口、路由表装配、鉴权/预检/读体、模型选路、上游转发（重试切换/流式与缓冲中继/响应回写/终态记账/取消）
 │   │   ├── api/              # 控制面开放接口（/api/v1：五类资源 CRUD、metrics）+ 鉴权/网关转发拦截器
 │   │   ├── admin/            # 治理面端点（/admin：观测、网关实例纳管）+ 会话守卫拦截器
 │   │   └── AuthController    # 跨平面的登录会话端点（login/logout）
-│   ├── forward/              # Forwarder：候选执行状态机（重试、取消、响应回写）
+│   ├── service/              # UpstreamService：按 provider 名称解析当前生效的上游配置与连接
+│   ├── upstream/             # UpstreamClient、UpstreamClientManager（Feat HttpClient 实例映射与生命周期）
 │   ├── config/               # 配置快照模型与 YAML 加载校验
 │   ├── admin/                # 实例探活与纳管转发（GatewayProber）
 │   ├── metrics/              # UsageMetrics（用量与延迟统计）、ModelPrices（单价快照）
