@@ -28,8 +28,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Connections are created eagerly from the validated startup configuration so
  * an invalid or missing provider cannot first appear as a request-time surprise.
  * <p>
- * Bean order is higher than {@code Forwarder} so that on shutdown the execution
- * layer can cancel in-flight requests before this registry closes HttpClients.
+ * Bean order (100) is below the DataPlaneController unit (127). On shutdown the
+ * controller's @PreDestroy therefore runs <i>after</i> this registry has closed
+ * the upstream IO pool — in-flight cancellation degrades to best-effort (503
+ * may not reach the client); accounting is still closed by cancelAllInflight.
+ * Hot-swap draining is unaffected (ProviderConnection acquire/release/retire
+ * runs independently of Bean shutdown).
  * <p>
  * 配置的装载与换代编排不在本类（那是 {@code ConfigCenter} 的职责）：本类只消费
  * 传入的配置快照构建连接池——初始代在 {@code @PostConstruct} 读 {@code config} Bean

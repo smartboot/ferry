@@ -245,7 +245,7 @@ public final class UsageMetrics {
     }
 
     /**
-     * 按分钟的滑动窗口（进程级）。写线程（Forwarder 终态收口）与读线程（/admin/usage）并发：
+     * 按分钟的滑动窗口（进程级）。写线程（DataPlaneController 终态收口）与读线程（/admin/usage）并发：
      * 槽位是不可变分钟对象数组，同一分钟内的写先取槽（按分钟戳校验属主，过期即整体换新）
      * 再累加。并发同分钟换槽会覆盖对端的部分累计——粗统计口径下的可接受误差（与 RequestLog 同一
      * 既定口径）。分钟对象内仍是 AtomicLong，避免"取槽后跨线程增量丢失"的更常见路径。
@@ -430,7 +430,7 @@ public final class UsageMetrics {
     }
 
     /**
-     * 最近请求明细的环形缓冲。写线程（Forwarder 终态收口）与读线程（/admin/logs）并发：
+     * 最近请求明细的环形缓冲。写线程（DataPlaneController 终态收口）与读线程（/admin/logs）并发：
      * 槽位是不可变对象数组，写入先构造后落槽（原子引用数组保证可见性），读时按序号
      * 倒序快照。个别槽位读到旧值只影响"最近性"不影响正确性——这是旁路视图的既定口径。
      */

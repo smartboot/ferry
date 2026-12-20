@@ -18,7 +18,7 @@ import java.util.List;
  * 两者相同走透明代理；不同走 Protocol Adapter（见 {@code protocol.adapter} 包）。
  * <p>
  * "每种入口协议开放哪些端点"在这里只有一份：路由注册（DataPlaneController）、
- * 端点分发校验（ModelApiHandler）、接线映射（{@link Wire}）都从这取——
+ * 端点分发校验（DataPlaneController）、接线映射（{@link Wire}）都从这取——
  * 加新端点（如 /v1/responses）只改这里。
  */
 public final class Protocol {

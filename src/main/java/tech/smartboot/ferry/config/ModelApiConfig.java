@@ -44,13 +44,13 @@ public final class ModelApiConfig {
      * YAML 语义：配置了至少一个 api-key 即启用（派生，{@code ConfigLoader} 负责折算）；
      * DB 语义：读 model_apis.auth_enabled 列，开而不配 key = fail-closed（对标阿里云
      * "开启消费者认证后未配置授权关系将无法访问"）。鉴权裁决见
-     * {@code ModelApiHandler#authorized}。
+     * {@code ApiKeyAuthorizer#authorize}（DataPlaneController 头阶段调用）。
      */
     private final boolean authEnabled;
     /**
      * 消费者 apiKey 白名单。YAML 解析路径（种子导入）为配置原值；
-     * DB 模式不使用（逐请求按 sha-256 查 api_keys，实时生效——见 {@code ModelApiHandler}）。
-     * 校验在头阶段完成（见 {@code ModelApiHandler#onHeaderComplete}），不合法的请求连 body 都不收。
+     * DB 模式不使用（逐请求按 sha-256 查 api_keys，实时生效——见 {@code ApiKeyAuthorizer}）。
+     * 校验在头阶段完成（见 {@code DataPlaneController#apiHeaderComplete}），不合法的请求连 body 都不收。
      */
     private final List<String> apiKeys;
     private final List<ModelConfig> models;

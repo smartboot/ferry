@@ -7,7 +7,7 @@
 package tech.smartboot.ferry.controller.dataplane;
 
 /**
- * 一次转发的请求级元信息，由入口层（ModelApiHandler）产生，随请求贯穿转发层：
+ * 一次转发的请求级元信息，由入口层（DataPlaneController）产生，随请求贯穿转发过程：
  * <ul>
  *   <li>归因维度：{@code api} 入口名、{@code model} 公开模型名、{@code keyHash} 消费者指纹；</li>
  *   <li>协议维度：{@code clientProtocol} 入口协议 + {@code clientEndpoint} 客户端端点——

@@ -12,19 +12,18 @@ import tech.smartboot.feat.core.server.HttpServer;
 /**
  * 启动入口。Web 层按平面分包（Feat Cloud 负责进程、路由、Bean）：
  * <ul>
- *   <li>{@code controller.dataplane}：数据面——通配入口与路由表持有/换代
- *       （DataPlaneController，含 ModelApiHandler 装配：模型 API 入口的
- *       消费者鉴权与分发）、模型选路（权重/降级，纯内存）、{@code Forwarder}
- *       转发执行（重试/响应中继/清理）、配置中心（ConfigCenter：启动装配
- *       + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
+ *   <li>{@code controller.dataplane}：数据面——DataPlaneController 以过程式方法
+ *       直写全流程（通配入口、路由表持有/换代、模型 API 入口的消费者鉴权与分发、
+ *       模型选路（权重/降级，纯内存）、上游执行（重试/响应中继/清理））、
+ *       配置中心（ConfigCenter：启动装配 + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
  *   <li>{@code controller.api}：控制面开放接口——五类资源 CRUD、metrics 与
  *       鉴权/网关转发拦截器（Authorization 优先，未传回落会话）；</li>
  *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话），
  *       含实例探活与纳管转发的 GatewayProber（后台生命周期 Bean）；</li>
  *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
- * 数据面核心（{@code controller.dataplane}）：{@code ModelApiHandler} 模型选路
- * （权重/降级）+ {@code Forwarder} 候选执行（透传/跨协议转换）、{@code ConfigCenter}
+ * 数据面核心（{@code controller.dataplane}）：{@code DataPlaneController} 过程式
+ * 全流程（模型选路（权重/降级）+ 候选执行（透传/跨协议转换））、{@code ConfigCenter}
  * 业务配置的装载/持有/30s 轮询换代（启动装配与热更新同一入口）、
  * {@code config.*} 配置快照与装载校验（纯内存、可裸测，不依赖持久层）、
  * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、

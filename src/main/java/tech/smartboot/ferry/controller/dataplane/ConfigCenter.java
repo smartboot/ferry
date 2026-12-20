@@ -55,7 +55,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Ferry 只有 DB 一种模式（feat.yaml 的 {@code feat.mybatis} 必配）：业务数据、
  * 消费者密钥、纳管实例全在库，feat.yaml 的 ferry 段是空库首启种子与管理密钥来源。
  * <p>
- * 消费者鉴权不经过这里——{@code ModelApiHandler} 逐请求查 api_keys，
+ * 消费者鉴权不经过这里——{@code DataPlaneController} 逐请求查 api_keys，
  * 密钥的创建/禁用/吊销/过期天然实时生效。admin 段不在轮询范围：管理密钥来自构建期
  * 烘入 jar 的 feat.yaml，改密钥 = 重新构建。
  * <p>
@@ -89,7 +89,7 @@ public final class ConfigCenter {
     private volatile FerryConfig current;
     /** 配置换代计数（reload 成功后递增；路由层据此重建路由表）。初始 0 = 启动装配的那一代 */
     private volatile long generation;
-    /** 当前快照装载时刻（路由表构建 ModelApiHandler 时作为 anthropic /v1/models 的 created_at）。 */
+    /** 当前快照装载时刻（路由表构建时作为 anthropic /v1/models 的 created_at）。 */
     private volatile long loadedAtMillis;
     /** 上轮指纹：启动装载后即取基线（外部变更下一轮就会被看见） */
     private volatile String lastFingerprint;

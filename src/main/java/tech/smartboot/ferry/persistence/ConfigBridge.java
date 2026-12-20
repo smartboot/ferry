@@ -143,7 +143,7 @@ public final class ConfigBridge {
                 }
 
                 // DB 模式消费者鉴权为逐请求查 api_keys（创建/禁用/吊销/过期实时生效，
-                // 见 ModelApiHandler.authorized），快照不持有 key 列表；
+                // 见 ApiKeyAuthorizer.authorize，DataPlaneController 头阶段调用），快照不持有 key 列表；
                 // authEnabled 读列：开启但未配置 key = fail-closed（对标阿里云"开启后未配置授权关系将无法访问"）。
                 modelApis.add(new ModelApiConfig(api.getName(), api.getProtocol(),
                         api.getBasePath(), api.getAuthEnabled() != null && api.getAuthEnabled(),

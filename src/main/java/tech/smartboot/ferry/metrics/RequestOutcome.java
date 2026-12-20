@@ -7,7 +7,7 @@
 package tech.smartboot.ferry.metrics;
 
 /**
- * 一次转发的终态快照（值对象，写后不可变）。转发层（Forwarder）在终态收口时
+ * 一次转发的终态快照（值对象，写后不可变）。数据面（DataPlaneController）在终态收口时
  * 从 {@code ForwardContext} 填一个交给 {@link UsageMetrics}——
  * 指标记录不再背 14 个散参数，口径变更只动这里。
  * <ul>

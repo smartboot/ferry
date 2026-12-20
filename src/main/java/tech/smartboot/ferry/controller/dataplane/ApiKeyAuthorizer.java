@@ -22,9 +22,9 @@ import java.util.List;
 
 /**
  * 消费者鉴权的裁决者（对标阿里云 Model API 消费者认证：身份验证 + 权限校验），
- * 独立成 Bean 而非塞进入口类：鉴权依赖的是两个 Mapper Bean，而 ModelApiHandler
- * 是 DataPlaneController 每次换代 new 出来的普通对象、拿不到容器注入——
- * 由本 Bean 承接注入，入口层只拿一个协作者。
+ * 独立成 Bean 而非塞进 Controller：鉴权依赖的是两个 Mapper Bean，而数据面的入口
+ * 路由 handler（ApiRoute）是 DataPlaneController 每次换代 new 出来的普通对象、
+ * 拿不到容器注入——由本 Bean 承接注入，入口层只拿一个协作者。
  * <p>
  * 逐请求查 api_keys 表——创建/禁用/吊销/过期实时生效，无需热更新配合。代价是
  * 每次鉴权两次 DB 查询（身份 + 授权），换实时性；量大时可加短 TTL 缓存
