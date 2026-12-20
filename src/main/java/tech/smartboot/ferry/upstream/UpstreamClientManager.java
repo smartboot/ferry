@@ -63,8 +63,7 @@ public final class UpstreamClientManager {
     public void init() {
         Map<String, UpstreamClient> initialized = new LinkedHashMap<String, UpstreamClient>();
         try {
-            createRuntime();
-            initialized.putAll(build(config));
+                initialized.putAll(build(config));
         } catch (Throwable e) {
             for (UpstreamClient connection : initialized.values()) {
                 try {
@@ -191,6 +190,25 @@ public final class UpstreamClientManager {
         if (ioExecutor != null) {
             ioExecutor.shutdownNow();
             ioExecutor = null;
+        }
+    }
+
+    private Map<String, UpstreamClient> build(FerryConfig source) {
+        Map<String, UpstreamClient> built = new LinkedHashMap<String, UpstreamClient>();
+        try {
+            for (UpstreamConfig service : source.services().values()) {
+                built.put(service.name(), new UpstreamClient(service, channelGroup));
+            }
+            return built;
+        } catch (Throwable error) {
+            for (UpstreamClient client : built.values()) {
+                try {
+                    client.close();
+                } catch (Throwable ignored) {
+                    // Preserve the original construction failure.
+                }
+            }
+            throw error;
         }
     }
 }
