@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Owns the provider connection pool for the lifetime of the application.
+ * Owns the upstream HTTP client pool for the lifetime of the application.
  * Connections are created eagerly from the validated startup configuration so
  * an invalid or missing provider cannot first appear as a request-time surprise.
  * <p>
@@ -87,7 +87,7 @@ public final class UpstreamClientManager {
     /**
      * 热更新：新一代连接构建成功后原子替换；旧代退役、在途请求收尾后自然关闭。
      * 新配置的校验在调用方（ConfigLoader）完成——校验失败根本到不了这里。
-     * synchronized：reload 期间 connection() 仍读 volatile 快照，不受阻塞影响。
+     * synchronized：reload 期间 client() 仍读 volatile 快照，不受阻塞影响。
      */
     public synchronized void reload(FerryConfig newConfig) {
         if (closed.get()) {
@@ -122,7 +122,7 @@ public final class UpstreamClientManager {
     }
 
     /**
-     * Closes all provider clients before shutting down the shared channel group
+     * Closes all upstream clients before shutting down the shared channel group
      * and its executor, both of which are owned by this registry.
      */
     @PreDestroy
@@ -140,7 +140,7 @@ public final class UpstreamClientManager {
             try {
                 connection.retire();
             } catch (Throwable ignored) {
-                // Continue closing the remaining provider clients.
+                // Continue closing the remaining upstream clients.
             }
         }
         shutdownRuntime();
