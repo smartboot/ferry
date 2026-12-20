@@ -16,8 +16,8 @@ import tech.smartboot.feat.cloud.annotation.PreDestroy;
 import tech.smartboot.feat.cloud.annotation.RequestMapping;
 import tech.smartboot.feat.cloud.annotation.RequestMethod;
 import tech.smartboot.feat.core.client.HttpPost;
-import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.client.HttpResponse;
+import tech.smartboot.feat.core.client.HttpRest;
 import tech.smartboot.feat.core.common.HeaderName;
 import tech.smartboot.feat.core.common.HeaderValue;
 import tech.smartboot.feat.core.common.HttpStatus;
@@ -30,8 +30,8 @@ import tech.smartboot.feat.core.server.impl.HttpEndpoint;
 import tech.smartboot.feat.router.Context;
 import tech.smartboot.feat.router.Router;
 import tech.smartboot.feat.router.RouterHandler;
-import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.FallbackConfig;
+import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
@@ -116,11 +116,17 @@ public class DataPlaneController {
     private static final Logger LOGGER = LoggerFactory.getLogger(DataPlaneController.class);
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    /** 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。 */
+    /**
+     * 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。
+     */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
-    /** 非流式响应体的缓冲上限（跨协议整包转换也在这条限制下）。 */
+    /**
+     * 非流式响应体的缓冲上限（跨协议整包转换也在这条限制下）。
+     */
     private static final int MAX_RELAY_BODY = 16 * 1024 * 1024;
-    /** 客户端主动断连的记账状态码（nginx 同款约定：499 = client closed request）。 */
+    /**
+     * 客户端主动断连的记账状态码（nginx 同款约定：499 = client closed request）。
+     */
     private static final int CLIENT_CLOSED = 499;
     private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -132,22 +138,34 @@ public class DataPlaneController {
      */
     private static final String STRIP_AFTER_UPSTREAM_DECOMPRESSION = "content-encoding";
 
-    /** 配置中心：当前快照与配置代数的唯一来源（装载、30s 轮询、CRUD 即时触发都在它） */
+    /**
+     * 配置中心：当前快照与配置代数的唯一来源（装载、30s 轮询、CRUD 即时触发都在它）
+     */
     @Autowired
     private ConfigCenter configCenter;
-    /** 就绪检查用（连接池是否就绪）；上游执行也从这里取候选连接。 */
+    /**
+     * 就绪检查用（连接池是否就绪）；上游执行也从这里取候选连接。
+     */
     @Autowired
     private ProviderRegistry providerRegistry;
-    /** 消费者鉴权裁决（apiKeyAuthorizer Bean，入口层只拿一个协作者） */
+    /**
+     * 消费者鉴权裁决（apiKeyAuthorizer Bean，入口层只拿一个协作者）
+     */
     @Autowired
     private ApiKeyAuthorizer apiKeyAuthorizer;
-    /** 终态记账（usageMetrics Bean）。可为 null（无容器装配的裸用）——所有调用都要判空。 */
+    /**
+     * 终态记账（usageMetrics Bean）。可为 null（无容器装配的裸用）——所有调用都要判空。
+     */
     @Autowired
     private UsageMetrics usageMetrics;
 
-    /** 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；buildRouter 成功时刷新）。 */
+    /**
+     * 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；buildRouter 成功时刷新）。
+     */
     private volatile long routesLoadedAtMillis;
-    /** 在途请求注册表：客户端断连与进程关停时按它取消上游交换。 */
+    /**
+     * 在途请求注册表：客户端断连与进程关停时按它取消上游交换。
+     */
     private final Map<HttpRequest, ForwardContext> inflight =
             new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
@@ -202,12 +220,12 @@ public class DataPlaneController {
 
             @Override
             public void onHeaderComplete(HttpEndpoint request) throws IOException {
-                router().onHeaderComplete(request);
+                configCenter.router().onHeaderComplete(request);
             }
 
             @Override
-            public void handle(Context ctx) throws Throwable {
-                dispatchBodyPhase(ctx);
+            public void handle(Context ctx) {
+                throw new UnsupportedOperationException();
             }
 
             @Override
@@ -222,7 +240,7 @@ public class DataPlaneController {
              */
             private void dispatchBodyPhase(Context ctx) throws IOException {
                 if (!ctx.Response.getOutputStream().isCommitted()) {
-                    router().onHeaderComplete((HttpEndpoint) ctx.Request);
+                    configCenter.router().onHeaderComplete((HttpEndpoint) ctx.Request);
                 }
             }
 
@@ -232,19 +250,12 @@ public class DataPlaneController {
              */
             @Override
             public void onClose(HttpEndpoint request) {
-                router().onClose(request);
+                configCenter.router().onClose(request);
             }
         };
     }
 
     // ------------------------------------------------------------------ 路由表（生成在 ConfigCenter）
-
-    /**
-     * 当前路由表（ConfigCenter 持有与换代，这里只读）。
-     */
-    private Router router() {
-        return configCenter.router();
-    }
 
     /**
      * 路由表工厂（登记给 ConfigCenter，启动初始构建与每次换代都走它）：
@@ -707,16 +718,22 @@ public class DataPlaneController {
         final ProviderConnection connection;
         final int generation;
         final boolean streaming;
-        /** 跨协议（请求体已转换，响应体也要转换）。 */
+        /**
+         * 跨协议（请求体已转换，响应体也要转换）。
+         */
         final boolean cross;
-        /** 流式方向的事件翻译器（非流式为 null）。 */
+        /**
+         * 流式方向的事件翻译器（非流式为 null）。
+         */
         final StreamRelay relay;
         /**
          * 响应体缓冲（非流式与错误体路径）。流式请求收到非 2xx 响应时也走
          * {@link #bufferBody}（错误体没有事件流语义）——惰性分配，两条路径共用。
          */
         private ByteArrayOutputStream buffered;
-        /** 响应头是否已写给客户端（每个请求至多一次；写头即算响应开始）。 */
+        /**
+         * 响应头是否已写给客户端（每个请求至多一次；写头即算响应开始）。
+         */
         final AtomicBoolean responseHeadersPrepared = new AtomicBoolean();
 
         CandidateAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
@@ -731,9 +748,10 @@ public class DataPlaneController {
             this.cross = cross;
             this.relay = streaming
                     ? StreamRelay.create(ctx.info.clientProtocol(),
-                            connection.service().protocol(), ctx.info.model())
+                    connection.service().protocol(), ctx.info.model())
                     : null;
-            this.buffered = streaming ? null : new ByteArrayOutputStream(1024);        }
+            this.buffered = streaming ? null : new ByteArrayOutputStream(1024);
+        }
 
         void submit(String upstreamEndpoint, JSONObject outgoing) {
             HttpRest rest = null;
