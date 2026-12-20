@@ -102,6 +102,9 @@ public final class UpstreamClientManager {
     }
 
     private Map<String, UpstreamClient> build(FerryConfig source) {
+        if (channelGroup == null) {
+            throw new IllegalStateException("Ferry asynchronous channel group was not injected");
+        }
         Map<String, UpstreamClient> built = new LinkedHashMap<String, UpstreamClient>();
         try {
             for (UpstreamConfig service : source.services().values()) {
