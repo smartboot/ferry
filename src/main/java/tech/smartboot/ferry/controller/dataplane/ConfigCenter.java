@@ -175,13 +175,6 @@ public final class ConfigCenter {
         this.router = routerFactory.apply(current);
     }
 
-    /**
-     * 当前配置代数（reload 成功后递增；初始 0 = 启动装配的那一代）。诊断值——
-     * 路由表换代已内化到 reloadFromDb，无外部对账消费方。
-     */
-    public long generation() {
-        return generation;
-    }
 
     /**
      * 当前快照的装载时刻——anthropic /v1/models 的 created_at 以它为准（模型目录

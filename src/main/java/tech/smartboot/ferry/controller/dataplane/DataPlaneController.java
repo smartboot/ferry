@@ -348,19 +348,21 @@ public class DataPlaneController {
         HttpPost post = Feat.httpClient(connection.baseUrl()).post();
         post.onResponseHeader(resp -> {
             if (resp.statusCode() != HttpStatus.OK.value()) {
+                //尝试降级
                 UpstreamConfig next = pollUpstream(candidates);
                 if (next != null) {
                     post.close();
                     attempt(ctx, next, candidates);
                     return;
                 }
-                ctx.Response.setHttpStatus(resp.statusCode(), resp.getReasonPhrase());
-                resp.getHeaderNames().forEach(headerName -> {
-                    resp.getHeaders(headerName).forEach(headerValue -> {
-                        ctx.Response.addHeader(headerName, headerValue);
-                    });
-                });
             }
+            // 200或者无可降级的路由策略
+            ctx.Response.setHttpStatus(resp.statusCode(), resp.getReasonPhrase());
+            resp.getHeaderNames().forEach(headerName -> {
+                resp.getHeaders(headerName).forEach(headerValue -> {
+                    ctx.Response.addHeader(headerName, headerValue);
+                });
+            });
         }).onResponseBody((response, bytes, end) -> {
             ctx.Response.write(bytes);
             if (end) {
