@@ -22,7 +22,6 @@ import tech.smartboot.feat.core.common.HeaderName;
 import tech.smartboot.feat.core.common.HeaderValue;
 import tech.smartboot.feat.core.common.HttpStatus;
 import tech.smartboot.feat.core.common.exception.HttpException;
-import tech.smartboot.feat.core.common.io.BodyInputStream;
 import tech.smartboot.feat.core.common.logging.Logger;
 import tech.smartboot.feat.core.common.logging.LoggerFactory;
 import tech.smartboot.feat.core.server.HttpRequest;
@@ -44,9 +43,9 @@ import tech.smartboot.ferry.protocol.adapter.ConversionException;
 import tech.smartboot.ferry.protocol.adapter.MessageConverter;
 import tech.smartboot.ferry.protocol.adapter.StreamRelay;
 import tech.smartboot.ferry.protocol.adapter.UsageJson;
+import tech.smartboot.ferry.security.KeyHasher;
 import tech.smartboot.ferry.upstream.UpstreamClient;
 import tech.smartboot.ferry.upstream.UpstreamClientManager;
-import tech.smartboot.ferry.security.KeyHasher;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -128,9 +127,7 @@ public class DataPlaneController {
      * 客户端主动断连的记账状态码（nginx 同款约定：499 = client closed request）。
      */
     private static final int CLIENT_CLOSED = 499;
-    private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(
-            Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-                    "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
+    private static final Set<String> HOP_BY_HOP = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList("connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "content-length")));
     /**
      * Feat HttpClient 收到 {@code Content-Encoding: gzip} 的上游响应时会自动解压，
      * onResponseBody 给到的已是明文字节。此时 Content-Encoding 头必须一并剥离——
@@ -166,8 +163,7 @@ public class DataPlaneController {
     /**
      * 在途请求注册表：客户端断连与进程关停时按它取消上游交换。
      */
-    private final Map<HttpRequest, ForwardContext> inflight =
-            new ConcurrentHashMap<HttpRequest, ForwardContext>();
+    private final Map<HttpRequest, ForwardContext> inflight = new ConcurrentHashMap<HttpRequest, ForwardContext>();
 
     /**
      * 启动装配：登记路由表工厂并触发初始构建（构建在 ConfigCenter，失败上抛
@@ -290,7 +286,16 @@ public class DataPlaneController {
 
         @Override
         public void onHeaderComplete(HttpEndpoint request) throws IOException {
-            apiHeaderComplete(api, request);
+            if (!apiKeyAuthorizer.authorize(api, request) || !precheck(api, request)) {
+                return;
+            }
+            long contentLength = request.getContentLength();
+            if (contentLength > MAX_BODY_SIZE) {
+                throw new HttpException(HttpStatus.PAYLOAD_TOO_LARGE);
+            }
+            if (contentLength > 0 && request.getUpgrade() == null) {
+                request.setUpgrade(new AsyncBodyReadUpgrade(request, (int) contentLength));
+            }
         }
 
         @Override
@@ -300,7 +305,28 @@ public class DataPlaneController {
 
         @Override
         public void handle(Context ctx, CompletableFuture<Void> future) throws Throwable {
-            apiBodyComplete(api, ctx, future);
+            HttpRequest request = ctx.Request;
+            Object body = JSON.parse(request.getInputStream());
+            if (!(body instanceof JSONObject)) {
+                throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
+            }
+            JSONObject payload = (JSONObject) body;
+
+            String model = payload.getString("model");
+            if (model == null || model.trim().isEmpty()) {
+                Responder.error(request, api.protocol(), 400, "缺少 model 字段", "invalid_request_error", "missing_model");
+                future.complete(null);
+                return;
+            }
+
+            List<RouteStrategy> candidates = planCandidates(api, model.trim());
+            if (candidates.isEmpty()) {
+                Responder.error(request, api.protocol(), 404, "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）", "invalid_request_error", "model_not_found");
+                future.complete(null);
+                return;
+            }
+
+            forward(candidates, new ForwardContext(request, payload, future, api.name(), model.trim(), clientKeyHash(api, request), api.protocol(), endpointOf(api, request), System.nanoTime()));
         }
 
         @Override
@@ -312,20 +338,6 @@ public class DataPlaneController {
     // ------------------------------------------------------------------ 入口：鉴权、预检、读体
 
     /**
-     * 头阶段：鉴权裁决（{@link ApiKeyAuthorizer}）+ 端点预检，通过则装配异步读体
-     * （Content-Length 已知且不超限时，body 收完后回调双参 handle）。
-     */
-    private void apiHeaderComplete(ModelApiConfig api, HttpEndpoint request) throws IOException {
-        if (!apiKeyAuthorizer.authorize(api, request) || !precheck(api, request)) {
-            return;
-        }
-        long contentLength = request.getContentLength();
-        if (contentLength > 0 && contentLength <= MAX_BODY_SIZE && request.getUpgrade() == null) {
-            request.setUpgrade(new AsyncBodyReadUpgrade(request, (int) contentLength));
-        }
-    }
-
-    /**
      * 端点分发按入口协议（{@link Protocol#clientEndpoints}）：模型列表 GET 本地返回
      * （各自协议的形状），其余 POST 走转发。请求体超限在这里按 Content-Length 直接拒
      * （413），不进异步读取——客户端不必白传 8MB 之后才收到错误。
@@ -335,98 +347,32 @@ public class DataPlaneController {
         boolean anthropic = Protocol.isAnthropic(api.protocol());
         if (Protocol.CEP_MODELS.equals(endpoint)) {
             if (!"GET".equalsIgnoreCase(request.getMethod())) {
-                Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(),
-                        "invalid_request_error", "method_not_allowed");
+                Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
             } else {
-                Responder.json(request, 200,
-                        anthropic ? api.anthropicModelsJson(routesLoadedAtMillis) : api.modelsJson());
+                Responder.json(request, 200, anthropic ? api.anthropicModelsJson(routesLoadedAtMillis) : api.modelsJson());
             }
             return false;
         }
         if (!Protocol.clientEndpoints(api.protocol()).contains(endpoint)) {
-            Responder.error(request, api.protocol(), 404, "unknown endpoint: " + endpoint,
-                    "invalid_request_error", anthropic ? "not_found_error" : "unknown_endpoint");
+            Responder.error(request, api.protocol(), 404, "unknown endpoint: " + endpoint, "invalid_request_error", anthropic ? "not_found_error" : "unknown_endpoint");
             return false;
         }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
-            Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(),
-                    "invalid_request_error", "method_not_allowed");
+            Responder.error(request, api.protocol(), 405, "method not allowed: " + request.getMethod(), "invalid_request_error", "method_not_allowed");
             return false;
         }
         String contentType = request.getHeader(HeaderName.CONTENT_TYPE);
         if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith(HeaderValue.ContentType.APPLICATION_JSON)) {
-            Responder.error(request, api.protocol(), 415, "Content-Type must be application/json",
-                    "invalid_request_error", "unsupported_media_type");
+            Responder.error(request, api.protocol(), 415, "Content-Type must be application/json", "invalid_request_error", "unsupported_media_type");
             return false;
         }
         if (request.getContentLength() > MAX_BODY_SIZE) {
-            Responder.error(request, api.protocol(), 413,
-                    "请求体过大: " + request.getContentLength() + " bytes，上限 " + MAX_BODY_SIZE,
-                    "invalid_request_error", "request_too_large");
+            Responder.error(request, api.protocol(), 413, "请求体过大: " + request.getContentLength() + " bytes，上限 " + MAX_BODY_SIZE, "invalid_request_error", "request_too_large");
             return false;
         }
         return true;
     }
 
-    /**
-     * body 阶段：读体、解析、模型选路，交给 {@link #forward} 执行上游候选。
-     */
-    private void apiBodyComplete(ModelApiConfig api, Context ctx, CompletableFuture<Void> future) throws Throwable {
-        HttpRequest request = ctx.Request;
-
-        JSONObject payload;
-        try {
-            byte[] raw = readBody(request);
-            if (raw.length == 0) {
-                Responder.error(request, api.protocol(), 400, "请求体为空",
-                        "invalid_request_error", "empty_body");
-                future.complete(null);
-                return;
-            }
-            payload = JSON.parseObject(new String(raw, UTF8));
-            if (payload == null) {
-                throw new IllegalArgumentException("请求体不是合法的 JSON 对象");
-            }
-        } catch (PayloadTooLargeException e) {
-            Responder.error(request, api.protocol(), 413, e.getMessage(),
-                    "invalid_request_error", "request_too_large");
-            future.complete(null);
-            return;
-        } catch (RuntimeException e) {
-            String message = e.getMessage() == null || e.getMessage().trim().isEmpty()
-                    ? "请求体不是合法 JSON"
-                    : e.getMessage();
-            Responder.error(request, api.protocol(), 400, message, "invalid_request_error", "invalid_json");
-            future.complete(null);
-            return;
-        } catch (IOException e) {
-            Responder.error(request, api.protocol(), 400, "读取请求体失败: " + e.getMessage(),
-                    "invalid_request_error", "body_read_error");
-            future.complete(null);
-            return;
-        }
-
-        String model = payload.getString("model");
-        if (model == null || model.trim().isEmpty()) {
-            Responder.error(request, api.protocol(), 400, "缺少 model 字段",
-                    "invalid_request_error", "missing_model");
-            future.complete(null);
-            return;
-        }
-
-        List<RouteStrategy> candidates = planCandidates(api, model.trim());
-        if (candidates.isEmpty()) {
-            Responder.error(request, api.protocol(), 404,
-                    "模型未配置: " + model + "（该入口下可用: " + api.exposedModels() + "）",
-                    "invalid_request_error", "model_not_found");
-            future.complete(null);
-            return;
-        }
-
-        forward(candidates, new ForwardContext(request, payload, future,
-                api.name(), model.trim(), clientKeyHash(api, request),
-                api.protocol(), endpointOf(api, request), System.nanoTime()));
-    }
 
     // ------------------------------------------------------------------ 模型选路（纯配置决策）
 
@@ -463,8 +409,7 @@ public class DataPlaneController {
 
         List<RouteStrategy> candidates = new ArrayList<RouteStrategy>(strategies.size());
         for (RouteStrategy strategy : strategies) {
-            candidates.add(new RouteStrategy(strategy.provider(),
-                    normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
+            candidates.add(new RouteStrategy(strategy.provider(), normalizeModel(strategy.upstreamModel(), requestModel), strategy.weight()));
         }
         return Collections.unmodifiableList(candidates);
     }
@@ -508,48 +453,6 @@ public class DataPlaneController {
     private String endpointOf(ModelApiConfig api, HttpRequest request) {
         String endpoint = api.strip(request.getRequestURI());
         return endpoint != null && endpoint.startsWith("/") ? endpoint : request.getRequestURI();
-    }
-
-    private static final class PayloadTooLargeException extends IllegalArgumentException {
-        private PayloadTooLargeException(String message) {
-            super(message);
-        }
-    }
-
-    private static byte[] readBody(HttpRequest request) throws IOException {
-        int max = MAX_BODY_SIZE;
-        long contentLength = request.getContentLength();
-        BodyInputStream in = request.getInputStream();
-        if (contentLength > max) {
-            throw new PayloadTooLargeException("请求体过大: " + contentLength + " bytes，上限 " + max);
-        }
-        if (contentLength > 0) {
-            byte[] buf = new byte[(int) contentLength];
-            int offset = 0;
-            while (offset < buf.length) {
-                int read = in.read(buf, offset, buf.length - offset);
-                if (read < 0) {
-                    break;
-                }
-                offset += read;
-            }
-            if (offset == buf.length) {
-                return buf;
-            }
-            byte[] smaller = new byte[offset];
-            System.arraycopy(buf, 0, smaller, 0, offset);
-            return smaller;
-        }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(1024);
-        byte[] buf = new byte[4096];
-        int read;
-        while ((read = in.read(buf)) > 0) {
-            out.write(buf, 0, read);
-            if (out.size() > max) {
-                throw new PayloadTooLargeException("请求体过大，上限 " + max);
-            }
-        }
-        return out.toByteArray();
     }
 
     // ------------------------------------------------------------------ 上游执行
@@ -635,8 +538,7 @@ public class DataPlaneController {
             return;
         }
 
-        new CandidateAttempt(ctx, candidates, index, generation, connection, streaming, cross)
-                .submit(upstreamEndpoint, outgoing);
+        new CandidateAttempt(ctx, candidates, index, generation, connection, streaming, cross).submit(upstreamEndpoint, outgoing);
     }
 
     /**
@@ -644,8 +546,7 @@ public class DataPlaneController {
      * 跳过后继续下一个候选；一个可用的都没有时回 400——这是"请求无法被网关表达"，
      * 不是上游故障。
      */
-    private void skipCandidate(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                               int generation, UpstreamClient connection, ConversionException error) {
+    private void skipCandidate(ForwardContext ctx, List<RouteStrategy> candidates, int index, int generation, UpstreamClient connection, ConversionException error) {
         if (!ctx.isCurrent(generation)) {
             return;
         }
@@ -675,8 +576,7 @@ public class DataPlaneController {
      * 跨协议 → {@link MessageConverter} 语义转换（转换结果按"上游模型名"缓存——
      * 同名上游模型的转换在多个候选间只算一次；不同名各转各的）。
      */
-    private static JSONObject outgoingPayload(ForwardContext ctx,
-                                              RouteStrategy route, boolean cross) {
+    private static JSONObject outgoingPayload(ForwardContext ctx, RouteStrategy route, boolean cross) {
         String upstreamModel = route.upstreamModel();
         if (upstreamModel == null || upstreamModel.trim().isEmpty()) {
             upstreamModel = ctx.payload.getString("model");
@@ -691,9 +591,7 @@ public class DataPlaneController {
         return ctx.convertedPayload(model, new java.util.function.Function<String, JSONObject>() {
             @Override
             public JSONObject apply(String key) {
-                return Protocol.isAnthropic(ctx.clientProtocol)
-                        ? MessageConverter.openAiRequestFromAnthropic(source, key)
-                        : MessageConverter.anthropicRequestFromOpenAi(source, key);
+                return Protocol.isAnthropic(ctx.clientProtocol) ? MessageConverter.openAiRequestFromAnthropic(source, key) : MessageConverter.anthropicRequestFromOpenAi(source, key);
             }
         });
     }
@@ -743,8 +641,7 @@ public class DataPlaneController {
          */
         final AtomicBoolean responseHeadersPrepared = new AtomicBoolean();
 
-        CandidateAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index,
-                         int generation, UpstreamClient connection, boolean streaming, boolean cross) {
+        CandidateAttempt(ForwardContext ctx, List<RouteStrategy> candidates, int index, int generation, UpstreamClient connection, boolean streaming, boolean cross) {
             this.ctx = ctx;
             this.candidates = candidates;
             this.index = index;
@@ -753,10 +650,7 @@ public class DataPlaneController {
             this.generation = generation;
             this.streaming = streaming;
             this.cross = cross;
-            this.relay = streaming
-                    ? StreamRelay.create(ctx.clientProtocol,
-                    connection.service().protocol(), ctx.model)
-                    : null;
+            this.relay = streaming ? StreamRelay.create(ctx.clientProtocol, connection.service().protocol(), ctx.model) : null;
             this.buffered = streaming ? null : new ByteArrayOutputStream(1024);
         }
 
@@ -764,10 +658,7 @@ public class DataPlaneController {
             HttpRest rest = null;
             try {
                 HttpPost post = connection.client(upstreamEndpoint);
-                rest = post.postJson(outgoing)
-                        .onResponseHeader(this::onResponseHeader)
-                        .onResponseBody(this::onBody)
-                        .onFailure(this::fail);
+                rest = post.postJson(outgoing).onResponseHeader(this::onResponseHeader).onResponseBody(this::onBody).onFailure(this::fail);
                 if (!ctx.attachRest(generation, rest) || !ctx.isCurrent(generation)) {
                     closeRest(rest);
                     ctx.releaseAttempt(connection);
@@ -877,8 +768,7 @@ public class DataPlaneController {
                 ctx.usageTokens(usage[0], usage[1], usage[2], usage[3]);
             }
             if (cross) {
-                body = MessageConverter.convertResponse(ctx.model, connection.service().protocol(),
-                        body, response.statusCode());
+                body = MessageConverter.convertResponse(ctx.model, connection.service().protocol(), body, response.statusCode());
             }
             prepareDownstream(response);
             if (body.length > 0) {
@@ -899,8 +789,7 @@ public class DataPlaneController {
             }
             ctx.responseSubmitted(response.statusCode());
             tech.smartboot.feat.core.server.HttpResponse downstream = ctx.request.getResponse();
-            downstream.setHttpStatus(response.statusCode(),
-                    response.getReasonPhrase() == null ? "Upstream" : response.getReasonPhrase());
+            downstream.setHttpStatus(response.statusCode(), response.getReasonPhrase() == null ? "Upstream" : response.getReasonPhrase());
             Set<String> excluded = new HashSet<String>(HOP_BY_HOP);
             excluded.add(STRIP_AFTER_UPSTREAM_DECOMPRESSION);
             // RFC 9110: Connection may nominate additional hop-by-hop fields.
@@ -1000,23 +889,11 @@ public class DataPlaneController {
      */
     private void recordCompletion(ForwardContext ctx) {
         ctx.releaseBound();
-        RequestOutcome outcome = new RequestOutcome(ctx.api, ctx.model, ctx.keyHash,
-                ctx.currentService(), ctx.upstreamModel(), ctx.finalStatus(), ctx.durationMs(),
-                ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(),
-                ctx.cacheWriteTokens(), ctx.cacheReadTokens());
+        RequestOutcome outcome = new RequestOutcome(ctx.api, ctx.model, ctx.keyHash, ctx.currentService(), ctx.upstreamModel(), ctx.finalStatus(), ctx.durationMs(), ctx.firstByteMs(), ctx.bytesOut.get(), ctx.promptTokens(), ctx.completionTokens(), ctx.cacheWriteTokens(), ctx.cacheReadTokens());
         if (usageMetrics != null) {
             usageMetrics.requestCompleted(outcome);
         }
-        LOGGER.info("access: api=" + outcome.api + " model=" + outcome.model
-                + " key=" + (outcome.keyHash == null ? "-" : outcome.keyHash)
-                + " path=" + ctx.request.getRequestURI()
-                + " status=" + outcome.status
-                + " service=" + (outcome.service == null ? UsageMetrics.GATEWAY_ROW : outcome.service)
-                + " attempts=" + ctx.attempts()
-                + " durationMs=" + outcome.durationMs
-                + " firstByteMs=" + (outcome.firstByteMs == null ? "-" : outcome.firstByteMs)
-                + " bytesOut=" + outcome.bytesOut
-                + " tokens=" + (outcome.promptTokens == null ? "-" : outcome.promptTokens + "/" + outcome.completionTokens));
+        LOGGER.info("access: api=" + outcome.api + " model=" + outcome.model + " key=" + (outcome.keyHash == null ? "-" : outcome.keyHash) + " path=" + ctx.request.getRequestURI() + " status=" + outcome.status + " service=" + (outcome.service == null ? UsageMetrics.GATEWAY_ROW : outcome.service) + " attempts=" + ctx.attempts() + " durationMs=" + outcome.durationMs + " firstByteMs=" + (outcome.firstByteMs == null ? "-" : outcome.firstByteMs) + " bytesOut=" + outcome.bytesOut + " tokens=" + (outcome.promptTokens == null ? "-" : outcome.promptTokens + "/" + outcome.completionTokens));
     }
 
     private void writeFailure(ForwardContext ctx, int status, String message) {
@@ -1070,8 +947,7 @@ public class DataPlaneController {
         }
     }
 
-    private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future,
-                                   int status, String message, String clientProtocol) {
+    private void writeGatewayError(HttpRequest request, CompletableFuture<Void> future, int status, String message, String clientProtocol) {
         try {
             Responder.gatewayError(request, clientProtocol, status, message);
         } finally {
