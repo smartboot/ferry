@@ -34,12 +34,15 @@ import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.metrics.RequestOutcome;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Responder;
+import tech.smartboot.ferry.protocol.Wire;
 import tech.smartboot.ferry.service.UpstreamService;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 数据面全流程的唯一载体（过程式直写）：路由表持有/换代、入口分发、消费者鉴权、
@@ -282,12 +285,15 @@ public class DataPlaneController {
                 return;
             }
 
-            UpstreamConfig config = pollUpstream(candidates);
-            if (config == null) {
-                Responder.error(request, api.protocol(), 500, "xxx", "bbb", "ddd");
+            //planCandidates 返回的是不可变列表，降级时要逐个出队，这里拷贝一份
+            candidates = new ArrayList<>(candidates);
+            RouteStrategy route = pollUpstream(candidates);
+            if (route == null) {
+                Responder.gatewayError(request, api.protocol(), 502, "模型 " + model + " 没有可用的上游");
+                future.complete(null);
                 return;
             }
-            attempt(ctx, config, candidates);
+            attempt(ctx, future, payload, api, route, candidates);
         }
 
         @Override
@@ -342,17 +348,32 @@ public class DataPlaneController {
 
 
     /**
-     * 推进到第 index 个候选。索引到尾 = 候选耗尽；候选缺失（配置换代窗口）跳过。
+     * 用候选 route 向上游发起一次请求：非 200 先尝试降级，否则把上游的状态码、响应头、
+     * 响应体原样回给客户端。
      */
-    private void attempt(Context ctx, UpstreamConfig connection, List<RouteStrategy> candidates) {
-        HttpPost post = Feat.httpClient(connection.baseUrl()).post();
+    private void attempt(Context ctx, CompletableFuture<Void> future, JSONObject payload, ModelApiConfig api, RouteStrategy route, List<RouteStrategy> candidates) {
+        UpstreamConfig connection = upstreamService.config(route.provider());
+        //请求体里的 model 改写成该候选指定的上游模型名
+        payload.put("model", route.upstreamModel());
+        String url = connection.baseUrl() + Wire.upstreamEndpoint(api.protocol(), endpointOf(api, ctx.Request), connection.protocol());
+        HttpPost post = Feat.postJson(url, header -> {
+            if (Protocol.isAnthropic(connection.protocol())) {
+                header.set("x-api-key", connection.apiKey());
+                header.set("anthropic-version", Protocol.ANTHROPIC_VERSION);
+            } else {
+                header.set(HeaderName.AUTHORIZATION, "Bearer " + connection.apiKey());
+            }
+        }, payload);
+        //响应头回调里已切换到下一个候选时置位：关闭旧请求会触发它的 onFailure，据此忽略
+        AtomicBoolean switched = new AtomicBoolean();
         post.onResponseHeader(resp -> {
             if (resp.statusCode() != HttpStatus.OK.value()) {
                 //尝试降级
-                UpstreamConfig next = pollUpstream(candidates);
+                RouteStrategy next = pollUpstream(candidates);
                 if (next != null) {
+                    switched.set(true);
                     post.close();
-                    attempt(ctx, next, candidates);
+                    attempt(ctx, future, payload, api, next, candidates);
                     return;
                 }
             }
@@ -367,19 +388,41 @@ public class DataPlaneController {
             ctx.Response.write(bytes);
             if (end) {
                 ctx.Response.close();
+                future.complete(null);
             }
         }).onFailure(throwable -> {
-
+            //已降级（旧请求被关闭）或已收口
+            if (switched.get() || future.isDone()) {
+                return;
+            }
+            //响应体已经开始回写，换上游会让客户端收到两份拼接的响应，只能中断
+            if (ctx.Response.getOutputStream().isCommitted()) {
+                ctx.Response.close();
+                future.complete(null);
+                return;
+            }
+            //尝试降级
+            RouteStrategy next = pollUpstream(candidates);
+            if (next == null) {
+                Responder.gatewayError(ctx.Request, api.protocol(), 502, "上游请求失败: " + throwable.getMessage());
+                future.complete(null);
+                return;
+            }
+            attempt(ctx, future, payload, api, next, candidates);
         }).submit();
     }
 
-    private UpstreamConfig pollUpstream(List<RouteStrategy> candidates) {
-        if (FeatUtils.isEmpty(candidates)) {
-            return null;
+    /**
+     * 取出下一个可用候选：跳过 provider 没有配置的条目，候选耗尽返回 null
+     */
+    private RouteStrategy pollUpstream(List<RouteStrategy> candidates) {
+        while (FeatUtils.isNotEmpty(candidates)) {
+            RouteStrategy route = candidates.remove(0);
+            if (upstreamService.config(route.provider()) != null) {
+                return route;
+            }
         }
-        RouteStrategy route = candidates.remove(0);
-        UpstreamConfig connection = upstreamService.config(route.provider());
-        return connection == null ? pollUpstream(candidates) : connection;
+        return null;
     }
 
 
