@@ -20,6 +20,7 @@ import tech.smartboot.feat.router.Interceptor;
 import tech.smartboot.ferry.controller.admin.GatewayProber;
 import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
 import tech.smartboot.ferry.security.AdminAuth;
+import tech.smartboot.ferry.service.AdminUserService;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,9 +33,9 @@ import java.util.Map;
  * 包就近声明）。
  * <p>
  * 鉴权语义（按用户口径）：<b>优先看 {@code Authorization}</b>——请求头带 Authorization
- * （非空）时必须是有效管理密钥，否则 401（不回落会话）；<b>未传该值时再看会话</b>，
- * 登录会话在则放行。服务间调用（脚本/其他网关的纳管转发）走 Bearer，浏览器管理台
- * 不带头走会话。
+ * （非空）时必须是有效服务令牌（{@code ferry.admin.api-keys} 之一），否则 401（不回落会话）；
+ * <b>未传该值时再看会话</b>，管理员账户登录会话有效（账户启用、密码未变更）则放行。
+ * 服务间调用（脚本/其他网关的纳管转发）走 Bearer，浏览器管理台不带头走会话。
  * <p>
  * <b>链序契约（本类内 {@link #apiGuard()} 必须先于 {@link #gatewayRelay()} 声明）</b>：
  * 拦截器链顺序 = {@code router.addInterceptors} 注册顺序，同类内按方法声明顺序生成。
@@ -47,11 +48,13 @@ public class ApiInterceptor {
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    /** 管理密钥所在的配置快照（admin 段）从配置中心读 */
+    /** 管理面服务令牌配置（admin 段）从配置中心读 */
     @Autowired
     private ConfigCenter configCenter;
     @Autowired
     private GatewayProber gatewayProber;
+    @Autowired
+    private AdminUserService adminUserService;
 
     /**
      * {@code /api/v1} 与 {@code /api/v1/*} 的鉴权：Authorization 优先、未传回落会话。
@@ -64,7 +67,7 @@ public class ApiInterceptor {
             HttpRequest request = context.Request;
             String token = AdminAuth.bearer(request.getHeader(HeaderName.AUTHORIZATION));
             if (!token.isEmpty()) {
-                // 带了 Authorization：只认管理密钥，不回落会话（无效即拒）
+                // 带了 Authorization：只认服务令牌，不回落会话（无效即拒）
                 if (AdminAuth.keyMatches(configCenter.current().admin(), token)) {
                     chain.proceed(context, future);
                 } else {
@@ -72,8 +75,9 @@ public class ApiInterceptor {
                 }
                 return;
             }
-            // 未传 Authorization：回落登录会话
-            if (context.session().get(AdminAuth.SESSION_ADMIN) != null) {
+            // 未传 Authorization：回落登录会话（账户仍启用且密码未变更）
+            if (adminUserService.validateSession(context.session().get(AdminAuth.SESSION_ADMIN),
+                    context.session().get(AdminAuth.SESSION_PASSWORD_TAG)) != null) {
                 chain.proceed(context, future);
                 return;
             }
@@ -209,5 +213,9 @@ public class ApiInterceptor {
 
     public void setGatewayProber(GatewayProber gatewayProber) {
         this.gatewayProber = gatewayProber;
+    }
+
+    public void setAdminUserService(AdminUserService adminUserService) {
+        this.adminUserService = adminUserService;
     }
 }

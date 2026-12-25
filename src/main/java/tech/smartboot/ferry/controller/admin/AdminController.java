@@ -20,6 +20,7 @@ import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
+import tech.smartboot.ferry.service.AdminUserService;
 
 import java.util.List;
 
@@ -44,6 +45,8 @@ public class AdminController {
     private UsageMetrics usageMetrics;
     @Autowired
     private ConfigCenter configCenter;
+    @Autowired
+    private AdminUserService adminUserService;
 
     /**
      * {@code GET /admin/usage}：用量与延迟的 JSON 视图。
@@ -75,7 +78,7 @@ public class AdminController {
         json.put("uptimeSeconds", (System.currentTimeMillis() - usageMetrics.startedAtMillis()) / 1000);
         json.put("services", config.services().size());
         json.put("modelApis", config.modelApis().size());
-        json.put("adminEnabled", config.admin().enabled());
+        json.put("adminEnabled", adminUserService.hasActiveUsers());
         return json;
     }
 
@@ -159,5 +162,9 @@ public class AdminController {
 
     public void setConfigCenter(ConfigCenter configCenter) {
         this.configCenter = configCenter;
+    }
+
+    public void setAdminUserService(AdminUserService adminUserService) {
+        this.adminUserService = adminUserService;
     }
 }

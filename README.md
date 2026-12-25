@@ -101,9 +101,9 @@ Ferry 不替代 Ingress 网关。它聚焦**模型调用这一层**；Kubernetes
 | 消费者鉴权 | `api-keys` + `Authorization: Bearer`（两种协议入口统一） |
 | Token 统计 | JSON usage 与 SSE usage 帧归集，按 api × model × service 与消费者 keyHash 维度 |
 | 访问日志 | 每请求一行：状态、终态服务、尝试次数、延迟、首字延迟、字节数、token |
-| 管理面 | `/admin/usage`、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）；fail-closed（未配 key = 整体关闭） |
-| 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 换 Cookie，未登录 401 退出到登录页） |
-| 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/*` 治理端点；鉴权：`/admin` 仅登录会话，`/api/v1` 优先 `Authorization: Bearer`（未传回落会话）（未授权 401） |
+| 管理面 | `/admin/usage`、`/admin/status`、`/admin/config`、`/admin/logs`（最近请求）；管理员账户（`admin_users`，用户名 + 密码哈希）登录；服务令牌 `admin.api-keys` 为空时 Bearer 通道关闭（fail-closed） |
+| 管理台 | React 单页管理台（供应商 / 模型 / Model API / API Key CRUD + 概览），`frontend/` 构建后打进 JAR，浏览器打开 `http://localhost:8080/` 即用；登录会话（`POST /login` 用户名 + 密码换 Cookie，未登录 401 退出到登录页） |
+| 管理 REST API | `/api/v1/providers|models|model-apis|api-keys` CRUD + `/admin/*` 治理端点；鉴权：`/admin` 与 `/api/v1` 均 `Authorization: Bearer`（服务令牌）优先，未传回落登录会话（未授权 401） |
 | 请求日志 | 最近请求明细（进程内 ring buffer，`GET /admin/logs`）：时间 / 入口 / 模型 / 上游 / keyHash / 状态 / 耗时 / token |
 | 配置热更新 | 数据面每 30s 轮询配置源（DB 指纹 / ferry.yaml mtime）自动换代；本网关 CRUD 写完即时生效（连接池与路由表原子换代，在途请求不受影响）；多实例共享 DB 时下一轮自动收敛 |
 | 密钥存储 | 消费者 key 仅存 SHA-256；供应商 key AES-256-GCM 加密（`FERRY_ENCRYPTION_KEY`，未配置时用内置开发密钥并告警） |
@@ -129,8 +129,9 @@ java -jar target/ferry.jar
 ```
 
 启动后浏览器打开 `http://localhost:8080/` 即为管理台（React 单页，哈希路由）；
-用 `admin.api-keys` 中的管理密钥登录（换取服务端会话 Cookie，浏览器不保存密钥）后
-即可管理供应商 / 模型 / 入口 / API Key；会话失效自动退出到登录页。
+首次启动会在 `admin_users` 表创建 `admin` 账户，随机初始密码打印在启动日志中。
+用它登录（换取服务端会话 Cookie，浏览器不保存密码）后即可管理供应商 / 模型 / 入口 /
+API Key，并可在「系统设置」修改密码、新增/停用/删除管理员；会话失效自动退出到登录页。
 
 默认业务配置路径为 `conf/ferry.yaml`，监听地址和端口在 `src/main/resources/feat.yaml` 的 `server` 段配置。需要覆盖业务配置路径时，可使用系统属性或环境变量：
 
@@ -178,14 +179,16 @@ curl http://localhost:8080/ant/v1/messages \
 
 ## 管理面
 
-在 `conf/ferry.yaml` 配置 `admin.api-keys` 后启用（未配置则无法登录，管理面请求 401）。
-两个接口面与各自的鉴权语义：
+管理员账户存于 `admin_users` 表（用户名 + PBKDF2 密码哈希）：首次启动表为空时自动创建
+`admin` 账户，随机初始密码打印到启动日志；登录后可在「系统设置」修改密码、新增/停用/
+删除管理员。`ferry.admin.api-keys` 是服务令牌（脚本/纳管调用的 Bearer 凭证），为空时
+仅关闭 Bearer 通道（fail-closed），不影响账户登录。两个接口面与鉴权语义：
 
-- **`/admin/*`（治理面）**：必须持有登录会话（`POST /login` 用管理密钥换取
-  `FEAT_SESSION` Cookie，空闲超时 feat.yaml `server.session.timeout`，默认 30 分钟）；
-  Bearer 不放行——泄漏的管理密钥换不到任何 `/admin` 数据。纳管探活同样走远程
-  `POST /login` 换会话后再访问。
-- **`/api/v1/*`（控制面资源接口）**：优先看 `Authorization: Bearer <管理密钥>`
+- **`/admin/*`（治理面）**：未带 `Authorization` 时认登录会话（`POST /login` 用用户名 +
+  密码换取 `FEAT_SESSION` Cookie，空闲超时 feat.yaml `server.session.timeout`，默认
+  30 分钟；账户停用/删除/改密后旧会话自动失效）；带 `Authorization: Bearer <服务令牌>`
+  时按服务令牌放行（纳管探活与脚本走这条通道）。
+- **`/api/v1/*`（控制面资源接口）**：优先看 `Authorization: Bearer <服务令牌>`
   （服务间调用/脚本），未传该头时回落登录会话（浏览器管理台）。
 
 **`/api/v1` 资源接口**：

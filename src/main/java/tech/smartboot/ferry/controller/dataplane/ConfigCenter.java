@@ -37,8 +37,8 @@ import java.util.function.Function;
  * <ul>
  *   <li><b>启动装载</b>（{@code @PostConstruct}，order=1）：空库先从 feat.yaml 的
  *       {@code ferry:} 段导入种子，再从 DB 读全部业务配置（{@link ConfigBridge}）；
- *       admin 段永远取 feat.yaml（运维凭证不入业务库）。装载结果写入 {@code config}
- *       Bean（order=0），同时登记为本类的"当前生效快照"。</li>
+ *       admin 段（管理面服务令牌）永远取 feat.yaml（服务令牌不入业务库）。装载结果
+ *       写入 {@code config} Bean（order=0），同时登记为本类的"当前生效快照"。</li>
  *   <li><b>热更新</b>：每 30s 取六张配置表的指纹（行数 + 变更时间戳，
  *       {@link ConfigBridge#configFingerprint}），与上轮不同即重载；CRUD Controller
  *       写库后调 {@link #reloadFromDb()} 即时触发。多实例共享同一 DB 时，任何实例
@@ -58,11 +58,12 @@ import java.util.function.Function;
  * 失败的新配置不碰运行时（异常上抛，调用方按旧快照继续服务、下轮重试）。
  * <p>
  * Ferry 只有 DB 一种模式（feat.yaml 的 {@code feat.mybatis} 必配）：业务数据、
- * 消费者密钥、纳管实例全在库，feat.yaml 的 ferry 段是空库首启种子与管理密钥来源。
+ * 消费者密钥、管理员账户、纳管实例全在库，feat.yaml 的 ferry 段是空库首启种子与
+ * 管理面服务令牌来源。
  * <p>
  * 消费者鉴权不经过这里——{@code DataPlaneController} 逐请求查 api_keys，
- * 密钥的创建/禁用/吊销/过期天然实时生效。admin 段不在轮询范围：管理密钥来自构建期
- * 烘入 jar 的 feat.yaml，改密钥 = 重新构建。
+ * 密钥的创建/禁用/吊销/过期天然实时生效。admin 段不在轮询范围：管理面服务令牌来自
+ * 构建期烘入 jar 的 feat.yaml，改令牌 = 重新构建。
  * <p>
  * 装载失败抛 {@code ConfigException}，容器启动失败，进程不带着半份配置对外服务。
  * 注意要重抛<b>不带 cause</b> 的副本：FeatException 会把 cause 链拍平到根，
@@ -119,8 +120,8 @@ public final class ConfigCenter {
         if (bridge.needsSeed()) {
             bridge.seedFromYaml(ConfigLoader.loadFromFeatYaml());
         }
-        // admin 段永远来自 feat.yaml（运维凭证不入业务库）；
-        // 段缺省 = 管理面关闭（fail-closed）
+        // admin 段（服务令牌）永远来自 feat.yaml（不入业务库）；
+        // 段缺省 = 服务令牌通道关闭（fail-closed）
         AdminConfig admin = ConfigLoader.loadAdminFromFeatYaml();
         FerryConfig loaded = bridge.loadFromDb(admin);
         config.load(loaded.services(), loaded.modelApis(), loaded.admin());
@@ -191,7 +192,7 @@ public final class ConfigCenter {
      * synchronized：并发 reload 必须串行。编排顺序：重读 DB 成功后发布新快照、重建路由表、
      * 递增代数——读侧看到新快照时路由表已就位。路由表重建失败（如入口路径冲突漏过了
      * 落库校验）保旧表继续服务并打日志：代数照常递增（没有按请求重建的路径，无重试风暴），
-     * 下一次配置变更恢复尝试。admin 段每次都从 feat.yaml 重新解析（运维凭证不入业务库；
+     * 下一次配置变更恢复尝试。admin 段每次都从 feat.yaml 重新解析（服务令牌不入业务库；
      * jar 内资源不可变，实际就是构建期那份——保持与启动同一取值路径，行为一致）。
      */
     public synchronized void reloadFromDb() {

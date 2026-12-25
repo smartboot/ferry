@@ -48,10 +48,10 @@ public final class ConfigLoader {
     }
 
     /**
-     * 只解析 admin 段（管理面密钥永远来自 feat.yaml 的 {@code ferry.admin}——
-     * 运维凭证不入业务库）。ferry.admin 缺省时返回关闭状态的 {@link AdminConfig}
-     * （fail-closed：没配钥匙就没有管理面）。admin 段校验失败仍抛异常——
-     * 配了但配错不能静默关掉管理面了事。
+     * 只解析 admin 段（管理面服务令牌永远来自 feat.yaml 的 {@code ferry.admin}——
+     * 服务令牌不入业务库）。ferry.admin 缺省时返回关闭状态的 {@link AdminConfig}
+     * （fail-closed：没配令牌就不接受 Bearer 调用；浏览器账户登录走 DB，不受影响）。
+     * admin 段校验失败仍抛异常——配了但配错不能静默关掉令牌通道了事。
      */
     public static AdminConfig loadAdminFromFeatYaml() {
         Map<String, Object> ferry;
@@ -218,7 +218,8 @@ public final class ConfigLoader {
     }
 
     /**
-     * admin 段可整体缺省（管理面关闭）。只认 api-keys 一个字段。
+     * admin 段可整体缺省（服务令牌通道关闭）。只认 api-keys 一个字段
+     * （服务令牌；管理员账户在 DB admin_users 表，不在配置里）。
      */
     private static AdminConfig parseAdmin(Map<String, Object> root, List<String> errors) {
         if (!root.containsKey("admin")) {

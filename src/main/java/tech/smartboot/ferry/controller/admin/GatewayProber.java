@@ -41,11 +41,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <ul>
  *   <li>{@code GET {base-url}/admin/status}——探活 + 拉取运行状态（ready/uptime/入口数…）</li>
  * </ul>
- * 远端 {@code /admin} 面只认登录会话（Bearer 不放行）：探测先以管理密钥调远端
- * {@code POST /login} 换 {@code FEAT_SESSION} Cookie，再带 Cookie 访问
- * （{@link #login}）。CRUD 透传（{@link #relay}）走远端 {@code /api/v1} 面，该面
- * 优先认 {@code Authorization: Bearer <admin-key>}（与被纳管网关自身的管理面密钥
- * 同一把），无需会话。
+ * 远端 {@code /admin} 面与 {@code /api/v1} 面一样优先认 {@code Authorization: Bearer
+ * <admin-key>}（该网关 admin.api-keys 中的服务令牌），探活与 CRUD 透传（{@link #relay}）
+ * 都直接带 Bearer，不需要登录会话。
  * <p>
  * 做成独立 {@code @Bean} 的原因与 {@code ConfigCenter} 相同：后台轮询需要生命周期
  * （{@code @PostConstruct} 起调度线程、{@code @PreDestroy} 收尾），而 Controller 实例
@@ -319,7 +317,7 @@ public final class GatewayProber {
     }
 
     /**
-     * 调用远端网关管理端点：先 {@link #login} 换会话 Cookie，再 GET 目标路径。
+     * 调用远端网关管理端点：直接带服务令牌（{@code Authorization: Bearer <admin-key>}）GET 目标路径。
      * 每调用一次临时建一个 {@code HttpClient}（探测 30s 一轮，
      * 没必要为每个实例长驻连接池），共享本 Bean 的通道组；用完即关（关 client 不关组）。
      */
@@ -329,13 +327,12 @@ public final class GatewayProber {
         client.options().connectTimeout(CONNECT_TIMEOUT_MS);
         client.options().idleTimeout((int) TimeUnit.SECONDS.toMillis(timeoutSeconds));
         try {
-            String session = login(client, adminKey, timeoutSeconds);
-            if (session == null) {
-                return new ProbeOutcome(false, null,
-                        "远端登录失败（管理密钥不正确或管理面未启用）");
-            }
             HttpResponse response = client.get(path)
-                    .header(header -> header.set("Cookie", "FEAT_SESSION=" + session))
+                    .header(header -> {
+                        if (adminKey != null && !adminKey.isEmpty()) {
+                            header.set("Authorization", "Bearer " + adminKey);
+                        }
+                    })
                     .submit()
                     .get(timeoutSeconds, TimeUnit.SECONDS);
             int code = response.statusCode();
@@ -344,7 +341,7 @@ public final class GatewayProber {
                 return new ProbeOutcome(true, body, null);
             }
             // 被纳管网关的 HttpException 渲染 HTML 错误页
-            String hint = code == 401 ? "（401：会话未生效——登录成功但 Cookie 未被远端接受）" : "";
+            String hint = code == 401 ? "（401：管理密钥不正确或管理面未启用）" : "";
             return new ProbeOutcome(false, null, "HTTP " + code + hint + ": " + truncate(body));
         } catch (TimeoutException e) {
             return new ProbeOutcome(false, null, "超时（" + timeoutSeconds + "s）: " + baseUrl);
@@ -362,43 +359,6 @@ public final class GatewayProber {
             } catch (Throwable ignored) {
                 // 关闭失败不影响结果上报
             }
-        }
-    }
-
-    /**
-     * 远程登录换会话：{@code POST /login}（body {@code {"key": <admin-key>}}），
-     * 从响应 {@code Set-Cookie} 里取 {@code FEAT_SESSION} 值。失败（非 200 / 无 Cookie /
-     * 超时）返回 null——调用方按"探测失败"上报，不区分密钥错误与不可达细节。
-     */
-    private String login(HttpClient client, String adminKey, long timeoutSeconds) {
-        if (adminKey == null || adminKey.isEmpty()) {
-            return null;
-        }
-        try {
-            JSONObject payload = new JSONObject();
-            payload.put("key", adminKey);
-            final byte[] bytes = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            HttpResponse response = client.rest("POST", "/login")
-                    .header(header -> header.set("Content-Type", "application/json"))
-                    .body(requestBody -> requestBody.write(bytes))
-                    .submit()
-                    .get(timeoutSeconds, TimeUnit.SECONDS);
-            if (response.statusCode() != 200) {
-                return null;
-            }
-            java.util.Collection<String> setCookies = response.getHeaders("Set-Cookie");
-            if (setCookies != null) {
-                for (String cookie : setCookies) {
-                    if (cookie != null && cookie.startsWith("FEAT_SESSION=")) {
-                        String value = cookie.substring("FEAT_SESSION=".length());
-                        int semi = value.indexOf(';');
-                        return semi >= 0 ? value.substring(0, semi) : value;
-                    }
-                }
-            }
-            return null;
-        } catch (Throwable e) {
-            return null;
         }
     }
 

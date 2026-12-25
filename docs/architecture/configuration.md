@@ -46,7 +46,7 @@ Model API 表示客户端调用入口，包含：
 
 ### Admin
 
-- `admin.api-keys`：管理面（/admin/*）密钥。空或缺省 = 管理面整体关闭（fail-closed：所有 /admin 路径按 404 处理，不暴露存在性）；鉴权失败同样 404。
+- `admin.api-keys`：管理面服务令牌（脚本/纳管调用的 `Authorization: Bearer` 凭证）。空或缺省 = 服务令牌通道关闭（fail-closed）；浏览器登录走数据库 `admin_users` 管理员账户（用户名 + 密码哈希），不受此项影响。
 
 ## 3. 关系
 

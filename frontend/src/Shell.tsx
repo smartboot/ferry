@@ -72,6 +72,14 @@ export function Shell() {
     refetchOnWindowFocus: false,
   })
 
+  // 当前登录账户（侧栏底部展示）；会话门通过后才请求
+  const { data: me } = useQuery({
+    queryKey: ['admin-me'],
+    queryFn: () => adminApi.me(),
+    enabled: sessionOk === true,
+    staleTime: Infinity,
+  })
+
   const logout = useMutation({
     mutationFn: loginApi.logout,
     onSuccess: () => {
@@ -212,8 +220,8 @@ export function Shell() {
           >
             <LogOut className="w-4 h-4 text-[#71809a]" />
             <span className="flex-1 min-w-0 text-left">
-              <span className="block text-body font-medium text-[#18243b]">已登录</span>
-              <span className="block text-caption text-[#9aa8bd]">点击退出 · 会话随空闲超时</span>
+              <span className="block text-body font-medium text-[#18243b] truncate">{me?.displayName || me?.username || '已登录'}</span>
+              <span className="block text-caption text-[#9aa8bd]">{me?.username ? `${me.username} · 点击退出` : '点击退出 · 会话随空闲超时'}</span>
             </span>
           </button>
         </div>

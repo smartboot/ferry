@@ -46,9 +46,10 @@ public final class ConfigBridge {
      * 从 DB 读取全部配置，组装为 FerryConfig 快照。
      * provider 的 api_key 从加密字段解密后放入 UpstreamConfig。
      * <p>
-     * admin 段不在 DB——管理面密钥永远来自 feat.yaml 的 ferry 段（运维凭证不入
-     * 业务库），由调用方解析后传入。管理密钥是构建期烘入 jar 的：改密钥 = 改
-     * feat.yaml + 重新构建。
+     * admin 段不在 DB——管理面服务令牌（{@code ferry.admin.api-keys}，供脚本/纳管
+     * Bearer 调用）永远来自 feat.yaml，由调用方解析后传入；管理员登录账户
+     * （用户名 + 密码哈希）在 {@code admin_users} 表，不进配置快照。服务令牌是
+     * 构建期烘入 jar 的：改令牌 = 改 feat.yaml + 重新构建。
      */
     public FerryConfig loadFromDb(AdminConfig admin) {
         try (SqlSession session = sqlSessionFactory.openSession(true)) {

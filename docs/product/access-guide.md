@@ -195,12 +195,13 @@ client = anthropic.Anthropic(
 
 ## 7. 管理面
 
-配置 `admin.api-keys` 后启用；**未配置时无法登录，管理面请求一律 401**（fail-closed）。
-两个接口面与各自的鉴权语义：
+管理员账户存于 `admin_users` 表（用户名 + 密码哈希），首次启动自动创建 `admin` 并
+把随机初始密码打印到启动日志。`admin.api-keys` 是服务令牌（脚本/纳管调用的 Bearer
+凭证），为空时仅关闭 Bearer 通道，不影响账户登录。两个接口面与鉴权语义：
 
-- **`/admin/*`（治理面）**：必须持有登录会话（Bearer 不放行）。纳管探活先以管理密钥
-  远程 `POST /login` 换会话 Cookie 再访问。
-- **`/api/v1/*`（控制面资源接口）**：优先看 `Authorization: Bearer <管理密钥>`
+- **`/admin/*`（治理面）**：未带 `Authorization` 时认登录会话（`POST /login` 用户名 +
+  密码换 Cookie）；带 Bearer 服务令牌时按令牌放行（纳管探活走这条通道）。
+- **`/api/v1/*`（控制面资源接口）**：优先看 `Authorization: Bearer <服务令牌>`
   （服务间调用/脚本，含 `gatewayId` 整请求转发到被纳管网关）；未传该头时回落登录
   会话（浏览器管理台）。
 

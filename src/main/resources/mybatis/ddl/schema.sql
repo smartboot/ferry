@@ -5,7 +5,8 @@
 -- 生产：PostgreSQL
 -- ================================================================
 
--- 管理员账户（JWT 认证，阶段一后启用）
+-- 管理员账户（浏览器登录：用户名 + PBKDF2-HMAC-SHA256 密码哈希；
+-- 首次启动表为空时自动创建 admin 账户，随机初始密码打印到启动日志）
 CREATE TABLE IF NOT EXISTS admin_users (
     id            BIGINT AUTO_INCREMENT PRIMARY KEY,
     username      VARCHAR(255) NOT NULL UNIQUE,

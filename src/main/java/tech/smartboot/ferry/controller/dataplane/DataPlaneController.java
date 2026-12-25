@@ -355,6 +355,10 @@ public class DataPlaneController {
             // 200或者无可降级的路由策略
             ctx.Response.setHttpStatus(resp.statusCode(), resp.getReasonPhrase());
             resp.getHeaderNames().forEach(headerName -> {
+                // 逐跳头（RFC 7230）：连接与分块编码由本网关自己的响应决定，不能透传
+                if ("Transfer-Encoding".equalsIgnoreCase(headerName) || "Connection".equalsIgnoreCase(headerName)) {
+                    return;
+                }
                 resp.getHeaders(headerName).forEach(headerValue -> {
                     ctx.Response.addHeader(headerName, headerValue);
                 });

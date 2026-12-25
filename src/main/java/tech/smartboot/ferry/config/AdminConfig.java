@@ -11,12 +11,13 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 管理面配置。{@code admin.api-keys} 为空时全部管理端点关闭（fail-closed：
- * 没配钥匙就没有管理面，不存在"忘了配钥匙结果裸奔"的状态）。
+ * 管理面配置。{@code admin.api-keys} 是服务令牌（脚本/网关纳管调用的 Bearer 凭证），
+ * 为空时服务令牌通道关闭（fail-closed：没配令牌就不接受 Bearer 调用）；
+ * 浏览器登录走数据库 {@code admin_users} 管理员账户，不依赖本配置。
  */
 public final class AdminConfig {
     /**
-     * 管理端点访问密钥。空列表 = 管理面整体关闭。
+     * 管理面服务令牌（{@code Authorization: Bearer <token>}）。空列表 = 服务令牌通道关闭。
      */
     private final List<String> apiKeys;
     private final boolean enabled;

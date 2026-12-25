@@ -154,13 +154,14 @@ export function isYamlModeError(e: unknown): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// 登录会话端点（后端 AuthController；守卫分包声明：/admin 仅会话=AdminInterceptor，
-// /api/v1 优先 Authorization 回落会话=ApiInterceptor）
+// 登录会话端点（后端 AuthController；守卫分包声明：/admin 与 /api/v1 均
+// “Authorization 服务令牌优先，未传回落登录会话”=AdminInterceptor / ApiInterceptor）
 // ---------------------------------------------------------------------------
 
 export const loginApi = {
-  /** 管理密钥换取会话 Cookie；错误密钥 401 */
-  login: (key: string) => api.post<{ success: boolean }>('/login', { key }),
+  /** 管理员账户（用户名 + 密码）换取会话 Cookie；凭证错误 401 */
+  login: (username: string, password: string) =>
+    api.post<{ success: boolean; username?: string; displayName?: string | null }>('/login', { username, password }),
   /** 使当前会话失效（幂等） */
   logout: () => api.post<{ success: boolean }>('/logout'),
 }
@@ -176,6 +177,12 @@ export interface AdminStatus {
   services: number
   modelApis: number
   adminEnabled: boolean
+}
+
+/** 当前登录账户（GET /admin/me） */
+export interface AdminMe {
+  username: string
+  displayName?: string | null
 }
 
 export interface AdminUsage {
@@ -263,6 +270,7 @@ export const adminApi = {
   usage: () => api.get<AdminUsage>('/admin/usage'),
   logs: (limit = 50) => api.get<AdminRequestLog>(`/admin/logs?limit=${limit}`),
   config: () => api.get<AdminConfigView>('/admin/config'),
+  me: () => api.get<AdminMe>('/admin/me'),
 }
 
 // ---------------------------------------------------------------------------
@@ -602,4 +610,33 @@ export const gatewayInstancesApi = {
   update: (id: number, body: Partial<GatewayInstanceBody>) =>
     api.put<GatewayInstance>(`/admin/gateway-instances/${id}`, body),
   remove: (id: number) => api.del<{ message: string }>(`/admin/gateway-instances/${id}`),
+}
+
+// ---------------------------------------------------------------------------
+// 管理员账户（/admin/users，管理台专属面；密码哈希永不回显）
+// ---------------------------------------------------------------------------
+
+export interface AdminUser {
+  id: number
+  username: string
+  displayName?: string | null
+  status: 'active' | 'disabled' | string
+  createdAt?: string | null
+  updatedAt?: string | null
+}
+
+export const adminUsersApi = {
+  list: () => api.get<ListResponse<AdminUser>>('/admin/users'),
+  create: (body: { username: string; password: string; displayName?: string | null }) =>
+    api.post<AdminUser & { message: string }>('/admin/users', body),
+  update: (id: number, body: { displayName?: string | null }) =>
+    api.put<AdminUser & { message: string }>(`/admin/users/${id}`, body),
+  enable: (id: number) => api.post<{ message: string }>(`/admin/users/${id}/enable`),
+  disable: (id: number) => api.post<{ message: string }>(`/admin/users/${id}/disable`),
+  resetPassword: (id: number, password: string) =>
+    api.post<{ message: string }>(`/admin/users/${id}/password`, { password }),
+  remove: (id: number) => api.del<{ message: string }>(`/admin/users/${id}`),
+  /** 本人改密（校验当前密码；其他会话自动失效，当前会话保持登录） */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    api.post<{ message: string }>('/admin/password', { currentPassword, newPassword }),
 }
