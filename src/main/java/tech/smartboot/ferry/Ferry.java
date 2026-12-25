@@ -13,9 +13,8 @@ import tech.smartboot.feat.core.server.HttpServer;
  * 启动入口。Web 层按平面分包（Feat Cloud 负责进程、路由、Bean）：
  * <ul>
  *   <li>{@code controller.dataplane}：数据面——{@code DataPlaneController} 承担通配入口、
- *       路由表持有/换代、模型 API 入口的消费者鉴权与分发、模型选路（权重/降级，纯内存）
- *       与上游转发（候选重试切换、流式/缓冲中继与跨协议接线、响应回写、终态记账、连接/
- *       进程级取消）；provider 的连接与配置按名称经 {@code service.upstreamService} 解析；
+ *       模型 API 入口的消费者鉴权与分发、模型选路（权重/降级，纯内存）与上游转发
+ *       （候选重试切换、响应回写）；provider 配置按名称经 {@code service.upstreamService} 解析；
  *       配置中心（ConfigCenter：启动装配 + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
  *   <li>{@code service}：上游服务——{@code UpstreamService} 按 provider 名称解析当前生效的
  *       上游配置；转发逻辑留在 {@code controller.dataplane}；</li>
@@ -26,13 +25,13 @@ import tech.smartboot.feat.core.server.HttpServer;
  *   <li>{@code controller} 根：跨平面的登录会话端点（AuthController）。</li>
  * </ul>
  * 数据面核心：{@code DataPlaneController}（{@code controller.dataplane}，入口+选路+上游转发
- * 执行：透传/跨协议转换+响应回写+记账）、{@code UpstreamService}（{@code service}，按 provider
- * 名解析配置/连接）、
+ * 执行：透传+响应回写）、{@code UpstreamService}（{@code service}，按 provider
+ * 名解析配置）、
  * {@code ConfigCenter} 业务配置的装载/持有/30s 轮询换代（启动装配与热更新同一入口）、
  * {@code config.*} 配置快照与装载校验（纯内存、可裸测，不依赖持久层）、
  * {@code protocol.*} 入口/上游协议标识与端点接线、{@code protocol.Responder} 响应与错误体输出。
  * 其余：{@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、
- * {@code metrics.*} 用量与单价快照。
+ * {@code metrics.*} 用量统计。
  * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
  * JSON / SSE 转发。治理面（{@code metrics} + {@code /admin}）：
  * 用量统计、访问日志与管理端点。

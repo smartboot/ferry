@@ -229,7 +229,7 @@ public final class ConfigCenter {
                 return thread;
             }
         });
-        // 启动 10s 后开始第一轮（让位给启动期的建池/建表），之后固定延迟轮询
+        // 启动 10s 后开始第一轮（让位给启动期的建表/装载），之后固定延迟轮询
         scheduler.scheduleWithFixedDelay(this::poll, 10, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 

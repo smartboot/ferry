@@ -31,7 +31,6 @@ import tech.smartboot.ferry.config.FerryConfig;
 import tech.smartboot.ferry.config.ModelApiConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.UpstreamConfig;
-import tech.smartboot.ferry.metrics.RequestOutcome;
 import tech.smartboot.ferry.protocol.Protocol;
 import tech.smartboot.ferry.protocol.Responder;
 import tech.smartboot.ferry.protocol.Wire;
@@ -45,57 +44,34 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 数据面全流程的唯一载体（过程式直写）：路由表持有/换代、入口分发、消费者鉴权、
- * 端点预检、请求体读取、模型选路（由 {@link ModelApiConfig#planCandidates} 规划权重/
- * 降级候选顺序）、上游执行（重试切换/流式与缓冲中继/跨协议转换接线）、终态记账
- * （指标 + 访问日志）与连接/进程生命周期收口，除选路外全部是本类的私有方法
- * ——按请求的生命周期顺序排列，不引入编排类。provider 的连接与配置按名称经
- * {@link UpstreamService} 解析（{@code client(provider)} / {@code isReady()}），
- * 转发与路由策略仍在本类（候选重试切换依赖路由策略，不放进服务）。
+ * 数据面：通配入口、路由表构建、消费者鉴权、端点预检、请求体读取、模型选路与上游转发。
  * <p>
- * 健康端点是纯值返回方法：healthz 直接返回 JSON；readyz 未就绪抛
- * {@link HttpException}(503)——探活器（K8s / 负载均衡）只看状态码。
+ * 一次转发（{@link #attempt}）：按候选 {@link RouteStrategy} 改写请求体 model、拼接上游地址、
+ * 携带鉴权头经 Feat 发起请求；上游非 200 且还有候选时切换下一个，否则把状态码、响应头、
+ * 响应体回写客户端；候选耗尽返回 502。provider 配置按名称经 {@link UpstreamService} 解析
+ * （{@code config(provider)} / {@code isReady()}）。
  * <p>
- * 数据面必须保持 {@link RouterHandler} 形态（{@code @RequestMapping("/*")} 返回值在
- * 启动期注册为通配路由）：model-apis 的路由是配置驱动的，编译期不可知；转发链路需要
- * 头阶段鉴权、请求体异步读取装配（AsyncBodyReadUpgrade）、连接断开取消（onClose）和
- * future 完成语义——普通方法只有"收完 body 再调用"一种模型，覆盖不了。
- * <p>
- * <b>路由表的持有与换代</b>：路由表是配置的派生物，生成与持有都在
- * {@link ConfigCenter}（配置在哪装载，路由表就在哪换）——挂点 {@code ApiRoute}
- * 委托本类过程方法，Bean 无法反向引用 Controller，工厂由本类在
- * {@code @PostConstruct}（order=127，晚于 ConfigCenter=1）登记并触发初始构建
- * （失败上抛 = fail-fast 启动）。此后换代在 ConfigCenter.reloadFromDb 内重建
- * （失败保旧表），本类每次分发直读 {@link ConfigCenter#router()}（volatile 原子
- * 替换——换代后新请求立即走新表，在途请求持旧表收尾，无需任何对账状态）。
+ * 路由表是配置的派生物，生成与持有都在 {@link ConfigCenter}：挂点 {@code ApiRoute} 委托本类
+ * 过程方法（Bean 无法反向引用 Controller），工厂由本类在 {@code @PostConstruct}
+ * （order=127，晚于 ConfigCenter=1）登记并触发初始构建（失败上抛 = fail-fast 启动）；
+ * 此后换代在 ConfigCenter.reloadFromDb 内重建（失败保旧表），本类每次分发直读
+ * {@link ConfigCenter#router()}（volatile 原子替换——换代后新请求立即走新表，在途请求持旧表收尾）。
  * <p>
  * 路由表内容：model-apis 的 base-path + 协议端点（{@link Protocol#clientEndpoints}）
  * → {@code ApiRoute}（内部类，持该入口配置、一行委托本类过程方法）。未注册路径
  * 由 feat {@link Router} 默认处理器回裸 404（纯 API 网关：管理台只在开发期经
  * vite dev server 访问，不随 JAR 交付）。
  * <p>
- * 一次候选尝试的回调状态收在 {@code CandidateAttempt}（内部类）：头回调决定
- * 切换还是收流，body 回调按流式（StreamRelay 逐段翻译/旁路）或缓冲（收完再整体
- * 转换）两路走。跨协议的形状转换在 {@code protocol.adapter}（MessageConverter /
- * UsageJson / Responder），本类只做编排。计量与访问日志在这里收口：每个请求恰好
- * 一条终态记录（指标 + 一行访问日志），终态信息以 {@link RequestOutcome} 快照交给指标。
- * <p>
- * 装配时序：Controller 单元默认 order=127（{@code Byte.MAX_VALUE}），容器全部
- * {@code @Autowired} → 全部 postConstruct（order 升序）→ 全部路由注册——本类
- * {@code @PostConstruct} 运行时 config(0)/configCenter(1)/registry(100) 均已就绪，
- * 注册阶段调用 {@code dataPlane()} 工厂方法时路由表必然已初始化。
- * <p>
- * <b>关停顺序（已知妥协）</b>：destroy 按 order 升序执行，Controller（127）的
- * {@code @PreDestroy} 按 Bean order 升序执行：本 Controller（127）先于
- * UpstreamClientManager（200）关闭上游 IO 线程池，因此先取消在途请求，再释放
- * 上游客户端资源。热更新排干不受影响（UpstreamClient 的 acquire/release/retire
- * 与 Bean 关停独立）。
+ * 数据面必须保持 {@link RouterHandler} 形态（{@code @RequestMapping("/*")} 返回值在
+ * 启动期注册为通配路由）：model-apis 的路由是配置驱动的，编译期不可知；转发链路需要
+ * 头阶段鉴权、请求体异步读取装配（AsyncBodyReadUpgrade）、连接断开回调（onClose）和
+ * future 完成语义——普通方法只有"收完 body 再调用"一种模型，覆盖不了。
  */
 @Controller
 public class DataPlaneController {
 
     /**
-     * 请求体上限：头阶段按 Content-Length 直接拒，body 阶段（分块流）兜底量。
+     * 请求体上限：头阶段按 Content-Length 校验，超限直接拒（413）。
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
 
@@ -143,7 +119,7 @@ public class DataPlaneController {
     }
 
     /**
-     * 就绪检查：配置中的 Provider 连接客户端已初始化；不主动探测供应商 API。
+     * 就绪检查：配置快照已装载；不主动探测供应商 API。
      */
     @RequestMapping(value = "/readyz", method = RequestMethod.GET)
     public JSONObject readyz() {
@@ -197,8 +173,7 @@ public class DataPlaneController {
             }
 
             /**
-             * 连接断开 = 调用方不要这个回答了，立刻取消上游。
-             * 连接级的，不走路由表。
+             * 连接断开回调，转交当前路由表（连接级，不按请求路径匹配）。
              */
             @Override
             public void onClose(HttpEndpoint request) {
@@ -426,11 +401,6 @@ public class DataPlaneController {
     }
 
 
-    /**
-     * Controller shutdown: cancel in-flight requests before UpstreamClientManager
-     * (order=200) closes the shared upstream IO pool. Bean destroy hooks run in
-     * ascending order, so this controller (127) is invoked first.
-     */
     @PreDestroy
     public void destroy() {
 

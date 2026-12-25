@@ -110,7 +110,7 @@ public final class GatewayProber {
                 return thread;
             }
         });
-        // 启动 10s 后开始第一轮（让位给启动期的建池/建表），之后固定延迟轮询
+        // 启动 10s 后开始第一轮（让位给启动期的建表/装载），之后固定延迟轮询
         scheduler.scheduleWithFixedDelay(this::pollAll, 10, PROBE_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
@@ -321,8 +321,7 @@ public final class GatewayProber {
     /**
      * 调用远端网关管理端点：先 {@link #login} 换会话 Cookie，再 GET 目标路径。
      * 每调用一次临时建一个 {@code HttpClient}（探测 30s 一轮，
-     * 没必要为每个实例长驻连接池），共享本 Bean 的通道组；用完即关（关 client 不关组，
-     * 与 ProviderConnection 同一口径）。
+     * 没必要为每个实例长驻连接池），共享本 Bean 的通道组；用完即关（关 client 不关组）。
      */
     private ProbeOutcome call(String baseUrl, String adminKey, String path, long timeoutSeconds) {
         HttpClient client = new HttpClient(baseUrl);

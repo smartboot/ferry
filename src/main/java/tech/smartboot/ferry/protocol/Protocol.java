@@ -61,8 +61,8 @@ public final class Protocol {
     public static final String EP_ANT_MODELS = "/v1/models";
 
     /**
-     * OpenAI 兼容上游端点（相对 base-url，base-url 约定写到 /v1 层）。三个端点共用一套
-     * 连接配置（超时/并发上限），各自持有独立连接池。
+     * OpenAI 兼容上游端点（相对 base-url，base-url 约定写到 /v1 层）。三个端点共用
+     * 同一份上游服务配置。
      */
     public static final String EP_CHAT_COMPLETIONS = "/chat/completions";
     public static final String EP_COMPLETIONS = "/completions";

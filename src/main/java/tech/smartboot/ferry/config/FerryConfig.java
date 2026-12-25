@@ -32,8 +32,8 @@ import java.util.Map;
  * <p>
  * <b>顺序契约</b>：容器的 {@code @Autowired} 在 postConstruct 之前执行；装载发生在
  * {@code ConfigCenter}（order=1）的 {@code @PostConstruct}，一切会读配置的 Bean
- * （ProviderRegistry order=100 都晚于它；数据面读取方 DataPlaneController 是
- * Controller 单元 order=127，装配晚于全部 Bean）
+ * 都晚于它（数据面读取方 DataPlaneController 是 Controller 单元 order=127，
+ * 装配晚于全部 Bean）
  * ——order 乱了不会静默读空，getter 的未装载守卫会直接抛异常让启动失败。
  */
 @Bean(value = "config", order = 0)

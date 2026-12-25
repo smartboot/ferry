@@ -36,7 +36,7 @@ public class ProviderController {
     @Autowired
     private ProviderMapper providerMapper;
 
-    /** 供应商变更影响连接池与路由变体池，落库后热更新运行时快照 */
+    /** 供应商变更影响上游配置与路由变体池，落库后热更新运行时快照 */
     @Autowired
     private ConfigCenter configCenter;
 
@@ -231,7 +231,7 @@ public class ProviderController {
     // ------------------------------------------------------------------ 内部方法
 
     /**
-     * 供应商变更落库后热更新运行时（连接池换代 + 路由表重建）。
+     * 供应商变更落库后热更新运行时（配置快照换代 + 路由表重建）。
      * 失败语义：数据已保存，运行时保持旧快照，重启后生效——显式报 500 提示运维。
      */
     private void triggerReload() {

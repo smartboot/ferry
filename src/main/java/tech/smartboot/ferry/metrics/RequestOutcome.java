@@ -7,8 +7,8 @@
 package tech.smartboot.ferry.metrics;
 
 /**
- * 一次转发的终态快照（值对象，写后不可变）。数据面（DataPlaneController）在终态收口时
- * 填一个交给 {@link UsageMetrics}——
+ * 一次转发的终态快照（值对象，写后不可变）。交给 {@link UsageMetrics#requestCompleted}
+ * 记录终态——
  * 指标记录不再背 14 个散参数，口径变更只动这里。
  * <ul>
  *   <li>归因维度：api / model / keyHash / service（终态候选，null = 一个候选都没连上）/ upstreamModel；</li>

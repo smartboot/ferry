@@ -26,7 +26,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>
  * {@code protocol} 是<b>客户端入口协议</b>（openai / anthropic），决定端点集合与响应形状；
  * 与上游协议（{@link UpstreamConfig#protocol()}）是两个维度：同协议字节透传，
- * 跨协议由网关做语义转换。
+ * 跨协议只做端点映射（{@code Wire}），不做消息体语义转换。
  * <p>
  * 路由逻辑只有一条：请求体 {@code model} 与 {@code models[].name} 精确匹配，
  * 命中条目的变体池按权重分流、失败自动切换；池子全挂走 {@code fallback}。
@@ -52,7 +52,7 @@ public final class ModelApiConfig {
     /**
      * 消费者 apiKey 白名单。YAML 解析路径（种子导入）为配置原值；
      * DB 模式不使用（逐请求按 sha-256 查 api_keys，实时生效——见 {@code ApiKeyAuthorizer}）。
-     * 校验在头阶段完成（见 {@code DataPlaneController#apiHeaderComplete}），不合法的请求连 body 都不收。
+     * 校验在头阶段完成（见 {@code DataPlaneController} 入口的 {@code onHeaderComplete}），不合法的请求连 body 都不收。
      */
     private final List<String> apiKeys;
     private final List<ModelConfig> models;

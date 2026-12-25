@@ -56,7 +56,7 @@ public final class Wire {
     }
 
     /**
-     * 是否跨协议（需要 Adapter）。
+     * 是否跨协议（入口协议与上游协议不同）。
      */
     public static boolean crossProtocol(String clientProtocol, String upstreamProtocol) {
         return Protocol.isAnthropic(clientProtocol) != Protocol.isAnthropic(upstreamProtocol);
