@@ -18,8 +18,7 @@ import tech.smartboot.feat.core.server.HttpServer;
  *       进程级取消）；provider 的连接与配置按名称经 {@code service.upstreamService} 解析；
  *       配置中心（ConfigCenter：启动装配 + 30s 热更新，业务配置的唯一装载者与持有者）；</li>
  *   <li>{@code service}：上游服务——{@code UpstreamService} 按 provider 名称解析当前生效的
- *       上游连接与配置（就绪检查/连接获取）；转发状态机留在 {@code controller.dataplane}，
- *       不随服务下沉；</li>
+ *       上游配置；转发逻辑留在 {@code controller.dataplane}；</li>
  *   <li>{@code controller.api}：控制面开放接口——五类资源 CRUD、metrics 与
  *       鉴权/网关转发拦截器（Authorization 优先，未传回落会话）；</li>
  *   <li>{@code controller.admin}：治理面——观测与实例纳管端点（仅登录会话），
@@ -31,13 +30,12 @@ import tech.smartboot.feat.core.server.HttpServer;
  * 名解析配置/连接）、
  * {@code ConfigCenter} 业务配置的装载/持有/30s 轮询换代（启动装配与热更新同一入口）、
  * {@code config.*} 配置快照与装载校验（纯内存、可裸测，不依赖持久层）、
- * {@code protocol.*} 入口/上游协议标识与跨协议转换（OpenAI ↔ Anthropic）、
- * {@code upstream.*} Feat HttpClient 实例映射与生命周期协调。
+ * {@code protocol.*} 入口/上游协议标识与端点接线、{@code protocol.Responder} 响应与错误体输出。
  * 其余：{@code security.*} 凭证加密/哈希与管理密钥比对、{@code persistence.*} DB 存取、
  * {@code metrics.*} 用量与单价快照。
  * 数据面能力：OpenAI / Anthropic 双协议入口、模型路由、权重分流、失败降级、
- * JSON / SSE 透传或跨协议转换。治理面（{@code metrics} + {@code /admin}）：
- * 用量统计、访问日志、管理端点与配置热更新。
+ * JSON / SSE 转发。治理面（{@code metrics} + {@code /admin}）：
+ * 用量统计、访问日志与管理端点。
  * 配置装载已下沉到数据面（ConfigCenter 从 DB 装载，种子与管理密钥来自
  * feat.yaml 的 ferry 段——全项目单一配置文件），
  * main 只负责进程级生命周期：起服务、退码语义（配置错误 exit 2）、优雅关停。

@@ -13,9 +13,9 @@ import java.util.List;
 /**
  * 协议标识、客户端入口端点集合与 Anthropic Messages 协议的常量。
  * <p>
- * 协议在配置里出现在两处，是两个独立维度（ADR-010）：
+ * 协议在配置里出现在两处，是两个独立维度：
  * {@code model-apis[].protocol} 是客户端入口协议，{@code services[].protocol} 是上游协议。
- * 两者相同走透明代理；不同走 Protocol Adapter（见 {@code protocol.adapter} 包）。
+ * 上游端点映射见 {@link Wire}。
  * <p>
  * "每种入口协议开放哪些端点"在这里只有一份：路由注册（DataPlaneController）、
  * 端点分发校验（DataPlaneController）、接线映射（{@link Wire}）都从这取——

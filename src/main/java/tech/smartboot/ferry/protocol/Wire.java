@@ -8,8 +8,7 @@ package tech.smartboot.ferry.protocol;
 
 /**
  * 协议接线表：客户端（入口协议 × 客户端端点）+ 上游协议 → 上游端点。
- * 同协议映射是透明代理；跨协议映射是 Protocol Adapter 的落点（消息转换见
- * {@code protocol.adapter} 包）。
+ * 同协议映射是透明转发；跨协议映射目前只做端点接线，不做消息体语义转换。
  */
 public final class Wire {
     private Wire() {

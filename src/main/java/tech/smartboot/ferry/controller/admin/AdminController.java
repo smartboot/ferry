@@ -20,7 +20,6 @@ import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.metrics.UsageMetrics;
 import tech.smartboot.ferry.controller.dataplane.ConfigCenter;
-import tech.smartboot.ferry.upstream.UpstreamClientManager;
 
 import java.util.List;
 
@@ -45,9 +44,6 @@ public class AdminController {
     private UsageMetrics usageMetrics;
     @Autowired
     private ConfigCenter configCenter;
-    /** 就绪检查用（连接池是否就绪） */
-    @Autowired
-    private UpstreamClientManager upstreamClientManager;
 
     /**
      * {@code GET /admin/usage}：用量与延迟的 JSON 视图。
@@ -74,7 +70,7 @@ public class AdminController {
     public JSONObject status() {
         FerryConfig config = config();
         JSONObject json = new JSONObject();
-        json.put("ready", upstreamClientManager.isReady());
+        json.put("ready", configCenter.isReady());
         json.put("inFlight", usageMetrics.totalInflight());
         json.put("uptimeSeconds", (System.currentTimeMillis() - usageMetrics.startedAtMillis()) / 1000);
         json.put("services", config.services().size());
@@ -163,9 +159,5 @@ public class AdminController {
 
     public void setConfigCenter(ConfigCenter configCenter) {
         this.configCenter = configCenter;
-    }
-
-    public void setUpstreamClientManager(UpstreamClientManager upstreamClientManager) {
-        this.upstreamClientManager = upstreamClientManager;
     }
 }

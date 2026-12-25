@@ -23,7 +23,6 @@ import tech.smartboot.ferry.config.ModelConfig;
 import tech.smartboot.ferry.config.RouteStrategy;
 import tech.smartboot.ferry.config.UpstreamConfig;
 import tech.smartboot.ferry.persistence.ConfigBridge;
-import tech.smartboot.ferry.upstream.UpstreamClientManager;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -39,8 +38,7 @@ import java.util.function.Function;
  *   <li><b>启动装载</b>（{@code @PostConstruct}，order=1）：空库先从 feat.yaml 的
  *       {@code ferry:} 段导入种子，再从 DB 读全部业务配置（{@link ConfigBridge}）；
  *       admin 段永远取 feat.yaml（运维凭证不入业务库）。装载结果写入 {@code config}
- *       Bean（order=0，UpstreamClientManager order=200 建初始连接池时读它），同时登记为
- *       本类的"当前生效快照"。</li>
+ *       Bean（order=0），同时登记为本类的"当前生效快照"。</li>
  *   <li><b>热更新</b>：每 30s 取六张配置表的指纹（行数 + 变更时间戳，
  *       {@link ConfigBridge#configFingerprint}），与上轮不同即重载；CRUD Controller
  *       写库后调 {@link #reloadFromDb()} 即时触发。多实例共享同一 DB 时，任何实例
@@ -55,11 +53,9 @@ import java.util.function.Function;
  *       Controller 每次分发读 {@link #router()}（volatile 原子替换，在途请求持旧表
  *       收尾）。</li>
  * </ul>
- * 换代语义：{@link #reloadFromDb} 先换 UpstreamClientManager 连接池（旧代退役、在途请求
- * 排干收尾），成功后发布新快照、重建路由表、递增代数——读侧看到新代数时连接池、
- * 新快照与新路由表必然已就位（路由表构建失败时例外：旧表继续服务，代数照常递增，
- * 下一轮配置变化恢复尝试）。失败的新配置不碰运行时（异常上抛，调用方按旧快照继续
- * 服务、下轮重试）。
+ * 换代语义：{@link #reloadFromDb} 重读 DB 成功后发布新快照、重建路由表——读侧看到新
+ * 快照时路由表必然已就位（路由表构建失败时例外：旧表继续服务，下一轮配置变化恢复尝试）。
+ * 失败的新配置不碰运行时（异常上抛，调用方按旧快照继续服务、下轮重试）。
  * <p>
  * Ferry 只有 DB 一种模式（feat.yaml 的 {@code feat.mybatis} 必配）：业务数据、
  * 消费者密钥、纳管实例全在库，feat.yaml 的 ferry 段是空库首启种子与管理密钥来源。
@@ -77,7 +73,7 @@ public final class ConfigCenter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ConfigCenter.class);
 
-    /** 装配目标：order=0 创建的空快照，本 Bean 在 postConstruct 里完成装填（UpstreamClientManager 读它建初始连接池） */
+    /** 装配目标：order=0 创建的空快照，本 Bean 在 postConstruct 里完成装填 */
     @Autowired
     private FerryConfig config;
 
@@ -89,10 +85,6 @@ public final class ConfigCenter {
      */
     @Autowired
     private SqlSessionFactory sessionFactory;
-
-    /** 运行期换代的执行者：连接池整体替换（在途请求排干收尾） */
-    @Autowired
-    private UpstreamClientManager upstreamClientManager;
 
     /** 当前生效快照（volatile：reload 后立即对新读者生效；装载前为 null，getter 有守卫） */
     private volatile FerryConfig current;
@@ -108,7 +100,7 @@ public final class ConfigCenter {
      * 方法，Bean 无法反向引用 Controller，只能由 Controller 主动登记。
      */
     private volatile Function<FerryConfig, Router> routerFactory;
-    /** 配置换代计数（reload 成功后递增；诊断值——路由表换代已内化，无需外部对账）。初始 0 = 启动装配的那一代 */
+    /** 配置换代计数（reload 成功后递增；诊断值）。初始 0 = 启动装配的那一代 */
     private volatile long generation;
     /** 当前快照装载时刻（路由表构建时作为 anthropic /v1/models 的 created_at）。 */
     private volatile long loadedAtMillis;
@@ -152,6 +144,13 @@ public final class ConfigCenter {
     }
 
     /**
+     * 配置是否已装载（装载前为 false）。
+     */
+    public boolean isReady() {
+        return current != null;
+    }
+
+    /**
      * 当前生效路由表（DataPlaneController 每次分发读它；volatile 原子替换，
      * 换代后新请求立即走新表，在途请求持旧表收尾）。
      */
@@ -189,18 +188,16 @@ public final class ConfigCenter {
      * 从 DB 重载配置并原子替换运行时快照（CRUD Controller 的即时触发入口，公开；
      * 30s 轮询收敛到同一方法）。
      * <p>
-     * synchronized：并发 reload 必须串行。编排顺序：先换连接池（UpstreamClientManager.reload，
-     * 旧代退役、在途排干），成功后发布新快照、重建路由表、递增代数——读侧看到新代数
-     * 时一切已就位。路由表重建失败（如入口路径冲突漏过了落库校验）保旧表继续服务
-     * 并打日志：代数照常递增（没有按请求重建的路径，无重试风暴），下一次配置变更
-     * 恢复尝试。admin 段每次都从 feat.yaml 重新解析（运维凭证不入业务库；jar 内资源
-     * 不可变，实际就是构建期那份——保持与启动同一取值路径，行为一致）。
+     * synchronized：并发 reload 必须串行。编排顺序：重读 DB 成功后发布新快照、重建路由表、
+     * 递增代数——读侧看到新快照时路由表已就位。路由表重建失败（如入口路径冲突漏过了
+     * 落库校验）保旧表继续服务并打日志：代数照常递增（没有按请求重建的路径，无重试风暴），
+     * 下一次配置变更恢复尝试。admin 段每次都从 feat.yaml 重新解析（运维凭证不入业务库；
+     * jar 内资源不可变，实际就是构建期那份——保持与启动同一取值路径，行为一致）。
      */
     public synchronized void reloadFromDb() {
         AdminConfig admin = ConfigLoader.loadAdminFromFeatYaml();
         ConfigBridge bridge = new ConfigBridge(sessionFactory);
         FerryConfig fresh = bridge.loadFromDb(admin);
-        upstreamClientManager.reload(fresh);
         this.current = fresh;
         this.loadedAtMillis = System.currentTimeMillis();
         this.generation++;
@@ -309,9 +306,5 @@ public final class ConfigCenter {
 
     public void setSessionFactory(SqlSessionFactory sessionFactory) {
         this.sessionFactory = sessionFactory;
-    }
-
-    public void setUpstreamClientManager(UpstreamClientManager upstreamClientManager) {
-        this.upstreamClientManager = upstreamClientManager;
     }
 }
