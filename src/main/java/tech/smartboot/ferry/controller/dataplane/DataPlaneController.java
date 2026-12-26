@@ -37,11 +37,15 @@ import tech.smartboot.ferry.protocol.Wire;
 import tech.smartboot.ferry.service.UpstreamService;
 
 import java.io.IOException;
+import java.nio.channels.AsynchronousChannelGroup;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 数据面：通配入口、路由表构建、消费者鉴权、端点预检、请求体读取、模型选路与上游转发。
@@ -74,6 +78,7 @@ public class DataPlaneController {
      * 请求体上限：头阶段按 Content-Length 校验，超限直接拒（413）。
      */
     private static final int MAX_BODY_SIZE = 8 * 1024 * 1024;
+    private static final AtomicInteger THREAD_SEQ = new AtomicInteger();
 
     /**
      * 配置中心：当前快照与配置代数的唯一来源（装载、30s 轮询、CRUD 即时触发都在它）
@@ -91,6 +96,12 @@ public class DataPlaneController {
     @Autowired
     private ApiKeyAuthorizer apiKeyAuthorizer;
 
+    /**
+     * 上游转发的公共 IO 线程组：每次转发经 {@code Feat.postJson(url, options -> options.group(...), ...)}
+     * 挂到同一组，避免每条新建连接各开一组线程（AIO 连接销毁才释放）。
+     */
+    private AsynchronousChannelGroup channelGroup;
+    private ExecutorService channelGroupExecutor;
 
     /**
      * 本表构建自的配置装载时刻（anthropic /v1/models 的 created_at；buildRouter 成功时刷新）。
@@ -104,6 +115,17 @@ public class DataPlaneController {
      */
     @PostConstruct
     public void init() {
+        channelGroupExecutor = Executors.newFixedThreadPool(2, r -> {
+            Thread thread = new Thread(r, "ferry-dataplane-io-" + THREAD_SEQ.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            channelGroup = AsynchronousChannelGroup.withThreadPool(channelGroupExecutor);
+        } catch (IOException e) {
+            channelGroupExecutor.shutdownNow();
+            throw new IllegalStateException("创建数据面 IO 线程组失败", e);
+        }
         configCenter.setRouterFactory(this::buildRouter);
         configCenter.rebuildRouter();
     }
@@ -331,7 +353,7 @@ public class DataPlaneController {
         //请求体里的 model 改写成该候选指定的上游模型名
         payload.put("model", route.upstreamModel());
         String url = connection.baseUrl() + Wire.upstreamEndpoint(api.protocol(), endpointOf(api, ctx.Request), connection.protocol());
-        HttpPost post = Feat.postJson(url, header -> {
+        HttpPost post = Feat.postJson(url, options -> options.group(channelGroup), header -> {
             if (Protocol.isAnthropic(connection.protocol())) {
                 header.set("x-api-key", connection.apiKey());
                 header.set("anthropic-version", Protocol.ANTHROPIC_VERSION);
@@ -407,7 +429,15 @@ public class DataPlaneController {
 
     @PreDestroy
     public void destroy() {
-
+        if (channelGroup != null) {
+            try {
+                channelGroup.shutdownNow();
+            } catch (IOException ignored) {
+            }
+        }
+        if (channelGroupExecutor != null) {
+            channelGroupExecutor.shutdownNow();
+        }
     }
 
     // ------------------------------------------------------------------ 注入（feat-cloud 装配与测试共用）
